@@ -1839,7 +1839,9 @@ const (
 )
 
 // Session represents one open comic: its pages, current position, and
-// the prefetch cache backing fast navigation.
+// the prefetch cache backing fast navigation. Session methods are not
+// safe for concurrent use — call them from a single goroutine (e.g. a
+// UI's event/main thread).
 type Session struct {
 	hash     string
 	arc      archive.Archive
@@ -1870,7 +1872,11 @@ func Open(path, hash string, yacCurrentPage int, yacRead bool, store *progress.S
 	}
 
 	current := 0
-	if rec, ok, err := store.Get(hash); err == nil && ok {
+	rec, ok, err := store.Get(hash)
+	if err != nil {
+		return nil, fmt.Errorf("get progress for %q: %w", hash, err)
+	}
+	if ok {
 		current = rec.CurrentPage
 	}
 	if current < 0 || current >= len(arc.Pages()) {
@@ -1931,10 +1937,13 @@ func (s *Session) prefetchAround(i int) {
 }
 
 // SetCurrentPage moves to page i, returning its decoded bytes. Reaching
-// the last page automatically marks the comic read. s.current is only
-// updated once the page has actually decoded successfully, so a failed
-// decode can't leave in-memory state (CurrentPage()) ahead of what's
-// persisted in the Progress Store.
+// the last page automatically marks the comic read. s.current never
+// advances ahead of what's durably persisted in the Progress Store: it
+// is only updated after the page has decoded successfully AND the
+// current-page write has been committed. If marking the comic read (only
+// attempted on the last page) fails, that's a best-effort step reported
+// via the returned error, but the already-successfully-decoded page data
+// is still returned rather than discarded.
 func (s *Session) SetCurrentPage(i int) ([]byte, error) {
 	if i < 0 || i >= s.PageCount() {
 		return nil, fmt.Errorf("page index %d out of range (0-%d)", i, s.PageCount()-1)
@@ -1943,13 +1952,14 @@ func (s *Session) SetCurrentPage(i int) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.current = i
 	if err := s.progress.SetCurrentPage(s.hash, i); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("persist current page %d: %w", i, err)
 	}
+	s.current = i
 	if i == s.PageCount()-1 {
 		if err := s.progress.SetRead(s.hash, true); err != nil {
-			return nil, err
+			s.prefetchAround(i)
+			return data, fmt.Errorf("mark comic read: %w", err)
 		}
 	}
 	s.prefetchAround(i)
