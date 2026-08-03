@@ -1,0 +1,1968 @@
+# Comic Engine Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Build the headless Comic Engine — reading YACReaderLibrary's `library.ydb` (read-only), an app-owned progress store, and CBZ/CBR page decoding with prefetch — as a fully unit-tested Go module with no UI, verified end-to-end via a small CLI harness.
+
+**Architecture:** Five independent Go packages under `engine/`, each with a single responsibility and no dependency on a GUI: `archive` (CBZ/CBR page extraction), `yacreader` (read-only `library.ydb` access), `progress` (app-owned reading-progress store), `cache` (LRU + background prefetch), and `comic` (the façade that ties them together into the public Engine API a future UI will call). A `cmd/enginecli` binary exercises the whole engine against real files without any GUI, satisfying the spec's requirement that this subsystem "produce working, testable software on its own."
+
+**Tech Stack:** Go 1.23+ (toolchain auto-upgrades further if a dependency requires it — confirmed working during planning), `archive/zip` (stdlib), `github.com/nwaples/rardecode/v2` (pure-Go RAR reader), `modernc.org/sqlite` (pure-Go SQLite driver, no cgo).
+
+This plan corresponds to the design in `docs/superpowers/specs/2026-08-02-longbox-reader-design.md`. It covers the Engine only. A second plan for the Fyne UI will be written once this one is implemented and validated, so the UI plan can be written against the Engine's actual, working API rather than a speculative one.
+
+**Verified during planning (so the steps below are known-good, not guesses):**
+- WinRAR 5.61 (`Rar.exe`) is installed on this machine and can create RAR archives for test fixtures.
+- `github.com/nwaples/rardecode/v2` (v2.3.0 as of this planning session) successfully decodes a WinRAR 5.61-generated archive, including RAR5 format.
+- `modernc.org/sqlite` (v1.55.0 as of this planning session) successfully opens the user's real `library.ydb` file (`F:\Comics\Image\.yacreaderlibrary\library.ydb`) read-only and queries it.
+- `modernc.org/sqlite` supports multi-statement strings passed to a single `Exec` call (used below for schema + seed setup in tests).
+- The installed Go toolchain (1.21.3) auto-downloads a newer toolchain (1.25.0) on first build if a dependency's `go.mod` requires it — expect this on first `go get`/`go build`, it's normal.
+
+---
+
+## File Structure
+
+```
+longbox-reader/
+  go.mod
+  go.sum
+  .gitignore
+  engine/
+    archive/
+      archive.go          # Page, Archive interface
+      imagefilter.go       # isImageName
+      natsort.go           # naturalLess
+      natsort_test.go
+      zip.go               # OpenZip (.cbz)
+      zip_test.go
+      rar.go               # OpenRar (.cbr)
+      rar_test.go
+      testdata/
+        sample.cbz
+        sample.cbr
+        corrupt.cbz
+        corrupt.cbr
+    yacreader/
+      db.go                # Open (read-only), busy_timeout
+      schema.go            # schemaSQL (trimmed fixture schema for tests)
+      query.go             # Folder, Comic, FolderTree, ComicsInFolder, CoverPath
+      query_test.go
+    progress/
+      store.go             # Open, Get, ImportIfMissing, SetCurrentPage, SetRead
+      store_test.go
+    cache/
+      lru.go                # LRU
+      lru_test.go
+      prefetch.go           # Prefetcher, PageDecoder
+      prefetch_test.go
+    comic/
+      session.go            # Session: the public Engine API
+      session_test.go
+  cmd/
+    enginecli/
+      main.go                # list / page smoke-test subcommands
+```
+
+Each `engine/*` package is independently unit-testable with no GUI dependency, per the spec's testing-strategy priority on the Engine.
+
+---
+
+### Task 1: Project scaffolding
+
+**Files:**
+- Create: `go.mod`
+- Create: `.gitignore`
+
+- [ ] **Step 1: Initialize the Go module**
+
+Run from the repo root (`D:\Source\longbox-reader`):
+
+```bash
+go mod init longbox-reader
+```
+
+Expected: creates `go.mod` containing `module longbox-reader` and a `go` directive matching the installed toolchain.
+
+- [ ] **Step 2: Add a `.gitignore`**
+
+```
+/bin/
+*.exe
+*.test
+*.png
+!engine/archive/testdata/**
+out.*
+```
+
+(The `*.png`/`!engine/archive/testdata/**` pair keeps ad-hoc PNGs written by manual CLI testing out of git while still allowing the committed fixture files under `testdata/`.)
+
+- [ ] **Step 3: Create the package directories**
+
+```bash
+mkdir -p engine/archive/testdata engine/yacreader engine/progress engine/cache engine/comic cmd/enginecli
+```
+
+- [ ] **Step 4: Commit**
+
+```bash
+git add go.mod .gitignore
+git commit -m "Scaffold Go module and package layout for the comic engine"
+```
+
+---
+
+### Task 2: Generate and commit test fixtures
+
+No real comic files are used as test fixtures (they're copyrighted); everything here is synthetic.
+
+**Files:**
+- Create: `engine/archive/testdata/sample.cbz`
+- Create: `engine/archive/testdata/sample.cbr`
+- Create: `engine/archive/testdata/corrupt.cbz`
+- Create: `engine/archive/testdata/corrupt.cbr`
+
+- [ ] **Step 1: Generate five tiny synthetic page images**
+
+Create a throwaway generator (not kept in the repo) and run it:
+
+```bash
+mkdir -p fixturegen_tmp/pages
+cat > fixturegen_tmp/genpages.go <<'EOF'
+package main
+
+import (
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+)
+
+func main() {
+	colors := []color.RGBA{
+		{255, 0, 0, 255}, {0, 255, 0, 255}, {0, 0, 255, 255},
+		{255, 255, 0, 255}, {255, 0, 255, 255},
+	}
+	names := []string{"page1.png", "page2.png", "page10.png", "page3.png", "page20.png"}
+	for i, name := range names {
+		img := image.NewRGBA(image.Rect(0, 0, 8, 8))
+		c := colors[i%len(colors)]
+		for y := 0; y < 8; y++ {
+			for x := 0; x < 8; x++ {
+				img.Set(x, y, c)
+			}
+		}
+		f, err := os.Create("fixturegen_tmp/pages/" + name)
+		if err != nil {
+			panic(err)
+		}
+		if err := png.Encode(f, img); err != nil {
+			panic(err)
+		}
+		f.Close()
+	}
+}
+EOF
+go run fixturegen_tmp/genpages.go
+ls fixturegen_tmp/pages/
+```
+
+Expected: `page1.png page10.png page2.png page20.png page3.png` (5 files).
+
+- [ ] **Step 2: Zip the pages into `sample.cbz`**
+
+```bash
+cat > fixturegen_tmp/genzip.go <<'EOF'
+package main
+
+import (
+	"archive/zip"
+	"io"
+	"os"
+	"path/filepath"
+)
+
+func main() {
+	names := []string{"page1.png", "page2.png", "page3.png", "page10.png", "page20.png"}
+	out, err := os.Create("engine/archive/testdata/sample.cbz")
+	if err != nil {
+		panic(err)
+	}
+	defer out.Close()
+	zw := zip.NewWriter(out)
+	for _, name := range names {
+		src, err := os.Open(filepath.Join("fixturegen_tmp/pages", name))
+		if err != nil {
+			panic(err)
+		}
+		w, err := zw.Create(name)
+		if err != nil {
+			panic(err)
+		}
+		if _, err := io.Copy(w, src); err != nil {
+			panic(err)
+		}
+		src.Close()
+	}
+	if err := zw.Close(); err != nil {
+		panic(err)
+	}
+}
+EOF
+go run fixturegen_tmp/genzip.go
+ls -la engine/archive/testdata/sample.cbz
+```
+
+Expected: `sample.cbz` exists, roughly 1KB.
+
+- [ ] **Step 3: RAR the same pages into `sample.cbr`**
+
+Requires WinRAR (confirmed installed at `C:\Program Files\WinRAR\Rar.exe` during planning). If it's not installed on the machine running this step, install WinRAR first (a free-to-evaluate download from win-rar.com) — pure-Go RAR *creation* isn't available, only decoding.
+
+```bash
+cd fixturegen_tmp/pages
+"/c/Program Files/WinRAR/Rar.exe" a -ep -inul "../sample.rar" page1.png page2.png page3.png page10.png page20.png
+cd ../..
+mv fixturegen_tmp/sample.rar engine/archive/testdata/sample.cbr
+ls -la engine/archive/testdata/sample.cbr
+```
+
+Expected: `sample.cbr` exists, roughly 650 bytes.
+
+- [ ] **Step 4: Create corrupt fixtures**
+
+```bash
+python -c "import os; open('engine/archive/testdata/corrupt.cbz','wb').write(os.urandom(200))"
+python -c "import os; open('engine/archive/testdata/corrupt.cbr','wb').write(os.urandom(200))"
+ls -la engine/archive/testdata/
+```
+
+Expected: four files total in `testdata/`: `sample.cbz`, `sample.cbr`, `corrupt.cbz`, `corrupt.cbr`.
+
+- [ ] **Step 5: Clean up the generator scratch directory**
+
+```bash
+rm -rf fixturegen_tmp
+```
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add engine/archive/testdata/
+git commit -m "Add synthetic test fixtures for CBZ/CBR archive tests"
+```
+
+---
+
+### Task 3: Archive package foundations
+
+**Files:**
+- Create: `engine/archive/archive.go`
+- Create: `engine/archive/imagefilter.go`
+- Create: `engine/archive/natsort.go`
+- Test: `engine/archive/natsort_test.go`
+
+- [ ] **Step 1: Write the failing natural-sort test**
+
+```go
+// engine/archive/natsort_test.go
+package archive
+
+import "testing"
+
+func TestNaturalLess(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want bool
+	}{
+		{"page1.png", "page2.png", true},
+		{"page2.png", "page10.png", true},
+		{"page10.png", "page2.png", false},
+		{"page02.png", "page10.png", true},
+		{"a.png", "b.png", true},
+		{"page1.png", "page1.png", false},
+	}
+	for _, c := range cases {
+		got := naturalLess(c.a, c.b)
+		if got != c.want {
+			t.Errorf("naturalLess(%q, %q) = %v, want %v", c.a, c.b, got, c.want)
+		}
+	}
+}
+```
+
+- [ ] **Step 2: Run it to confirm it fails to compile (naturalLess doesn't exist yet)**
+
+```bash
+go test ./engine/archive/...
+```
+
+Expected: FAIL — `undefined: naturalLess`.
+
+- [ ] **Step 3: Implement `archive.go`, `imagefilter.go`, `natsort.go`**
+
+```go
+// engine/archive/archive.go
+package archive
+
+// Page describes one image entry within an archive, in reading order.
+type Page struct {
+	Name string
+	Size int64
+}
+
+// Archive provides read access to a comic archive's pages in natural
+// reading order.
+type Archive interface {
+	// Pages returns all image page entries in natural sort order.
+	Pages() []Page
+	// PageBytes returns the decompressed bytes of the page at index i.
+	PageBytes(i int) ([]byte, error)
+	Close() error
+}
+```
+
+```go
+// engine/archive/imagefilter.go
+package archive
+
+import "strings"
+
+func isImageName(name string) bool {
+	lower := strings.ToLower(name)
+	switch {
+	case strings.HasSuffix(lower, ".jpg"), strings.HasSuffix(lower, ".jpeg"),
+		strings.HasSuffix(lower, ".png"), strings.HasSuffix(lower, ".webp"),
+		strings.HasSuffix(lower, ".gif"):
+		return true
+	default:
+		return false
+	}
+}
+```
+
+```go
+// engine/archive/natsort.go
+package archive
+
+// naturalLess reports whether a should sort before b using natural
+// (human-friendly) ordering: embedded digit runs compare numerically
+// instead of lexicographically, so "page2.png" sorts before "page10.png".
+func naturalLess(a, b string) bool {
+	i, j := 0, 0
+	for i < len(a) && j < len(b) {
+		ca, cb := a[i], b[j]
+		if isDigit(ca) && isDigit(cb) {
+			iStart, jStart := i, j
+			for i < len(a) && isDigit(a[i]) {
+				i++
+			}
+			for j < len(b) && isDigit(b[j]) {
+				j++
+			}
+			aNum := stripLeadingZeros(a[iStart:i])
+			bNum := stripLeadingZeros(b[jStart:j])
+			if len(aNum) != len(bNum) {
+				return len(aNum) < len(bNum)
+			}
+			if aNum != bNum {
+				return aNum < bNum
+			}
+			continue
+		}
+		if ca != cb {
+			return ca < cb
+		}
+		i++
+		j++
+	}
+	return len(a)-i < len(b)-j
+}
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
+
+func stripLeadingZeros(s string) string {
+	i := 0
+	for i < len(s)-1 && s[i] == '0' {
+		i++
+	}
+	return s[i:]
+}
+```
+
+- [ ] **Step 4: Run the test again to confirm it passes**
+
+```bash
+go test ./engine/archive/... -run TestNaturalLess -v
+```
+
+Expected: PASS (all 6 cases).
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add engine/archive/archive.go engine/archive/imagefilter.go engine/archive/natsort.go engine/archive/natsort_test.go
+git commit -m "Add archive package foundations: types, image filter, natural sort"
+```
+
+---
+
+### Task 4: Zip archive backend (.cbz)
+
+**Files:**
+- Create: `engine/archive/zip.go`
+- Test: `engine/archive/zip_test.go`
+
+- [ ] **Step 1: Write the failing test**
+
+```go
+// engine/archive/zip_test.go
+package archive
+
+import "testing"
+
+func TestOpenZip_NaturalOrderAndPageBytes(t *testing.T) {
+	a, err := OpenZip("testdata/sample.cbz")
+	if err != nil {
+		t.Fatalf("OpenZip() error = %v", err)
+	}
+	defer a.Close()
+
+	pages := a.Pages()
+	wantNames := []string{"page1.png", "page2.png", "page3.png", "page10.png", "page20.png"}
+	if len(pages) != len(wantNames) {
+		t.Fatalf("got %d pages, want %d", len(pages), len(wantNames))
+	}
+	for i, want := range wantNames {
+		if pages[i].Name != want {
+			t.Errorf("pages[%d].Name = %q, want %q", i, pages[i].Name, want)
+		}
+	}
+
+	data, err := a.PageBytes(0)
+	if err != nil {
+		t.Fatalf("PageBytes(0) error = %v", err)
+	}
+	if len(data) != 80 {
+		t.Errorf("PageBytes(0) length = %d, want 80", len(data))
+	}
+}
+
+func TestOpenZip_CorruptArchive(t *testing.T) {
+	if _, err := OpenZip("testdata/corrupt.cbz"); err == nil {
+		t.Fatal("OpenZip() on corrupt file should return an error")
+	}
+}
+```
+
+- [ ] **Step 2: Run to confirm it fails (OpenZip doesn't exist)**
+
+```bash
+go test ./engine/archive/... -run TestOpenZip -v
+```
+
+Expected: FAIL — `undefined: OpenZip`.
+
+- [ ] **Step 3: Implement `zip.go`**
+
+```go
+// engine/archive/zip.go
+package archive
+
+import (
+	"archive/zip"
+	"fmt"
+	"io"
+	"sort"
+)
+
+type zipArchive struct {
+	r     *zip.ReadCloser
+	pages []Page
+	files []*zip.File
+}
+
+// OpenZip opens a .cbz (zip) archive at path.
+func OpenZip(path string) (Archive, error) {
+	r, err := zip.OpenReader(path)
+	if err != nil {
+		return nil, fmt.Errorf("open cbz: %w", err)
+	}
+	var files []*zip.File
+	for _, f := range r.File {
+		if !isImageName(f.Name) {
+			continue
+		}
+		files = append(files, f)
+	}
+	sort.Slice(files, func(i, j int) bool {
+		return naturalLess(files[i].Name, files[j].Name)
+	})
+	pages := make([]Page, len(files))
+	for i, f := range files {
+		pages[i] = Page{Name: f.Name, Size: int64(f.UncompressedSize64)}
+	}
+	return &zipArchive{r: r, pages: pages, files: files}, nil
+}
+
+func (z *zipArchive) Pages() []Page { return z.pages }
+
+func (z *zipArchive) PageBytes(i int) ([]byte, error) {
+	if i < 0 || i >= len(z.files) {
+		return nil, fmt.Errorf("page index %d out of range", i)
+	}
+	rc, err := z.files[i].Open()
+	if err != nil {
+		return nil, fmt.Errorf("open page %d: %w", i, err)
+	}
+	defer rc.Close()
+	data, err := io.ReadAll(rc)
+	if err != nil {
+		return nil, fmt.Errorf("read page %d: %w", i, err)
+	}
+	return data, nil
+}
+
+func (z *zipArchive) Close() error { return z.r.Close() }
+```
+
+- [ ] **Step 4: Run tests to confirm they pass**
+
+```bash
+go test ./engine/archive/... -run TestOpenZip -v
+```
+
+Expected: PASS (both tests).
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add engine/archive/zip.go engine/archive/zip_test.go
+git commit -m "Add CBZ (zip) archive backend"
+```
+
+---
+
+### Task 5: Rar archive backend (.cbr)
+
+**Files:**
+- Create: `engine/archive/rar.go`
+- Test: `engine/archive/rar_test.go`
+
+- [ ] **Step 1: Add the RAR dependency**
+
+```bash
+go get github.com/nwaples/rardecode/v2
+```
+
+Expected: updates `go.mod`/`go.sum`. This may trigger an automatic Go toolchain download (confirmed to happen and succeed during planning) — that's expected, not an error.
+
+- [ ] **Step 2: Write the failing test**
+
+```go
+// engine/archive/rar_test.go
+package archive
+
+import "testing"
+
+func TestOpenRar_NaturalOrderAndPageBytes(t *testing.T) {
+	a, err := OpenRar("testdata/sample.cbr")
+	if err != nil {
+		t.Fatalf("OpenRar() error = %v", err)
+	}
+	defer a.Close()
+
+	pages := a.Pages()
+	wantNames := []string{"page1.png", "page2.png", "page3.png", "page10.png", "page20.png"}
+	if len(pages) != len(wantNames) {
+		t.Fatalf("got %d pages, want %d", len(pages), len(wantNames))
+	}
+	for i, want := range wantNames {
+		if pages[i].Name != want {
+			t.Errorf("pages[%d].Name = %q, want %q", i, pages[i].Name, want)
+		}
+	}
+
+	data, err := a.PageBytes(2)
+	if err != nil {
+		t.Fatalf("PageBytes(2) error = %v", err)
+	}
+	if len(data) != 81 {
+		t.Errorf("PageBytes(2) length = %d, want 81", len(data))
+	}
+}
+
+func TestOpenRar_CorruptArchive(t *testing.T) {
+	if _, err := OpenRar("testdata/corrupt.cbr"); err == nil {
+		t.Fatal("OpenRar() on corrupt file should return an error")
+	}
+}
+```
+
+- [ ] **Step 3: Run to confirm it fails (OpenRar doesn't exist)**
+
+```bash
+go test ./engine/archive/... -run TestOpenRar -v
+```
+
+Expected: FAIL — `undefined: OpenRar`.
+
+- [ ] **Step 4: Implement `rar.go`**
+
+Known limitation, noted deliberately rather than silently: RAR archives don't support true random access. `PageBytes` re-opens and re-scans the archive from the start to reach the requested entry. For solid-compressed RAR archives this could be slow on very large page counts, since solid compression requires decoding sequentially from the start to reconstruct the shared dictionary. This is accepted as a v1 simplification — most comic archive tools don't use solid compression for CBR specifically (it defeats random page access), so this is expected to be fine in practice; revisit only if profiling against real large libraries shows it's actually a bottleneck.
+
+```go
+// engine/archive/rar.go
+package archive
+
+import (
+	"fmt"
+	"io"
+	"sort"
+
+	"github.com/nwaples/rardecode/v2"
+)
+
+type rarPageEntry struct {
+	name string
+	size int64
+}
+
+type rarArchive struct {
+	path    string
+	entries []rarPageEntry
+}
+
+// OpenRar opens a .cbr (rar) archive at path.
+func OpenRar(path string) (Archive, error) {
+	r, err := rardecode.OpenReader(path)
+	if err != nil {
+		return nil, fmt.Errorf("open cbr: %w", err)
+	}
+	defer r.Close()
+
+	var entries []rarPageEntry
+	for {
+		hdr, err := r.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read cbr index: %w", err)
+		}
+		if hdr.IsDir || !isImageName(hdr.Name) {
+			continue
+		}
+		entries = append(entries, rarPageEntry{name: hdr.Name, size: hdr.UnPackedSize})
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		return naturalLess(entries[i].name, entries[j].name)
+	})
+	return &rarArchive{path: path, entries: entries}, nil
+}
+
+func (a *rarArchive) Pages() []Page {
+	pages := make([]Page, len(a.entries))
+	for i, e := range a.entries {
+		pages[i] = Page{Name: e.name, Size: e.size}
+	}
+	return pages
+}
+
+func (a *rarArchive) PageBytes(i int) ([]byte, error) {
+	if i < 0 || i >= len(a.entries) {
+		return nil, fmt.Errorf("page index %d out of range", i)
+	}
+	target := a.entries[i].name
+	r, err := rardecode.OpenReader(a.path)
+	if err != nil {
+		return nil, fmt.Errorf("reopen cbr: %w", err)
+	}
+	defer r.Close()
+	for {
+		hdr, err := r.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("scan cbr: %w", err)
+		}
+		if hdr.Name != target {
+			continue
+		}
+		data, err := io.ReadAll(r)
+		if err != nil {
+			return nil, fmt.Errorf("read page %q: %w", target, err)
+		}
+		return data, nil
+	}
+	return nil, fmt.Errorf("page %q not found", target)
+}
+
+func (a *rarArchive) Close() error { return nil }
+```
+
+- [ ] **Step 5: Run tests to confirm they pass**
+
+```bash
+go test ./engine/archive/... -run TestOpenRar -v
+```
+
+Expected: PASS (both tests).
+
+- [ ] **Step 6: Run the full archive package suite**
+
+```bash
+go test ./engine/archive/... -v
+```
+
+Expected: all tests PASS (natural sort, zip x2, rar x2).
+
+- [ ] **Step 7: Commit**
+
+```bash
+go mod tidy
+git add engine/archive/rar.go engine/archive/rar_test.go go.mod go.sum
+git commit -m "Add CBR (rar) archive backend"
+```
+
+---
+
+### Task 6: YACReader library reader
+
+**Files:**
+- Create: `engine/yacreader/db.go`
+- Create: `engine/yacreader/schema.go`
+- Create: `engine/yacreader/query.go`
+- Test: `engine/yacreader/query_test.go`
+
+This package reads `library.ydb` read-only. `schema.go` holds a trimmed-down fixture schema (only the columns this package actually queries) confirmed to match the real database's `CREATE TABLE` statements — verified directly against the real file during planning.
+
+- [ ] **Step 1: Add the SQLite dependency**
+
+```bash
+go get modernc.org/sqlite
+```
+
+Expected: updates `go.mod`/`go.sum`.
+
+- [ ] **Step 2: Write the failing test**
+
+```go
+// engine/yacreader/query_test.go
+package yacreader
+
+import (
+	"database/sql"
+	"testing"
+
+	_ "modernc.org/sqlite"
+)
+
+func newTestDB(t *testing.T) *DB {
+	t.Helper()
+	sqlDB, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("sql.Open() error = %v", err)
+	}
+	if _, err := sqlDB.Exec(schemaSQL); err != nil {
+		t.Fatalf("create schema: %v", err)
+	}
+	seed := `
+		INSERT INTO folder (id, parentId, name, path) VALUES (1, 1, 'root', '/');
+		INSERT INTO folder (id, parentId, name, path) VALUES (2, 1, 'Saga', '/Saga');
+		INSERT INTO comic_info (id, title, numPages, hash, currentPage, read, hasBeenOpened)
+			VALUES (1, 'Saga 1', 22, 'hash-saga-1', 5, 0, 1);
+		INSERT INTO comic (id, parentId, comicInfoId, fileName, path)
+			VALUES (1, 2, 1, 'Saga 01.cbz', '/Saga/Saga 01.cbz');
+	`
+	if _, err := sqlDB.Exec(seed); err != nil {
+		t.Fatalf("seed fixture: %v", err)
+	}
+	return &DB{sql: sqlDB}
+}
+
+func TestFolderTree(t *testing.T) {
+	db := newTestDB(t)
+	defer db.Close()
+
+	folders, err := db.FolderTree()
+	if err != nil {
+		t.Fatalf("FolderTree() error = %v", err)
+	}
+	if len(folders) != 2 {
+		t.Fatalf("got %d folders, want 2", len(folders))
+	}
+}
+
+func TestComicsInFolder(t *testing.T) {
+	db := newTestDB(t)
+	defer db.Close()
+
+	comics, err := db.ComicsInFolder(2)
+	if err != nil {
+		t.Fatalf("ComicsInFolder() error = %v", err)
+	}
+	if len(comics) != 1 {
+		t.Fatalf("got %d comics, want 1", len(comics))
+	}
+	c := comics[0]
+	if c.Hash != "hash-saga-1" || c.Title != "Saga 1" || c.NumPages != 22 || c.CurrentPage != 5 {
+		t.Errorf("comic = %+v, unexpected values", c)
+	}
+}
+```
+
+- [ ] **Step 3: Run to confirm it fails to compile**
+
+```bash
+go test ./engine/yacreader/... -v
+```
+
+Expected: FAIL — `DB`, `schemaSQL`, `FolderTree`, `ComicsInFolder` undefined.
+
+- [ ] **Step 4: Implement `schema.go`**
+
+```go
+// engine/yacreader/schema.go
+package yacreader
+
+// schemaSQL is a trimmed-down subset of library.ydb's real schema,
+// limited to the tables/columns this package queries. Verified against
+// the actual CREATE TABLE statements in a real library.ydb during
+// planning; the real file has many additional columns we simply never
+// select.
+const schemaSQL = `
+CREATE TABLE comic_info (
+	id INTEGER PRIMARY KEY,
+	title TEXT,
+	numPages INTEGER,
+	hash TEXT UNIQUE NOT NULL,
+	currentPage INTEGER DEFAULT 1,
+	read BOOLEAN DEFAULT 0,
+	hasBeenOpened BOOLEAN DEFAULT 0
+);
+CREATE TABLE folder (
+	id INTEGER PRIMARY KEY,
+	parentId INTEGER NOT NULL,
+	name TEXT NOT NULL,
+	path TEXT NOT NULL,
+	FOREIGN KEY(parentId) REFERENCES folder(id)
+);
+CREATE TABLE comic (
+	id INTEGER PRIMARY KEY,
+	parentId INTEGER NOT NULL,
+	comicInfoId INTEGER NOT NULL,
+	fileName TEXT NOT NULL,
+	path TEXT,
+	FOREIGN KEY(parentId) REFERENCES folder(id),
+	FOREIGN KEY(comicInfoId) REFERENCES comic_info(id)
+);
+`
+```
+
+- [ ] **Step 5: Implement `db.go`**
+
+```go
+// engine/yacreader/db.go
+package yacreader
+
+import (
+	"database/sql"
+	"fmt"
+
+	_ "modernc.org/sqlite"
+)
+
+// DB provides read-only access to a YACReaderLibrary library.ydb file.
+type DB struct {
+	sql *sql.DB
+}
+
+// Open opens the library.ydb file at path in read-only mode. A
+// busy_timeout is set so brief lock contention with YACReaderLibrary
+// (which may be mid-rescan) resolves via SQLite's internal retry
+// instead of failing immediately.
+func Open(path string) (*DB, error) {
+	sqlDB, err := sql.Open("sqlite", fmt.Sprintf("file:%s?mode=ro", path))
+	if err != nil {
+		return nil, fmt.Errorf("open library.ydb: %w", err)
+	}
+	if _, err := sqlDB.Exec("PRAGMA busy_timeout=5000"); err != nil {
+		sqlDB.Close()
+		return nil, fmt.Errorf("set busy_timeout: %w", err)
+	}
+	return &DB{sql: sqlDB}, nil
+}
+
+func (db *DB) Close() error { return db.sql.Close() }
+```
+
+- [ ] **Step 6: Implement `query.go`**
+
+```go
+// engine/yacreader/query.go
+package yacreader
+
+import (
+	"database/sql"
+	"fmt"
+	"path/filepath"
+)
+
+type Folder struct {
+	ID       int64
+	ParentID int64
+	Name     string
+	Path     string
+}
+
+type Comic struct {
+	ID            int64
+	FolderID      int64
+	FileName      string
+	Path          string
+	Hash          string
+	Title         string
+	NumPages      int
+	CurrentPage   int
+	Read          bool
+	HasBeenOpened bool
+}
+
+// FolderTree returns every folder in the library, including the root.
+func (db *DB) FolderTree() ([]Folder, error) {
+	rows, err := db.sql.Query(`SELECT id, parentId, name, path FROM folder`)
+	if err != nil {
+		return nil, fmt.Errorf("query folders: %w", err)
+	}
+	defer rows.Close()
+
+	var folders []Folder
+	for rows.Next() {
+		var f Folder
+		if err := rows.Scan(&f.ID, &f.ParentID, &f.Name, &f.Path); err != nil {
+			return nil, fmt.Errorf("scan folder: %w", err)
+		}
+		folders = append(folders, f)
+	}
+	return folders, rows.Err()
+}
+
+// ComicsInFolder returns every comic directly inside the given folder.
+func (db *DB) ComicsInFolder(folderID int64) ([]Comic, error) {
+	rows, err := db.sql.Query(`
+		SELECT c.id, c.parentId, c.fileName, c.path, ci.hash, ci.title,
+		       ci.numPages, ci.currentPage, ci.read, ci.hasBeenOpened
+		FROM comic c
+		JOIN comic_info ci ON c.comicInfoId = ci.id
+		WHERE c.parentId = ?`, folderID)
+	if err != nil {
+		return nil, fmt.Errorf("query comics: %w", err)
+	}
+	defer rows.Close()
+
+	var comics []Comic
+	for rows.Next() {
+		var c Comic
+		var title sql.NullString
+		var numPages sql.NullInt64
+		if err := rows.Scan(&c.ID, &c.FolderID, &c.FileName, &c.Path, &c.Hash,
+			&title, &numPages, &c.CurrentPage, &c.Read, &c.HasBeenOpened); err != nil {
+			return nil, fmt.Errorf("scan comic: %w", err)
+		}
+		if title.Valid {
+			c.Title = title.String
+		}
+		if numPages.Valid {
+			c.NumPages = int(numPages.Int64)
+		}
+		comics = append(comics, c)
+	}
+	return comics, rows.Err()
+}
+
+// CoverPath returns the expected path to a comic's pre-generated cover
+// thumbnail. Callers should check the file actually exists (a rescan
+// may not have generated one yet) before using it.
+func CoverPath(libraryDir, hash string) string {
+	return filepath.Join(libraryDir, "covers", hash+".jpg")
+}
+```
+
+- [ ] **Step 7: Run tests to confirm they pass**
+
+```bash
+go test ./engine/yacreader/... -v
+```
+
+Expected: PASS (`TestFolderTree`, `TestComicsInFolder`).
+
+- [ ] **Step 8: Manually verify against the real library.ydb (not an automated test — a sanity check)**
+
+```bash
+cat > /tmp_verify.go <<'EOF'
+package main
+
+import (
+	"fmt"
+	"longbox-reader/engine/yacreader"
+)
+
+func main() {
+	db, err := yacreader.Open(`F:\Comics\Image\.yacreaderlibrary\library.ydb`)
+	if err != nil {
+		panic(err)
+	}
+	defer db.Close()
+	folders, err := db.FolderTree()
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("folders:", len(folders))
+}
+EOF
+go run /tmp_verify.go
+rm /tmp_verify.go
+```
+
+Expected: `folders: 13` (matches the real library inspected during planning). Adjust the path if the real library lives elsewhere on the machine running this step.
+
+- [ ] **Step 9: Commit**
+
+```bash
+go mod tidy
+git add engine/yacreader/ go.mod go.sum
+git commit -m "Add read-only YACReaderLibrary (library.ydb) reader"
+```
+
+---
+
+### Task 7: Progress Store
+
+**Files:**
+- Create: `engine/progress/store.go`
+- Test: `engine/progress/store_test.go`
+
+This is the app-owned store: `currentPage`, read/unread, `lastOpened`, keyed by comic hash. `ImportIfMissing` seeds from YACReaderLibrary's existing state exactly once per comic; after that, this store is authoritative.
+
+- [ ] **Step 1: Write the failing tests**
+
+```go
+// engine/progress/store_test.go
+package progress
+
+import (
+	"path/filepath"
+	"testing"
+)
+
+func newTestStore(t *testing.T) *Store {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "progress.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func TestImportIfMissing_SeedsOnlyOnce(t *testing.T) {
+	s := newTestStore(t)
+
+	if err := s.ImportIfMissing("hash1", 5, false); err != nil {
+		t.Fatalf("ImportIfMissing() error = %v", err)
+	}
+	rec, ok, err := s.Get("hash1")
+	if err != nil || !ok {
+		t.Fatalf("Get() = %+v, %v, %v", rec, ok, err)
+	}
+	if rec.CurrentPage != 5 {
+		t.Errorf("CurrentPage = %d, want 5", rec.CurrentPage)
+	}
+
+	// Simulate the app taking over: user moves to page 10.
+	if err := s.SetCurrentPage("hash1", 10); err != nil {
+		t.Fatalf("SetCurrentPage() error = %v", err)
+	}
+
+	// A later import (e.g. app restart) must not clobber page 10.
+	if err := s.ImportIfMissing("hash1", 5, false); err != nil {
+		t.Fatalf("second ImportIfMissing() error = %v", err)
+	}
+	rec, _, _ = s.Get("hash1")
+	if rec.CurrentPage != 10 {
+		t.Errorf("CurrentPage after re-import = %d, want 10 (import must not overwrite)", rec.CurrentPage)
+	}
+}
+
+func TestSetRead_ManualOverride(t *testing.T) {
+	s := newTestStore(t)
+
+	if err := s.SetCurrentPage("hash2", 3); err != nil {
+		t.Fatalf("SetCurrentPage() error = %v", err)
+	}
+	if err := s.SetRead("hash2", true); err != nil {
+		t.Fatalf("SetRead() error = %v", err)
+	}
+	rec, ok, _ := s.Get("hash2")
+	if !ok || !rec.Read {
+		t.Fatalf("Read = %v, want true", rec.Read)
+	}
+	if rec.CurrentPage != 3 {
+		t.Errorf("CurrentPage = %d, want 3 (SetRead must not disturb it)", rec.CurrentPage)
+	}
+}
+```
+
+- [ ] **Step 2: Run to confirm it fails to compile**
+
+```bash
+go test ./engine/progress/... -v
+```
+
+Expected: FAIL — `Store`, `Open` undefined.
+
+- [ ] **Step 3: Implement `store.go`**
+
+```go
+// engine/progress/store.go
+package progress
+
+import (
+	"database/sql"
+	"fmt"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+// Store is the app-owned record of reading progress, keyed by each
+// comic's content hash so it survives YACReaderLibrary rescans.
+type Store struct {
+	sql *sql.DB
+}
+
+const schemaSQL = `
+CREATE TABLE IF NOT EXISTS progress (
+	hash         TEXT PRIMARY KEY,
+	current_page INTEGER NOT NULL DEFAULT 0,
+	read         INTEGER NOT NULL DEFAULT 0,
+	last_opened  INTEGER
+);`
+
+// Open opens (creating if needed) the progress store at path, in WAL
+// mode so a hard crash mid-write can't corrupt it.
+func Open(path string) (*Store, error) {
+	sqlDB, err := sql.Open("sqlite", fmt.Sprintf("file:%s", path))
+	if err != nil {
+		return nil, fmt.Errorf("open progress store: %w", err)
+	}
+	if _, err := sqlDB.Exec("PRAGMA journal_mode=WAL"); err != nil {
+		sqlDB.Close()
+		return nil, fmt.Errorf("set WAL mode: %w", err)
+	}
+	if _, err := sqlDB.Exec(schemaSQL); err != nil {
+		sqlDB.Close()
+		return nil, fmt.Errorf("create schema: %w", err)
+	}
+	return &Store{sql: sqlDB}, nil
+}
+
+func (s *Store) Close() error { return s.sql.Close() }
+
+// Record is one comic's saved reading progress.
+type Record struct {
+	Hash        string
+	CurrentPage int
+	Read        bool
+	LastOpened  int64
+}
+
+// Get returns the saved record for hash, or ok=false if none exists yet.
+func (s *Store) Get(hash string) (rec Record, ok bool, err error) {
+	row := s.sql.QueryRow(`SELECT hash, current_page, read, last_opened FROM progress WHERE hash = ?`, hash)
+	var lastOpened sql.NullInt64
+	err = row.Scan(&rec.Hash, &rec.CurrentPage, &rec.Read, &lastOpened)
+	if err == sql.ErrNoRows {
+		return Record{}, false, nil
+	}
+	if err != nil {
+		return Record{}, false, fmt.Errorf("get progress for %q: %w", hash, err)
+	}
+	rec.LastOpened = lastOpened.Int64
+	return rec, true, nil
+}
+
+// ImportIfMissing seeds a record from YACReaderLibrary's existing state,
+// but only if this app has never recorded progress for this hash
+// before. After this call, the app owns this comic's progress going
+// forward.
+func (s *Store) ImportIfMissing(hash string, currentPage int, read bool) error {
+	_, err := s.sql.Exec(`
+		INSERT INTO progress (hash, current_page, read, last_opened)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(hash) DO NOTHING`,
+		hash, currentPage, read, time.Now().Unix())
+	if err != nil {
+		return fmt.Errorf("import progress for %q: %w", hash, err)
+	}
+	return nil
+}
+
+// SetCurrentPage records the page the user is currently on.
+func (s *Store) SetCurrentPage(hash string, page int) error {
+	_, err := s.sql.Exec(`
+		INSERT INTO progress (hash, current_page, read, last_opened)
+		VALUES (?, ?, 0, ?)
+		ON CONFLICT(hash) DO UPDATE SET current_page = excluded.current_page, last_opened = excluded.last_opened`,
+		hash, page, time.Now().Unix())
+	if err != nil {
+		return fmt.Errorf("set current page for %q: %w", hash, err)
+	}
+	return nil
+}
+
+// SetRead marks a comic read or unread, overriding any automatic state.
+func (s *Store) SetRead(hash string, read bool) error {
+	_, err := s.sql.Exec(`
+		INSERT INTO progress (hash, current_page, read, last_opened)
+		VALUES (?, 0, ?, ?)
+		ON CONFLICT(hash) DO UPDATE SET read = excluded.read, last_opened = excluded.last_opened`,
+		hash, read, time.Now().Unix())
+	if err != nil {
+		return fmt.Errorf("set read for %q: %w", hash, err)
+	}
+	return nil
+}
+```
+
+- [ ] **Step 4: Run tests to confirm they pass**
+
+```bash
+go test ./engine/progress/... -v
+```
+
+Expected: PASS (`TestImportIfMissing_SeedsOnlyOnce`, `TestSetRead_ManualOverride`).
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add engine/progress/
+git commit -m "Add app-owned reading progress store"
+```
+
+---
+
+### Task 8: LRU cache
+
+**Files:**
+- Create: `engine/cache/lru.go`
+- Test: `engine/cache/lru_test.go`
+
+Capacity should cover lookahead + lookbehind + the current page (sized by the caller — see Task 10) so ordinary LRU touch-on-access semantics keep recently-seen pages warm, with no separate "retain last N" logic needed.
+
+- [ ] **Step 1: Write the failing tests**
+
+```go
+// engine/cache/lru_test.go
+package cache
+
+import "testing"
+
+func TestLRU_EvictsOldest(t *testing.T) {
+	c := NewLRU(2)
+	c.Put(1, []byte("a"))
+	c.Put(2, []byte("b"))
+	c.Put(3, []byte("c")) // should evict page 1
+
+	if _, ok := c.Get(1); ok {
+		t.Error("page 1 should have been evicted")
+	}
+	if data, ok := c.Get(2); !ok || string(data) != "b" {
+		t.Errorf("page 2 = %q, %v; want \"b\", true", data, ok)
+	}
+	if data, ok := c.Get(3); !ok || string(data) != "c" {
+		t.Errorf("page 3 = %q, %v; want \"c\", true", data, ok)
+	}
+}
+
+func TestLRU_GetRefreshesRecency(t *testing.T) {
+	c := NewLRU(2)
+	c.Put(1, []byte("a"))
+	c.Put(2, []byte("b"))
+	c.Get(1)              // touch page 1, making page 2 the oldest
+	c.Put(3, []byte("c")) // should evict page 2, not page 1
+
+	if _, ok := c.Get(2); ok {
+		t.Error("page 2 should have been evicted")
+	}
+	if _, ok := c.Get(1); !ok {
+		t.Error("page 1 should still be cached (recently touched)")
+	}
+}
+```
+
+- [ ] **Step 2: Run to confirm it fails to compile**
+
+```bash
+go test ./engine/cache/... -run TestLRU -v
+```
+
+Expected: FAIL — `NewLRU` undefined.
+
+- [ ] **Step 3: Implement `lru.go`**
+
+```go
+// engine/cache/lru.go
+package cache
+
+import (
+	"container/list"
+	"sync"
+)
+
+// LRU is a fixed-capacity, concurrency-safe cache of decoded page
+// bytes keyed by page index. Every Get/Put marks the entry as
+// most-recently-used.
+type LRU struct {
+	mu       sync.Mutex
+	capacity int
+	ll       *list.List
+	items    map[int]*list.Element
+}
+
+type entry struct {
+	page int
+	data []byte
+}
+
+func NewLRU(capacity int) *LRU {
+	return &LRU{
+		capacity: capacity,
+		ll:       list.New(),
+		items:    make(map[int]*list.Element),
+	}
+}
+
+func (c *LRU) Get(page int) ([]byte, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	el, ok := c.items[page]
+	if !ok {
+		return nil, false
+	}
+	c.ll.MoveToFront(el)
+	return el.Value.(*entry).data, true
+}
+
+func (c *LRU) Put(page int, data []byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.items[page]; ok {
+		c.ll.MoveToFront(el)
+		el.Value.(*entry).data = data
+		return
+	}
+	el := c.ll.PushFront(&entry{page: page, data: data})
+	c.items[page] = el
+	if c.ll.Len() > c.capacity {
+		oldest := c.ll.Back()
+		if oldest != nil {
+			c.ll.Remove(oldest)
+			delete(c.items, oldest.Value.(*entry).page)
+		}
+	}
+}
+```
+
+- [ ] **Step 4: Run tests to confirm they pass**
+
+```bash
+go test ./engine/cache/... -run TestLRU -v
+```
+
+Expected: PASS (both tests).
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add engine/cache/lru.go engine/cache/lru_test.go
+git commit -m "Add concurrency-safe LRU page cache"
+```
+
+---
+
+### Task 9: Prefetch pool
+
+**Files:**
+- Create: `engine/cache/prefetch.go`
+- Test: `engine/cache/prefetch_test.go`
+
+- [ ] **Step 1: Write the failing test**
+
+```go
+// engine/cache/prefetch_test.go
+package cache
+
+import (
+	"fmt"
+	"testing"
+	"time"
+)
+
+type fakeDecoder struct {
+	pages [][]byte
+}
+
+func (f *fakeDecoder) PageCount() int { return len(f.pages) }
+func (f *fakeDecoder) PageBytes(i int) ([]byte, error) {
+	if i < 0 || i >= len(f.pages) {
+		return nil, fmt.Errorf("out of range")
+	}
+	return f.pages[i], nil
+}
+
+func TestPrefetcher_Ahead_PopulatesCache(t *testing.T) {
+	decoder := &fakeDecoder{pages: [][]byte{[]byte("p0"), []byte("p1"), []byte("p2")}}
+	c := NewLRU(10)
+	p := NewPrefetcher(decoder, c, 2)
+
+	p.Ahead([]int{1, 2})
+
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		_, ok1 := c.Get(1)
+		_, ok2 := c.Get(2)
+		if ok1 && ok2 {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("prefetched pages did not appear in cache within timeout")
+}
+```
+
+- [ ] **Step 2: Run to confirm it fails to compile**
+
+```bash
+go test ./engine/cache/... -run TestPrefetcher -v
+```
+
+Expected: FAIL — `NewPrefetcher` undefined.
+
+- [ ] **Step 3: Implement `prefetch.go`**
+
+```go
+// engine/cache/prefetch.go
+package cache
+
+import "sync"
+
+// PageDecoder decodes the raw bytes of a single page. Implementations
+// wrap an archive.Archive.
+type PageDecoder interface {
+	PageCount() int
+	PageBytes(i int) ([]byte, error)
+}
+
+// Prefetcher decodes pages ahead of the current reading position into
+// an LRU cache using a small worker pool, so page turns hit a warm
+// cache instead of blocking on decode.
+type Prefetcher struct {
+	decoder PageDecoder
+	cache   *LRU
+	workers int
+
+	mu      sync.Mutex
+	pending map[int]bool
+}
+
+func NewPrefetcher(decoder PageDecoder, cache *LRU, workers int) *Prefetcher {
+	return &Prefetcher{
+		decoder: decoder,
+		cache:   cache,
+		workers: workers,
+		pending: make(map[int]bool),
+	}
+}
+
+// Ahead kicks off background decoding of the given page indices that
+// aren't already cached or already in flight, and returns immediately;
+// results land in the cache asynchronously.
+func (p *Prefetcher) Ahead(pages []int) {
+	go func() {
+		sem := make(chan struct{}, p.workers)
+		var wg sync.WaitGroup
+		for _, i := range pages {
+			if i < 0 || i >= p.decoder.PageCount() {
+				continue
+			}
+			if _, ok := p.cache.Get(i); ok {
+				continue
+			}
+			p.mu.Lock()
+			if p.pending[i] {
+				p.mu.Unlock()
+				continue
+			}
+			p.pending[i] = true
+			p.mu.Unlock()
+
+			wg.Add(1)
+			sem <- struct{}{}
+			go func(page int) {
+				defer wg.Done()
+				defer func() { <-sem }()
+				data, err := p.decoder.PageBytes(page)
+				p.mu.Lock()
+				delete(p.pending, page)
+				p.mu.Unlock()
+				if err != nil {
+					return // decode errors surface again on-demand at read time
+				}
+				p.cache.Put(page, data)
+			}(i)
+		}
+		wg.Wait()
+	}()
+}
+```
+
+- [ ] **Step 4: Run tests to confirm they pass**
+
+```bash
+go test ./engine/cache/... -v
+```
+
+Expected: PASS (all cache package tests).
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add engine/cache/prefetch.go engine/cache/prefetch_test.go
+git commit -m "Add background prefetch pool"
+```
+
+---
+
+### Task 10: Comic Session façade
+
+**Files:**
+- Create: `engine/comic/session.go`
+- Test: `engine/comic/session_test.go`
+
+This is the Engine's public API surface: the only thing a future UI (or a future HTTP server, per the spec's extensibility design) calls. Plain methods taking/returning simple data, no shared mutable state exposed.
+
+- [ ] **Step 1: Write the failing test**
+
+```go
+// engine/comic/session_test.go
+package comic
+
+import (
+	"path/filepath"
+	"testing"
+
+	"longbox-reader/engine/progress"
+)
+
+func newTestStore(t *testing.T) *progress.Store {
+	t.Helper()
+	s, err := progress.Open(filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("progress.Open() error = %v", err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func TestSession_NavigationAndAutoRead(t *testing.T) {
+	store := newTestStore(t)
+	s, err := Open("../archive/testdata/sample.cbz", "testhash", store)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	if got := s.PageCount(); got != 5 {
+		t.Fatalf("PageCount() = %d, want 5", got)
+	}
+
+	for i := 0; i < 4; i++ {
+		if _, err := s.NextPage(); err != nil {
+			t.Fatalf("NextPage() at step %d error = %v", i, err)
+		}
+	}
+	if s.CurrentPage() != 4 {
+		t.Fatalf("CurrentPage() = %d, want 4 (last page)", s.CurrentPage())
+	}
+
+	rec, ok, err := store.Get("testhash")
+	if err != nil || !ok {
+		t.Fatalf("store.Get() = %+v, %v, %v", rec, ok, err)
+	}
+	if !rec.Read {
+		t.Error("comic should be auto-marked read after reaching the last page")
+	}
+
+	if err := s.MarkUnread(); err != nil {
+		t.Fatalf("MarkUnread() error = %v", err)
+	}
+	rec, _, _ = store.Get("testhash")
+	if rec.Read {
+		t.Error("MarkUnread() should override the automatic read state")
+	}
+}
+```
+
+- [ ] **Step 2: Run to confirm it fails to compile**
+
+```bash
+go test ./engine/comic/... -v
+```
+
+Expected: FAIL — `Open` undefined.
+
+- [ ] **Step 3: Implement `session.go`**
+
+```go
+// engine/comic/session.go
+package comic
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"longbox-reader/engine/archive"
+	"longbox-reader/engine/cache"
+	"longbox-reader/engine/progress"
+)
+
+const (
+	lookahead  = 3
+	lookbehind = 2
+)
+
+// Session represents one open comic: its pages, current position, and
+// the prefetch cache backing fast navigation.
+type Session struct {
+	hash     string
+	arc      archive.Archive
+	progress *progress.Store
+	cache    *cache.LRU
+	prefetch *cache.Prefetcher
+	current  int
+}
+
+// Open opens the comic archive at path (identified by hash, the same
+// content hash YACReaderLibrary computes) and restores the last-read
+// page from the progress store, if any.
+func Open(path, hash string, store *progress.Store) (*Session, error) {
+	arc, err := openArchive(path)
+	if err != nil {
+		return nil, err
+	}
+
+	current := 0
+	if rec, ok, err := store.Get(hash); err == nil && ok {
+		current = rec.CurrentPage
+	}
+	if current < 0 || current >= len(arc.Pages()) {
+		current = 0
+	}
+
+	c := cache.NewLRU(lookahead + lookbehind + 1)
+	pf := cache.NewPrefetcher(pageDecoder{arc}, c, 2)
+
+	s := &Session{hash: hash, arc: arc, progress: store, cache: c, prefetch: pf, current: current}
+	s.prefetchAround(current)
+	return s, nil
+}
+
+func openArchive(path string) (archive.Archive, error) {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".cbz":
+		return archive.OpenZip(path)
+	case ".cbr":
+		return archive.OpenRar(path)
+	default:
+		return nil, fmt.Errorf("unsupported comic archive type: %s", path)
+	}
+}
+
+type pageDecoder struct{ arc archive.Archive }
+
+func (d pageDecoder) PageCount() int                  { return len(d.arc.Pages()) }
+func (d pageDecoder) PageBytes(i int) ([]byte, error) { return d.arc.PageBytes(i) }
+
+func (s *Session) PageCount() int   { return len(s.arc.Pages()) }
+func (s *Session) CurrentPage() int { return s.current }
+
+// CurrentPageImage returns the decoded bytes of the current page,
+// serving from cache when available.
+func (s *Session) CurrentPageImage() ([]byte, error) {
+	return s.pageImage(s.current)
+}
+
+func (s *Session) pageImage(i int) ([]byte, error) {
+	if data, ok := s.cache.Get(i); ok {
+		return data, nil
+	}
+	data, err := s.arc.PageBytes(i)
+	if err != nil {
+		return nil, err
+	}
+	s.cache.Put(i, data)
+	return data, nil
+}
+
+func (s *Session) prefetchAround(i int) {
+	var pages []int
+	for p := i + 1; p <= i+lookahead; p++ {
+		pages = append(pages, p)
+	}
+	s.prefetch.Ahead(pages)
+}
+
+// SetCurrentPage moves to page i, returning its decoded bytes. Reaching
+// the last page automatically marks the comic read.
+func (s *Session) SetCurrentPage(i int) ([]byte, error) {
+	if i < 0 || i >= s.PageCount() {
+		return nil, fmt.Errorf("page index %d out of range (0-%d)", i, s.PageCount()-1)
+	}
+	s.current = i
+	data, err := s.pageImage(i)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.progress.SetCurrentPage(s.hash, i); err != nil {
+		return nil, err
+	}
+	if i == s.PageCount()-1 {
+		if err := s.progress.SetRead(s.hash, true); err != nil {
+			return nil, err
+		}
+	}
+	s.prefetchAround(i)
+	return data, nil
+}
+
+func (s *Session) NextPage() ([]byte, error) { return s.SetCurrentPage(s.current + 1) }
+func (s *Session) PrevPage() ([]byte, error) { return s.SetCurrentPage(s.current - 1) }
+
+// MarkRead/MarkUnread let the user override read status regardless of
+// current page position.
+func (s *Session) MarkRead() error   { return s.progress.SetRead(s.hash, true) }
+func (s *Session) MarkUnread() error { return s.progress.SetRead(s.hash, false) }
+
+func (s *Session) Close() error { return s.arc.Close() }
+```
+
+- [ ] **Step 4: Run tests to confirm they pass**
+
+```bash
+go test ./engine/comic/... -v
+```
+
+Expected: PASS (`TestSession_NavigationAndAutoRead`).
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add engine/comic/
+git commit -m "Add Comic Session facade tying archive, progress, and cache together"
+```
+
+---
+
+### Task 11: CLI smoke-test harness
+
+**Files:**
+- Create: `cmd/enginecli/main.go`
+
+This exercises the whole engine against real files with no GUI at all — the concrete proof this subsystem is "working, testable software on its own."
+
+- [ ] **Step 1: Implement `main.go`**
+
+```go
+// cmd/enginecli/main.go
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"longbox-reader/engine/comic"
+	"longbox-reader/engine/progress"
+	"longbox-reader/engine/yacreader"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(1)
+	}
+	switch os.Args[1] {
+	case "list":
+		runList(os.Args[2:])
+	case "page":
+		runPage(os.Args[2:])
+	default:
+		usage()
+		os.Exit(1)
+	}
+}
+
+func usage() {
+	fmt.Println("usage:")
+	fmt.Println("  enginecli list <path-to-library.ydb>")
+	fmt.Println("  enginecli page <path-to-comic.cbz-or-cbr> <page-index> <output-file>")
+}
+
+func runList(args []string) {
+	fs := flag.NewFlagSet("list", flag.ExitOnError)
+	fs.Parse(args)
+	if fs.NArg() < 1 {
+		usage()
+		os.Exit(1)
+	}
+	db, err := yacreader.Open(fs.Arg(0))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+	defer db.Close()
+
+	folders, err := db.FolderTree()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+	for _, f := range folders {
+		comics, err := db.ComicsInFolder(f.ID)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error listing", f.Path, ":", err)
+			continue
+		}
+		fmt.Printf("%s (%d comics)\n", f.Path, len(comics))
+		for _, c := range comics {
+			fmt.Printf("  %s [hash=%s pages=%d currentPage=%d read=%v]\n",
+				c.FileName, c.Hash, c.NumPages, c.CurrentPage, c.Read)
+		}
+	}
+}
+
+func runPage(args []string) {
+	fs := flag.NewFlagSet("page", flag.ExitOnError)
+	fs.Parse(args)
+	if fs.NArg() < 3 {
+		usage()
+		os.Exit(1)
+	}
+	comicPath := fs.Arg(0)
+	var pageIndex int
+	fmt.Sscanf(fs.Arg(1), "%d", &pageIndex)
+	outPath := fs.Arg(2)
+
+	store, err := progress.Open(filepath.Join(os.TempDir(), "enginecli-progress.db"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+	defer store.Close()
+
+	sess, err := comic.Open(comicPath, "enginecli-smoke-test", store)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+	defer sess.Close()
+
+	data, err := sess.SetCurrentPage(pageIndex)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+	if err := os.WriteFile(outPath, data, 0644); err != nil {
+		fmt.Fprintln(os.Stderr, "error writing output:", err)
+		os.Exit(1)
+	}
+	fmt.Printf("wrote page %d of %d to %s (%d bytes)\n", pageIndex, sess.PageCount(), outPath, len(data))
+}
+```
+
+- [ ] **Step 2: Build it**
+
+```bash
+go build -o bin/enginecli.exe ./cmd/enginecli
+```
+
+Expected: builds with no errors, produces `bin/enginecli.exe`.
+
+- [ ] **Step 3: Smoke-test against the real library**
+
+```bash
+./bin/enginecli.exe list "F:\Comics\Image\.yacreaderlibrary\library.ydb"
+```
+
+Expected: prints the folder tree and comics with hashes/page counts/read state — should match the 13 folders / 408 comics inspected during planning.
+
+- [ ] **Step 4: Smoke-test page decoding against a real comic**
+
+Pick any `.cbz` or `.cbr` path printed by Step 3, then:
+
+```bash
+./bin/enginecli.exe page "<path-to-a-real-comic>" 0 out.png
+```
+
+Expected: `wrote page 0 of N to out.png (... bytes)`. Open `out.png` to visually confirm it's a real comic page.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add cmd/enginecli/main.go
+git commit -m "Add enginecli smoke-test harness for manual end-to-end verification"
+```
+
+---
+
+### Task 12: Full suite verification
+
+**Files:** none (verification only)
+
+- [ ] **Step 1: Run the entire test suite**
+
+```bash
+go vet ./...
+go test ./... -v
+```
+
+Expected: `go vet` reports nothing; every test across `engine/archive`, `engine/yacreader`, `engine/progress`, `engine/cache`, `engine/comic` passes.
+
+- [ ] **Step 2: Confirm the module builds cleanly end-to-end**
+
+```bash
+go build ./...
+```
+
+Expected: no errors.
+
+- [ ] **Step 3: Final commit (only if any of the above required fixes)**
+
+```bash
+git add -A
+git commit -m "Fix issues found in full-suite verification pass"
+```
+
+(Skip this step if nothing needed changing.)
+
+---
+
+## Non-goals (this plan)
+
+- The Fyne UI — a separate plan, written after this one is implemented, against the actual `comic.Session` / `yacreader.DB` / `progress.Store` APIs that emerge here.
+- Any HTTP server wrapper (per the spec, this stays additive/future work).
+- Bookmarks (out of scope per the spec).
