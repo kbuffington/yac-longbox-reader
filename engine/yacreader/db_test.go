@@ -231,6 +231,169 @@ func TestFolderTree_ConcurrentReadersSurviveLockContention(t *testing.T) {
 // errors.Is(err, ErrLibraryBusy) -- the mechanism a caller (e.g. a UI) needs
 // to show a distinct "library busy, retrying..." indicator instead of a
 // generic error.
+// insertComicInfo seeds a single comic_info row directly (bypassing any
+// application logic) so writer tests have something to target.
+func insertComicInfo(t *testing.T, path, hash string, currentPage int, read, hasBeenOpened bool) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("sql.Open() (seed) error = %v", err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(
+		`INSERT INTO comic_info (title, numPages, hash, currentPage, read, hasBeenOpened) VALUES (?, ?, ?, ?, ?, ?)`,
+		"Test Comic", 10, hash, currentPage, read, hasBeenOpened,
+	); err != nil {
+		t.Fatalf("seed comic_info: %v", err)
+	}
+}
+
+func TestOpenWriter_CanWrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "library.ydb")
+	setupLibraryFile(t, path)
+
+	w, err := OpenWriter(path)
+	if err != nil {
+		t.Fatalf("OpenWriter() error = %v", err)
+	}
+	defer w.Close()
+
+	if _, err := w.sql.Exec(
+		`INSERT INTO folder (id, parentId, name, path) VALUES (99, 1, 'writable', '/writable')`,
+	); err != nil {
+		t.Fatalf("write through OpenWriter()'d connection failed: %v", err)
+	}
+}
+
+func TestWriteProgress_UpdatesOnlyFourColumns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "library.ydb")
+	setupLibraryFile(t, path)
+	insertComicInfo(t, path, "target-hash", 1, false, false)
+
+	w, err := OpenWriter(path)
+	if err != nil {
+		t.Fatalf("OpenWriter() error = %v", err)
+	}
+	defer w.Close()
+
+	if err := w.WriteProgress("target-hash", 9, true); err != nil {
+		t.Fatalf("WriteProgress() error = %v", err)
+	}
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open() (verify) error = %v", err)
+	}
+	defer db.Close()
+	var title string
+	var numPages, currentPage int
+	var read, hasBeenOpened bool
+	if err := db.sql.QueryRow(
+		`SELECT title, numPages, currentPage, read, hasBeenOpened FROM comic_info WHERE hash = ?`, "target-hash",
+	).Scan(&title, &numPages, &currentPage, &read, &hasBeenOpened); err != nil {
+		t.Fatalf("query comic_info: %v", err)
+	}
+	if title != "Test Comic" || numPages != 10 {
+		t.Errorf("unrelated columns changed: title=%q numPages=%d, want unchanged (Test Comic, 10)", title, numPages)
+	}
+	if currentPage != 10 {
+		t.Errorf("currentPage = %d, want 10 (0-based 9 -> 1-based 10)", currentPage)
+	}
+	if !read {
+		t.Error("read = false, want true")
+	}
+	if !hasBeenOpened {
+		t.Error("hasBeenOpened = false, want true")
+	}
+}
+
+func TestWriteProgress_ZeroBasedToOneBasedConversion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "library.ydb")
+	setupLibraryFile(t, path)
+	insertComicInfo(t, path, "conv-hash", 1, false, false)
+
+	w, err := OpenWriter(path)
+	if err != nil {
+		t.Fatalf("OpenWriter() error = %v", err)
+	}
+	defer w.Close()
+
+	if err := w.WriteProgress("conv-hash", 0, false); err != nil {
+		t.Fatalf("WriteProgress() error = %v", err)
+	}
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open() (verify) error = %v", err)
+	}
+	defer db.Close()
+	var currentPage int
+	if err := db.sql.QueryRow(`SELECT currentPage FROM comic_info WHERE hash = ?`, "conv-hash").Scan(&currentPage); err != nil {
+		t.Fatalf("query comic_info: %v", err)
+	}
+	if currentPage != 1 {
+		t.Errorf("currentPage = %d, want 1 (0-based page 0 -> 1-based 1)", currentPage)
+	}
+}
+
+func TestWriteProgress_HashNotFound(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "library.ydb")
+	setupLibraryFile(t, path)
+
+	w, err := OpenWriter(path)
+	if err != nil {
+		t.Fatalf("OpenWriter() error = %v", err)
+	}
+	defer w.Close()
+
+	err = w.WriteProgress("nonexistent-hash", 0, false)
+	if err == nil {
+		t.Fatal("WriteProgress() error = nil for a hash with no comic_info row, want non-nil")
+	}
+	if !errors.Is(err, ErrComicNotFound) {
+		t.Errorf("WriteProgress() error = %v, want errors.Is(err, ErrComicNotFound) = true", err)
+	}
+}
+
+// TestWriteProgress_ReturnsErrLibraryBusyOnSustainedLockContention mirrors
+// TestFolderTree_ReturnsErrLibraryBusyOnSustainedLockContention's pattern
+// (deliberately tiny busy_timeout, real lock contention via
+// locking_mode=EXCLUSIVE + a real write) applied to the write path instead
+// of the read path.
+func TestWriteProgress_ReturnsErrLibraryBusyOnSustainedLockContention(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "library.ydb")
+	setupLibraryFile(t, path)
+	insertComicInfo(t, path, "busy-hash", 1, false, false)
+
+	sqlDB, err := sql.Open("sqlite", fmt.Sprintf("file:%s?_pragma=busy_timeout(50)", path))
+	if err != nil {
+		t.Fatalf("sql.Open() (writer under test) error = %v", err)
+	}
+	defer sqlDB.Close()
+	w := &Writer{sql: sqlDB}
+
+	lockerDB, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("sql.Open() (lock holder) error = %v", err)
+	}
+	defer lockerDB.Close()
+	lockerDB.SetMaxOpenConns(1)
+	if _, err := lockerDB.Exec("PRAGMA locking_mode=EXCLUSIVE"); err != nil {
+		t.Fatalf("set locking_mode=EXCLUSIVE: %v", err)
+	}
+	if _, err := lockerDB.Exec("INSERT INTO folder (id, parentId, name, path) VALUES (999, 1, 'lockholder', '/lockholder')"); err != nil {
+		t.Fatalf("lock holder: trigger exclusive lock acquisition: %v", err)
+	}
+
+	err = w.WriteProgress("busy-hash", 5, true)
+	if err == nil {
+		t.Fatal("WriteProgress() error = nil while a lock is held, want a wrapped SQLITE_BUSY error")
+	}
+	if !errors.Is(err, ErrLibraryBusy) {
+		t.Fatalf("WriteProgress() error = %v, want errors.Is(err, ErrLibraryBusy) = true", err)
+	}
+}
+
 func TestFolderTree_ReturnsErrLibraryBusyOnSustainedLockContention(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "library.ydb")
 	setupLibraryFile(t, path)

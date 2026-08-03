@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	sqlite "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
@@ -22,6 +23,11 @@ type DB struct {
 // (e.g. a UI) can check for this with errors.Is to show a distinct
 // "library busy, retrying..." indicator instead of a generic error.
 var ErrLibraryBusy = errors.New("library busy")
+
+// ErrComicNotFound indicates a write-back targeted a hash with no matching
+// comic_info row -- e.g. the comic was removed from library.ydb (by a
+// rescan after the file was deleted) since this app last saw it.
+var ErrComicNotFound = errors.New("comic not found in library.ydb")
 
 // busyTimeoutMillis is the SQLite busy_timeout, in milliseconds, applied to
 // every connection opened against library.ydb (see Open). It's shared
@@ -106,4 +112,73 @@ func wrapQueryErr(op string, err error) error {
 		return fmt.Errorf("%s: %w: %w", op, ErrLibraryBusy, err)
 	}
 	return fmt.Errorf("%s: %w", op, err)
+}
+
+// Writer provides write access to library.ydb's progress-related
+// comic_info columns (currentPage, read, hasBeenOpened, lastTimeOpened)
+// only -- it never touches any other column or table. Scanning, indexing,
+// and cover generation remain YACReaderLibrary's job. A distinct type from
+// DB (which is opened read-only via mode=ro at the driver level and is
+// physically incapable of writing), not a mode flag on it, so read and
+// write access stay visibly separate at the type level.
+type Writer struct {
+	sql *sql.DB
+}
+
+// OpenWriter opens the library.ydb file at path for writing back progress.
+// Uses the same busy_timeout DSN pragma pattern Open does, for the same
+// reason: applied to every physical connection the pool opens, not just
+// whichever one happens to serve the first call. Deliberately does not
+// pin the pool to one connection the way progress.Store does (its
+// SetMaxOpenConns(1)): that pattern serializes an app-owned writer against
+// itself, but here SQLite already serializes actual writes at the file
+// level regardless of pool size, and Checkpoint's own retry loop absorbs
+// contention -- so there's nothing per-connection pinning would add. If a
+// future caller ever shares one *Writer across concurrently-checkpointing
+// Sessions, revisit this.
+func OpenWriter(path string) (*Writer, error) {
+	sqlDB, err := sql.Open("sqlite", fmt.Sprintf("file:%s?_pragma=busy_timeout(%d)", path, busyTimeoutMillis))
+	if err != nil {
+		return nil, fmt.Errorf("open library.ydb for writing %q: %w", path, err)
+	}
+	var busyTimeout int
+	if err := sqlDB.QueryRow("PRAGMA busy_timeout").Scan(&busyTimeout); err != nil {
+		sqlDB.Close()
+		return nil, fmt.Errorf("open library.ydb for writing %q: %w", path, err)
+	}
+	if busyTimeout != busyTimeoutMillis {
+		sqlDB.Close()
+		return nil, fmt.Errorf("open library.ydb for writing %q: busy_timeout not applied (got %d, want %d)", path, busyTimeout, busyTimeoutMillis)
+	}
+	return &Writer{sql: sqlDB}, nil
+}
+
+func (w *Writer) Close() error { return w.sql.Close() }
+
+// WriteProgress pushes currentPage/read back to hash's comic_info row,
+// converting currentPage from this Engine's 0-based convention to
+// YACReaderLibrary's 1-based on-disk convention (the inverse of
+// yacToZeroBasedPage), and also sets hasBeenOpened=1 and lastTimeOpened=now.
+// Only these four columns are ever touched. Returns ErrComicNotFound
+// (errors.Is-checkable) if no row matches hash, distinct from lock
+// contention (errors.Is(err, ErrLibraryBusy), via the same detection the
+// read path already uses).
+func (w *Writer) WriteProgress(hash string, currentPage int, read bool) error {
+	yacCurrentPage := currentPage + 1
+	result, err := w.sql.Exec(`
+		UPDATE comic_info
+		SET currentPage = ?, read = ?, hasBeenOpened = 1, lastTimeOpened = ?
+		WHERE hash = ?`,
+		yacCurrentPage, read, time.Now().Unix(), hash)
+	if err != nil {
+		return wrapQueryErr(fmt.Sprintf("write progress for hash %q", hash), err)
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("write progress for hash %q: %w", hash, err)
+	}
+	if rowsAffected == 0 {
+		return fmt.Errorf("write progress for hash %q: %w", hash, ErrComicNotFound)
+	}
+	return nil
 }
