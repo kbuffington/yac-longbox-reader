@@ -78,18 +78,30 @@ func (db *DB) ComicsInFolder(folderID int64) ([]Comic, error) {
 	var comics []Comic
 	for rows.Next() {
 		var c Comic
+		var path sql.NullString
 		var title sql.NullString
 		var numPages sql.NullInt64
 		var rawCurrentPage int
-		if err := rows.Scan(&c.ID, &c.FolderID, &c.FileName, &c.Path, &c.Hash,
-			&title, &numPages, &rawCurrentPage, &c.Read, &c.HasBeenOpened); err != nil {
+		var read sql.NullBool
+		var hasBeenOpened sql.NullBool
+		if err := rows.Scan(&c.ID, &c.FolderID, &c.FileName, &path, &c.Hash,
+			&title, &numPages, &rawCurrentPage, &read, &hasBeenOpened); err != nil {
 			return nil, fmt.Errorf("scan comic: %w", err)
+		}
+		if path.Valid {
+			c.Path = path.String
 		}
 		if title.Valid {
 			c.Title = title.String
 		}
 		if numPages.Valid {
 			c.NumPages = int(numPages.Int64)
+		}
+		if read.Valid {
+			c.Read = read.Bool
+		}
+		if hasBeenOpened.Valid {
+			c.HasBeenOpened = hasBeenOpened.Bool
 		}
 		c.CurrentPage = yacToZeroBasedPage(rawCurrentPage)
 		comics = append(comics, c)
@@ -116,22 +128,34 @@ func (db *DB) FindComicByPath(path string) (c Comic, ok bool, err error) {
 		FROM comic c
 		JOIN comic_info ci ON c.comicInfoId = ci.id
 		WHERE c.path = ?`, path)
+	var pathVal sql.NullString
 	var title sql.NullString
 	var numPages sql.NullInt64
 	var rawCurrentPage int
-	err = row.Scan(&c.ID, &c.FolderID, &c.FileName, &c.Path, &c.Hash,
-		&title, &numPages, &rawCurrentPage, &c.Read, &c.HasBeenOpened)
+	var read sql.NullBool
+	var hasBeenOpened sql.NullBool
+	err = row.Scan(&c.ID, &c.FolderID, &c.FileName, &pathVal, &c.Hash,
+		&title, &numPages, &rawCurrentPage, &read, &hasBeenOpened)
 	if err == sql.ErrNoRows {
 		return Comic{}, false, nil
 	}
 	if err != nil {
 		return Comic{}, false, fmt.Errorf("find comic by path %q: %w", path, err)
 	}
+	if pathVal.Valid {
+		c.Path = pathVal.String
+	}
 	if title.Valid {
 		c.Title = title.String
 	}
 	if numPages.Valid {
 		c.NumPages = int(numPages.Int64)
+	}
+	if read.Valid {
+		c.Read = read.Bool
+	}
+	if hasBeenOpened.Valid {
+		c.HasBeenOpened = hasBeenOpened.Bool
 	}
 	c.CurrentPage = yacToZeroBasedPage(rawCurrentPage)
 	return c, true, nil

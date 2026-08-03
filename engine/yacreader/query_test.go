@@ -27,6 +27,11 @@ func newTestDB(t *testing.T) *DB {
 			VALUES (1, 'Saga 1', 22, 'hash-saga-1', 5, 0, 1);
 		INSERT INTO comic (id, parentId, comicInfoId, fileName, path)
 			VALUES (1, 2, 1, 'Saga 01.cbz', '/Saga/Saga 01.cbz');
+		INSERT INTO folder (id, parentId, name, path) VALUES (3, 1, 'NullFolder', '/NullFolder');
+		INSERT INTO comic_info (id, title, numPages, hash, currentPage, read, hasBeenOpened)
+			VALUES (2, NULL, NULL, 'hash-null-1', 1, NULL, NULL);
+		INSERT INTO comic (id, parentId, comicInfoId, fileName, path)
+			VALUES (2, 3, 2, 'Null 01.cbz', NULL);
 	`
 	if _, err := sqlDB.Exec(seed); err != nil {
 		t.Fatalf("seed fixture: %v", err)
@@ -42,8 +47,10 @@ func TestFolderTree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FolderTree() error = %v", err)
 	}
-	if len(folders) != 2 {
-		t.Fatalf("got %d folders, want 2", len(folders))
+	// 3, not 2: the fixture also seeds folder id 3 (used by
+	// TestComicsInFolderWithNulls below).
+	if len(folders) != 3 {
+		t.Fatalf("got %d folders, want 3", len(folders))
 	}
 }
 
@@ -88,12 +95,40 @@ func TestFindComicByPath(t *testing.T) {
 	}
 }
 
+// TestComicsInFolderWithNulls covers a comic row whose read, hasBeenOpened,
+// and path columns are all NULL — legal per the schema (none of the three
+// is NOT NULL) even though a well-behaved YACReaderLibrary write normally
+// populates them. ComicsInFolder must tolerate this and fall back to zero
+// values instead of erroring out of the whole folder listing.
+func TestComicsInFolderWithNulls(t *testing.T) {
+	db := newTestDB(t)
+	defer db.Close()
+
+	comics, err := db.ComicsInFolder(3)
+	if err != nil {
+		t.Fatalf("ComicsInFolder() error = %v", err)
+	}
+	if len(comics) != 1 {
+		t.Fatalf("got %d comics, want 1", len(comics))
+	}
+	c := comics[0]
+	if c.Path != "" {
+		t.Errorf("c.Path = %q, want \"\" (zero value) for NULL path", c.Path)
+	}
+	if c.Read != false {
+		t.Errorf("c.Read = %v, want false (zero value) for NULL read", c.Read)
+	}
+	if c.HasBeenOpened != false {
+		t.Errorf("c.HasBeenOpened = %v, want false (zero value) for NULL hasBeenOpened", c.HasBeenOpened)
+	}
+}
+
 func TestYacToZeroBasedPage(t *testing.T) {
 	cases := []struct {
 		raw  int
 		want int
 	}{
-		{1, 0},  // first page viewed -> index 0
+		{1, 0}, // first page viewed -> index 0
 		{5, 4},
 		{22, 21},
 		{0, 0},  // defensive clamp: shouldn't happen given the column's DEFAULT 1, but must not go negative
