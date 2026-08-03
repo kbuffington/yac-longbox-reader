@@ -1,3 +1,5 @@
+// Package comic ties together archive access, decoded-page caching,
+// and persisted reading progress behind a single facade type.
 package comic
 
 import (
@@ -39,18 +41,24 @@ type Session struct {
 // from YACReaderLibrary's 1-based on-disk column; do not pass the raw
 // library.ydb value directly.
 func Open(path, hash string, yacCurrentPage int, yacRead bool, store *progress.Store) (*Session, error) {
-	if err := store.ImportIfMissing(hash, yacCurrentPage, yacRead); err != nil {
-		return nil, fmt.Errorf("import progress for %q: %w", hash, err)
-	}
-
 	arc, err := openArchive(path)
 	if err != nil {
 		return nil, err
+	}
+	if len(arc.Pages()) == 0 {
+		arc.Close()
+		return nil, fmt.Errorf("no readable pages in archive: %s", path)
+	}
+
+	if err := store.ImportIfMissing(hash, yacCurrentPage, yacRead); err != nil {
+		arc.Close()
+		return nil, fmt.Errorf("import progress for %q: %w", hash, err)
 	}
 
 	current := 0
 	rec, ok, err := store.Get(hash)
 	if err != nil {
+		arc.Close()
 		return nil, fmt.Errorf("get progress for %q: %w", hash, err)
 	}
 	if ok {
@@ -64,7 +72,7 @@ func Open(path, hash string, yacCurrentPage int, yacRead bool, store *progress.S
 	pf := cache.NewPrefetcher(pageDecoder{arc}, c, 2)
 
 	s := &Session{hash: hash, arc: arc, progress: store, cache: c, prefetch: pf, current: current}
-	s.prefetchAround(current)
+	s.prefetchForward(current)
 	return s, nil
 }
 
@@ -105,7 +113,10 @@ func (s *Session) pageImage(i int) ([]byte, error) {
 	return data, nil
 }
 
-func (s *Session) prefetchAround(i int) {
+// prefetchForward kicks off background decoding of the pages ahead of i.
+// It never prefetches backward -- "warmth" behind the current page comes
+// entirely from the LRU cache's capacity, not from active prefetching.
+func (s *Session) prefetchForward(i int) {
 	var pages []int
 	for p := i + 1; p <= i+lookahead; p++ {
 		pages = append(pages, p)
@@ -135,11 +146,11 @@ func (s *Session) SetCurrentPage(i int) ([]byte, error) {
 	s.current = i
 	if i == s.PageCount()-1 {
 		if err := s.progress.SetRead(s.hash, true); err != nil {
-			s.prefetchAround(i)
+			s.prefetchForward(i)
 			return data, fmt.Errorf("mark comic read: %w", err)
 		}
 	}
-	s.prefetchAround(i)
+	s.prefetchForward(i)
 	return data, nil
 }
 

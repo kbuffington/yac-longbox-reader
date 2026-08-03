@@ -78,11 +78,11 @@ func TestLRU_PutOverwritesExistingKey(t *testing.T) {
 }
 
 // TestLRU_ConcurrentAccess exercises Get/Put from many goroutines at once
-// against a shared, small-capacity LRU. This environment cannot run
-// `go test -race` (no C compiler available), so this test's value comes
-// from actually driving concurrent access and checking internal
-// invariants afterward rather than from race detection. It is a
-// reasonable stand-in for -race, not a full substitute.
+// against a shared, small-capacity LRU and checks internal invariants
+// afterward. This complements (rather than replaces) running the suite
+// with `go test -race`, which catches data races directly; this test
+// additionally verifies the cache's list/map bookkeeping stays consistent
+// and within capacity under concurrent load.
 func TestLRU_ConcurrentAccess(t *testing.T) {
 	const (
 		numGoroutines    = 32

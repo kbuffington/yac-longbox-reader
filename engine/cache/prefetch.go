@@ -18,7 +18,6 @@ type PageDecoder interface {
 type Prefetcher struct {
 	decoder PageDecoder
 	cache   *LRU
-	workers int
 	sem     chan struct{}
 
 	mu      sync.Mutex
@@ -37,7 +36,6 @@ func NewPrefetcher(decoder PageDecoder, cache *LRU, workers int) *Prefetcher {
 	return &Prefetcher{
 		decoder: decoder,
 		cache:   cache,
-		workers: workers,
 		sem:     make(chan struct{}, workers),
 		pending: make(map[int]bool),
 	}

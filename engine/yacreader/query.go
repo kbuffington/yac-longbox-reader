@@ -47,7 +47,7 @@ func yacToZeroBasedPage(yacCurrentPage int) int {
 func (db *DB) FolderTree() ([]Folder, error) {
 	rows, err := db.sql.Query(`SELECT id, parentId, name, path FROM folder`)
 	if err != nil {
-		return nil, fmt.Errorf("query folders: %w", err)
+		return nil, wrapQueryErr("query folders", err)
 	}
 	defer rows.Close()
 
@@ -55,11 +55,14 @@ func (db *DB) FolderTree() ([]Folder, error) {
 	for rows.Next() {
 		var f Folder
 		if err := rows.Scan(&f.ID, &f.ParentID, &f.Name, &f.Path); err != nil {
-			return nil, fmt.Errorf("scan folder: %w", err)
+			return nil, wrapQueryErr("scan folder", err)
 		}
 		folders = append(folders, f)
 	}
-	return folders, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, wrapQueryErr("query folders", err)
+	}
+	return folders, nil
 }
 
 // ComicsInFolder returns every comic directly inside the given folder.
@@ -71,7 +74,7 @@ func (db *DB) ComicsInFolder(folderID int64) ([]Comic, error) {
 		JOIN comic_info ci ON c.comicInfoId = ci.id
 		WHERE c.parentId = ?`, folderID)
 	if err != nil {
-		return nil, fmt.Errorf("query comics: %w", err)
+		return nil, wrapQueryErr("query comics", err)
 	}
 	defer rows.Close()
 
@@ -86,7 +89,7 @@ func (db *DB) ComicsInFolder(folderID int64) ([]Comic, error) {
 		var hasBeenOpened sql.NullBool
 		if err := rows.Scan(&c.ID, &c.FolderID, &c.FileName, &path, &c.Hash,
 			&title, &numPages, &rawCurrentPage, &read, &hasBeenOpened); err != nil {
-			return nil, fmt.Errorf("scan comic: %w", err)
+			return nil, wrapQueryErr("scan comic", err)
 		}
 		if path.Valid {
 			c.Path = path.String
@@ -110,7 +113,10 @@ func (db *DB) ComicsInFolder(folderID int64) ([]Comic, error) {
 		}
 		comics = append(comics, c)
 	}
-	return comics, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, wrapQueryErr("query comics", err)
+	}
+	return comics, nil
 }
 
 // CoverPath returns the expected path to a comic's pre-generated cover
@@ -144,7 +150,7 @@ func (db *DB) FindComicByPath(path string) (c Comic, ok bool, err error) {
 		return Comic{}, false, nil
 	}
 	if err != nil {
-		return Comic{}, false, fmt.Errorf("find comic by path %q: %w", path, err)
+		return Comic{}, false, wrapQueryErr(fmt.Sprintf("find comic by path %q", path), err)
 	}
 	if pathVal.Valid {
 		c.Path = pathVal.String

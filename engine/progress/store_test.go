@@ -126,6 +126,142 @@ func TestGet_NonexistentHash(t *testing.T) {
 	}
 }
 
+// TestGetMany_EmptyInput asserts GetMany(nil) and GetMany([]string{}) both
+// return an empty, non-nil map and no error -- the trivial case a
+// virtualized grid would hit on an empty library.
+func TestGetMany_EmptyInput(t *testing.T) {
+	s := newTestStore(t)
+
+	got, err := s.GetMany(nil)
+	if err != nil {
+		t.Fatalf("GetMany(nil) error = %v, want nil", err)
+	}
+	if len(got) != 0 {
+		t.Errorf("GetMany(nil) = %+v, want empty map", got)
+	}
+
+	got, err = s.GetMany([]string{})
+	if err != nil {
+		t.Fatalf("GetMany([]string{}) error = %v, want nil", err)
+	}
+	if len(got) != 0 {
+		t.Errorf("GetMany([]string{}) = %+v, want empty map", got)
+	}
+}
+
+// TestGetMany_MixOfPresentAndAbsent is GetMany's core contract test: given
+// a mix of hashes that do and don't have saved records, it must return
+// exactly the ones that exist (keyed correctly) and simply omit the rest,
+// rather than erroring or returning zero-value placeholders for them.
+func TestGetMany_MixOfPresentAndAbsent(t *testing.T) {
+	s := newTestStore(t)
+
+	if err := s.SetCurrentPage("present-1", 7); err != nil {
+		t.Fatalf("SetCurrentPage() error = %v", err)
+	}
+	if err := s.SetRead("present-2", true); err != nil {
+		t.Fatalf("SetRead() error = %v", err)
+	}
+
+	got, err := s.GetMany([]string{"present-1", "absent-1", "present-2", "absent-2"})
+	if err != nil {
+		t.Fatalf("GetMany() error = %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("GetMany() returned %d records, want 2: %+v", len(got), got)
+	}
+	rec1, ok := got["present-1"]
+	if !ok {
+		t.Fatal(`GetMany() result missing "present-1"`)
+	}
+	if rec1.CurrentPage != 7 {
+		t.Errorf(`got["present-1"].CurrentPage = %d, want 7`, rec1.CurrentPage)
+	}
+	rec2, ok := got["present-2"]
+	if !ok {
+		t.Fatal(`GetMany() result missing "present-2"`)
+	}
+	if !rec2.Read {
+		t.Errorf(`got["present-2"].Read = false, want true`)
+	}
+	if _, ok := got["absent-1"]; ok {
+		t.Error(`GetMany() result contains "absent-1", want it omitted (no saved record)`)
+	}
+	if _, ok := got["absent-2"]; ok {
+		t.Error(`GetMany() result contains "absent-2", want it omitted (no saved record)`)
+	}
+}
+
+// TestGetMany_InputOrderDoesNotMatter confirms the same set of hashes,
+// queried in a different order, yields an identical result -- GetMany's
+// result is keyed by hash, not positional, so order must be irrelevant.
+func TestGetMany_InputOrderDoesNotMatter(t *testing.T) {
+	s := newTestStore(t)
+
+	for i, h := range []string{"h1", "h2", "h3"} {
+		if err := s.SetCurrentPage(h, i+1); err != nil {
+			t.Fatalf("SetCurrentPage(%q) error = %v", h, err)
+		}
+	}
+
+	forward, err := s.GetMany([]string{"h1", "h2", "h3", "missing"})
+	if err != nil {
+		t.Fatalf("GetMany() (forward order) error = %v", err)
+	}
+	reversed, err := s.GetMany([]string{"missing", "h3", "h2", "h1"})
+	if err != nil {
+		t.Fatalf("GetMany() (reversed order) error = %v", err)
+	}
+
+	if len(forward) != len(reversed) {
+		t.Fatalf("result sizes differ: forward=%d reversed=%d", len(forward), len(reversed))
+	}
+	for hash, rec := range forward {
+		other, ok := reversed[hash]
+		if !ok || other != rec {
+			t.Errorf("hash %q: forward-order result = %+v, reversed-order result = %+v (ok=%v)", hash, rec, other, ok)
+		}
+	}
+}
+
+// TestGetMany_ChunksLargeInput exercises the maxHashesPerQuery batching
+// path with an input larger than one batch, confirming GetMany doesn't
+// silently truncate results for realistic-but-large inputs (it just costs
+// more round-trips internally).
+func TestGetMany_ChunksLargeInput(t *testing.T) {
+	s := newTestStore(t)
+
+	const n = maxHashesPerQuery + 50 // spans two batches
+	hashes := make([]string, n)
+	for i := 0; i < n; i++ {
+		hashes[i] = fmt.Sprintf("hash-%d", i)
+		if i%2 == 0 { // only seed every other hash, to also exercise the absent case at scale
+			if err := s.SetCurrentPage(hashes[i], i); err != nil {
+				t.Fatalf("SetCurrentPage(%q) error = %v", hashes[i], err)
+			}
+		}
+	}
+
+	got, err := s.GetMany(hashes)
+	if err != nil {
+		t.Fatalf("GetMany() error = %v", err)
+	}
+	wantCount := n/2 + n%2
+	if len(got) != wantCount {
+		t.Fatalf("GetMany() returned %d records, want %d", len(got), wantCount)
+	}
+	for i := 0; i < n; i++ {
+		rec, ok := got[hashes[i]]
+		if i%2 == 0 {
+			if !ok || rec.CurrentPage != i {
+				t.Errorf("hash %q: got %+v, ok=%v; want CurrentPage=%d, ok=true", hashes[i], rec, ok, i)
+			}
+		} else if ok {
+			t.Errorf("hash %q: unexpectedly present in result: %+v", hashes[i], rec)
+		}
+	}
+}
+
 // TestReopen_PersistsAcrossRestart proves that a record written via
 // SetCurrentPage survives a Close() followed by re-opening the same file,
 // which is the primary reason WAL/durability matters here (simulates an

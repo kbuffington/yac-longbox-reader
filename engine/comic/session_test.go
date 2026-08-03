@@ -1,6 +1,8 @@
 package comic
 
 import (
+	"archive/zip"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -135,6 +137,67 @@ func TestSession_SetCurrentPage_OutOfRange(t *testing.T) {
 		t.Error("SetCurrentPage(PageCount()) error = nil, want non-nil")
 	} else if !strings.Contains(err.Error(), "range") {
 		t.Errorf("SetCurrentPage(PageCount()) error = %q, want it to mention the valid range", err.Error())
+	}
+}
+
+// TestOpen_ZeroRecognizedPages builds a tiny .cbz containing only a
+// non-image entry (so isImageName filters out every page) and confirms
+// Open rejects it with a clear error rather than returning a Session
+// whose PageCount() is 0 (which would then fail confusingly and, before
+// the Fix 4/5 reordering, would malform the out-of-range error message
+// via "(0-%d)" with PageCount()-1 == -1).
+func TestOpen_ZeroRecognizedPages(t *testing.T) {
+	store := newTestStore(t)
+
+	zipPath := filepath.Join(t.TempDir(), "empty.cbz")
+	f, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatalf("os.Create() error = %v", err)
+	}
+	zw := zip.NewWriter(f)
+	w, err := zw.Create("notes.txt")
+	if err != nil {
+		t.Fatalf("zip.Create() error = %v", err)
+	}
+	if _, err := w.Write([]byte("not a page")); err != nil {
+		t.Fatalf("write zip entry: %v", err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("zip.Close() error = %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close zip file: %v", err)
+	}
+
+	_, err = Open(zipPath, "no-pages-hash", 0, false, store)
+	if err == nil {
+		t.Fatal("Open() error = nil for an archive with zero recognized pages, want a clear error")
+	}
+	if !strings.Contains(err.Error(), "no readable pages") {
+		t.Errorf("Open() error = %q, want it to mention no readable pages", err.Error())
+	}
+
+	// Fix 5: a failed Open must not leave an orphaned/seeded progress row
+	// behind -- ImportIfMissing must not run before the zero-pages check.
+	if _, ok, _ := store.Get("no-pages-hash"); ok {
+		t.Error("Open() failure left a seeded progress row behind, want none")
+	}
+}
+
+// TestOpen_FailedArchiveOpen_NoOrphanedProgressRow is Fix 5's regression
+// test: previously ImportIfMissing ran before openArchive, so a failed
+// archive open (bad/corrupt file) still left a seeded progress row
+// behind. Open now opens the archive first, so a corrupt archive must
+// fail without touching the Progress Store at all.
+func TestOpen_FailedArchiveOpen_NoOrphanedProgressRow(t *testing.T) {
+	store := newTestStore(t)
+
+	_, err := Open("../archive/testdata/corrupt.cbz", "corrupt-hash", 0, false, store)
+	if err == nil {
+		t.Fatal("Open() error = nil for a corrupt archive, want non-nil")
+	}
+	if _, ok, _ := store.Get("corrupt-hash"); ok {
+		t.Error("Open() failure on a corrupt archive left a seeded progress row behind, want none")
 	}
 }
 

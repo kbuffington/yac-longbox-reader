@@ -1,4 +1,3 @@
-// cmd/enginecli/main.go
 package main
 
 import (
@@ -87,7 +86,10 @@ func runPage(args []string) {
 	}
 	comicArg := fs.Arg(0)
 	var pageIndex int
-	fmt.Sscanf(fs.Arg(1), "%d", &pageIndex)
+	if _, err := fmt.Sscanf(fs.Arg(1), "%d", &pageIndex); err != nil {
+		fmt.Fprintf(os.Stderr, "error: invalid page index %q: %v\n", fs.Arg(1), err)
+		os.Exit(1)
+	}
 	outPath := fs.Arg(2)
 
 	store, err := progress.Open(filepath.Join(os.TempDir(), "enginecli-progress.db"))

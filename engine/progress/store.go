@@ -3,6 +3,7 @@ package progress
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -88,6 +89,74 @@ func (s *Store) ImportIfMissing(hash string, currentPage int, read bool) error {
 		return fmt.Errorf("import progress for %q: %w", hash, err)
 	}
 	return nil
+}
+
+// maxHashesPerQuery caps how many placeholders GetMany puts in a single
+// "WHERE hash IN (...)" query. SQLite's default limit on the number of
+// host parameters in one statement is 999
+// (https://www.sqlite.org/limits.html#max_variable_number); staying under
+// that here means GetMany never has to think about the limit itself, at
+// the cost of multiple round-trips for very large inputs (comfortably
+// larger than a single virtualized-grid page, which is the motivating
+// use case).
+const maxHashesPerQuery = 500
+
+// GetMany returns saved records for every hash in hashes that has one.
+// Hashes with no saved record are simply absent from the returned map
+// (not an error) -- callers should treat a missing key the same as
+// Get's ok=false. The order of hashes does not matter and duplicates are
+// harmless (the result is keyed by hash either way).
+//
+// Large inputs are chunked into batches of at most maxHashesPerQuery
+// placeholders per query rather than truncated, so correctness doesn't
+// silently degrade for big inputs -- it just costs more round-trips.
+func (s *Store) GetMany(hashes []string) (map[string]Record, error) {
+	records := make(map[string]Record, len(hashes))
+	if len(hashes) == 0 {
+		return records, nil
+	}
+
+	for start := 0; start < len(hashes); start += maxHashesPerQuery {
+		end := start + maxHashesPerQuery
+		if end > len(hashes) {
+			end = len(hashes)
+		}
+		batch := hashes[start:end]
+
+		placeholders := strings.Repeat("?,", len(batch))
+		placeholders = placeholders[:len(placeholders)-1] // trim trailing comma
+
+		args := make([]any, len(batch))
+		for i, h := range batch {
+			args[i] = h
+		}
+
+		query := fmt.Sprintf(
+			`SELECT hash, current_page, read, last_opened FROM progress WHERE hash IN (%s)`,
+			placeholders)
+		rows, err := s.sql.Query(query, args...)
+		if err != nil {
+			return nil, fmt.Errorf("get progress for %d hashes: %w", len(batch), err)
+		}
+		err = func() error {
+			defer rows.Close()
+			for rows.Next() {
+				var rec Record
+				var lastOpened sql.NullInt64
+				if err := rows.Scan(&rec.Hash, &rec.CurrentPage, &rec.Read, &lastOpened); err != nil {
+					return fmt.Errorf("scan progress row: %w", err)
+				}
+				rec.LastOpened = lastOpened.Int64
+				records[rec.Hash] = rec
+			}
+			return rows.Err()
+		}()
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return records, nil
 }
 
 // SetCurrentPage records the page the user is currently on.
