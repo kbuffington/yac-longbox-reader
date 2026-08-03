@@ -22,19 +22,38 @@ library file (`F:\Comics\Image\.yacreaderlibrary\library.ydb`, 408 comics) confi
 - `covers/` holds pre-generated JPG thumbnails named by that same `hash`, so a
   library grid can be painted without touching any archive.
 - `journal_mode` is `delete` (not WAL) — concurrent reads while YACReaderLibrary
-  is writing can hit `SQLITE_BUSY` and need retry handling.
+  is writing can hit `SQLITE_BUSY` and need retry handling. This app's own
+  writes (see below) are exposed to the same contention in the other
+  direction, and must not hold the write lock any longer than a single small,
+  targeted `UPDATE` needs.
 
 Given this, **YACReaderLibrary keeps doing the scanning/indexing/cover-generation
 job it already does well**. This app is a faster, custom reader/frontend that:
 
-- Reads `library.ydb` **read-only** for the folder tree, comic metadata, and cover
-  lookups. It never writes to this file, eliminating write-contention risk with
-  YACReaderLibrary.
-- Owns its own lightweight Progress Store, keyed by the same content `hash`, so
-  reading progress survives YACReaderLibrary rescans regardless of what happens to
-  internal folder/comic IDs. On first encounter of a comic, YACReader's existing
-  `currentPage`/`read` values are imported as a starting point; after that, this
-  app is the source of truth for that comic's progress.
+- Reads `library.ydb` for the folder tree, comic metadata, and cover lookups —
+  and **also writes back** `currentPage`/`read`/`hasBeenOpened`/`lastTimeOpened`
+  to `comic_info` at defined checkpoints (comic closed, manual read/unread
+  toggle, auto-marked-read on last page), so YACReaderLibrary's own UI and its
+  mobile/server sync keep seeing this app's reading progress. This was
+  originally scoped as strictly read-only; revised because the user actively
+  reads through both this app and YACReaderLibrary's own app/mobile sync, so
+  `library.ydb` going stale defeats the point of sharing one library. It never
+  touches scanning/indexing/cover-generation columns or tables — only the
+  four progress-related `comic_info` columns above, and only via a dedicated
+  writable connection, distinct from the read connection. See
+  `docs/superpowers/specs/2026-08-03-progress-sync-design.md` for the full
+  sync design (checkpoint triggers, conflict handling, retry semantics).
+- Owns its own lightweight Progress Store, keyed by the same content `hash`,
+  as a fast local buffer during an active reading session (so page-to-page
+  navigation never waits on a write to `library.ydb`) and to survive
+  YACReaderLibrary rescans regardless of what happens to internal
+  folder/comic IDs. It is **not** authoritative forever the way it originally
+  was: at the start of a new session (or whenever the library is browsed),
+  `library.ydb`'s current value is treated as the source of truth *unless*
+  this app has a local change that hasn't yet been successfully written back
+  — otherwise a device that kept reading through YACReaderLibrary after this
+  app last touched a comic would have its progress silently overwritten by
+  this app's stale local copy.
 - Renders comic pages itself directly from the archive files (this is the
   performance-critical path the design optimizes for).
 
@@ -81,12 +100,20 @@ Two layers:
 
 **Engine (Go module, no UI dependencies)**
 
-- *Library Reader* — opens `library.ydb` read-only; queries folder tree, comic
-  metadata, cover lookups by hash. Retries with backoff/timeout on `SQLITE_BUSY`.
+- *Library Reader* — opens `library.ydb` for querying the folder tree, comic
+  metadata, and cover lookups by hash (retries with backoff/timeout on
+  `SQLITE_BUSY`), plus a separate writable connection used only to push
+  progress back to `comic_info` at checkpoints. See
+  `docs/superpowers/specs/2026-08-03-progress-sync-design.md` for the sync
+  design.
 - *Progress Store* — app-owned SQLite DB (WAL mode), keyed by comic `hash`:
-  `currentPage`, read/unread, `lastOpened`. `read` is set automatically when the
-  user reaches the last page, but the UI also exposes a manual read/unread toggle
-  that overrides it. Bookmarks are explicitly out of scope for this phase (see
+  `currentPage`, read/unread, `lastOpened`, and a pending-write-back flag.
+  Acts as a fast local buffer during an active session and the source of
+  truth only until its last local change has been successfully pushed to
+  `library.ydb` — after that, `library.ydb`'s value is treated as current
+  (see progress-sync spec). `read` is set automatically when the user reaches
+  the last page, but the UI also exposes a manual read/unread toggle that
+  overrides it. Bookmarks are explicitly out of scope for this phase (see
   Non-goals).
 - *Archive Engine* — opens `.cbz`/`.cbr` files, lists page entries (natural-sorted),
   decodes a requested page's image bytes on demand. Background prefetch pool
@@ -123,6 +150,10 @@ change.
    and writes the new `currentPage` to the Progress Store on a debounce. Reaching
    the last page automatically marks the comic read; the user can also toggle
    read/unread manually at any time.
+7. At a checkpoint (comic closed, manual read/unread toggle, or auto-marked-read
+   on the last page), the Engine pushes the Progress Store's current state for
+   that comic back to `library.ydb`'s `comic_info` row, so YACReaderLibrary and
+   its mobile/server sync see it too.
 
 ## Error handling
 
@@ -130,13 +161,17 @@ change.
   never takes down the whole session.
 - **`library.ydb` locked** (YACReaderLibrary mid-rescan) — reads retry with a short
   backoff/timeout off the UI thread; if still locked, show a transient
-  "library busy, retrying…" indicator rather than freezing the UI.
+  "library busy, retrying…" indicator rather than freezing the UI. A
+  checkpoint write-back that hits the same condition retries a bounded number
+  of times and, if still locked, leaves that comic's local row pending —
+  retried automatically at its next checkpoint, not surfaced as a user-facing
+  error.
 - **Missing file on disk** (comic listed in `library.ydb` but archive deleted/moved
   since the last scan) — detected at open time, shown as a "file not found" state
   on that item only.
 - **Progress Store integrity** — WAL mode so a hard crash mid-write doesn't corrupt
-  it; a corrupt/missing entry falls back to re-importing last-known state from
-  `library.ydb`.
+  it; a corrupt/missing entry is treated as "nothing pending," so the next
+  session's read of `library.ydb` is trusted as current.
 
 ## Testing strategy
 
