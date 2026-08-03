@@ -1135,7 +1135,7 @@ Expected: PASS (`TestFolderTree`, `TestComicsInFolder`, `TestFindComicByPath`, `
 - [ ] **Step 8: Manually verify against the real library.ydb (not an automated test — a sanity check)**
 
 ```bash
-cat > /tmp_verify.go <<'EOF'
+cat > ./tmp_verify.go <<'EOF'
 package main
 
 import (
@@ -1156,9 +1156,11 @@ func main() {
 	fmt.Println("folders:", len(folders))
 }
 EOF
-go run /tmp_verify.go
-rm /tmp_verify.go
+go run ./tmp_verify.go
+rm ./tmp_verify.go
 ```
+
+(Uses a project-relative path rather than a leading `/`, which in Git Bash on Windows would otherwise resolve relative to the Git installation root instead of the current directory.)
 
 Expected: `folders: 13` (matches the real library inspected during planning). Adjust the path if the real library lives elsewhere on the machine running this step.
 
