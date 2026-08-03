@@ -1,0 +1,116 @@
+package yacreader
+
+import (
+	"database/sql"
+	"path/filepath"
+	"testing"
+
+	_ "modernc.org/sqlite"
+)
+
+func newTestDB(t *testing.T) *DB {
+	t.Helper()
+	sqlDB, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("sql.Open() error = %v", err)
+	}
+	if _, err := sqlDB.Exec(schemaSQL); err != nil {
+		t.Fatalf("create schema: %v", err)
+	}
+	// currentPage=5 here is a raw, 1-based YACReaderLibrary value (as it
+	// would actually be stored on disk) — the queries below must convert
+	// it to the 0-based index 4 before returning it as Comic.CurrentPage.
+	seed := `
+		INSERT INTO folder (id, parentId, name, path) VALUES (1, 1, 'root', '/');
+		INSERT INTO folder (id, parentId, name, path) VALUES (2, 1, 'Saga', '/Saga');
+		INSERT INTO comic_info (id, title, numPages, hash, currentPage, read, hasBeenOpened)
+			VALUES (1, 'Saga 1', 22, 'hash-saga-1', 5, 0, 1);
+		INSERT INTO comic (id, parentId, comicInfoId, fileName, path)
+			VALUES (1, 2, 1, 'Saga 01.cbz', '/Saga/Saga 01.cbz');
+	`
+	if _, err := sqlDB.Exec(seed); err != nil {
+		t.Fatalf("seed fixture: %v", err)
+	}
+	return &DB{sql: sqlDB}
+}
+
+func TestFolderTree(t *testing.T) {
+	db := newTestDB(t)
+	defer db.Close()
+
+	folders, err := db.FolderTree()
+	if err != nil {
+		t.Fatalf("FolderTree() error = %v", err)
+	}
+	if len(folders) != 2 {
+		t.Fatalf("got %d folders, want 2", len(folders))
+	}
+}
+
+func TestComicsInFolder(t *testing.T) {
+	db := newTestDB(t)
+	defer db.Close()
+
+	comics, err := db.ComicsInFolder(2)
+	if err != nil {
+		t.Fatalf("ComicsInFolder() error = %v", err)
+	}
+	if len(comics) != 1 {
+		t.Fatalf("got %d comics, want 1", len(comics))
+	}
+	c := comics[0]
+	if c.Hash != "hash-saga-1" || c.Title != "Saga 1" || c.NumPages != 22 || c.CurrentPage != 4 {
+		t.Errorf("comic = %+v, want CurrentPage=4 (converted from raw 1-based value 5)", c)
+	}
+}
+
+func TestFindComicByPath(t *testing.T) {
+	db := newTestDB(t)
+	defer db.Close()
+
+	c, ok, err := db.FindComicByPath("/Saga/Saga 01.cbz")
+	if err != nil {
+		t.Fatalf("FindComicByPath() error = %v", err)
+	}
+	if !ok {
+		t.Fatal("FindComicByPath() ok = false, want true")
+	}
+	if c.Hash != "hash-saga-1" || c.CurrentPage != 4 {
+		t.Errorf("comic = %+v, want CurrentPage=4 (converted from raw 1-based value 5)", c)
+	}
+
+	_, ok, err = db.FindComicByPath("/nonexistent.cbz")
+	if err != nil {
+		t.Fatalf("FindComicByPath() error = %v", err)
+	}
+	if ok {
+		t.Error("FindComicByPath() ok = true for a path that doesn't exist, want false")
+	}
+}
+
+func TestYacToZeroBasedPage(t *testing.T) {
+	cases := []struct {
+		raw  int
+		want int
+	}{
+		{1, 0},  // first page viewed -> index 0
+		{5, 4},
+		{22, 21},
+		{0, 0},  // defensive clamp: shouldn't happen given the column's DEFAULT 1, but must not go negative
+		{-3, 0}, // defensive clamp
+	}
+	for _, c := range cases {
+		got := yacToZeroBasedPage(c.raw)
+		if got != c.want {
+			t.Errorf("yacToZeroBasedPage(%d) = %d, want %d", c.raw, got, c.want)
+		}
+	}
+}
+
+func TestCoverPath(t *testing.T) {
+	got := CoverPath(`F:\Comics\Image\.yacreaderlibrary`, "abc123")
+	want := filepath.Join(`F:\Comics\Image\.yacreaderlibrary`, "covers", "abc123.jpg")
+	if got != want {
+		t.Errorf("CoverPath() = %q, want %q", got, want)
+	}
+}
