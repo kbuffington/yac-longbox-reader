@@ -962,17 +962,22 @@ type DB struct {
 }
 
 // Open opens the library.ydb file at path in read-only mode. A
-// busy_timeout is set so brief lock contention with YACReaderLibrary
-// (which may be mid-rescan) resolves via SQLite's internal retry
+// busy_timeout is set on the DSN so it's applied to every physical
+// connection database/sql's pool ever opens (not just the first one it
+// happens to hand back) -- brief lock contention with YACReaderLibrary
+// (which may be mid-rescan) then resolves via SQLite's internal retry
 // instead of failing immediately.
 func Open(path string) (*DB, error) {
-	sqlDB, err := sql.Open("sqlite", fmt.Sprintf("file:%s?mode=ro", path))
+	sqlDB, err := sql.Open("sqlite", fmt.Sprintf("file:%s?mode=ro&_pragma=busy_timeout(5000)", path))
 	if err != nil {
-		return nil, fmt.Errorf("open library.ydb: %w", err)
+		return nil, fmt.Errorf("open library.ydb %q: %w", path, err)
 	}
-	if _, err := sqlDB.Exec("PRAGMA busy_timeout=5000"); err != nil {
+	// Eager connectivity/pragma check -- sql.Open is lazy, so without this
+	// a missing/unopenable file wouldn't surface until the first real query.
+	var busyTimeout int
+	if err := sqlDB.QueryRow("PRAGMA busy_timeout").Scan(&busyTimeout); err != nil {
 		sqlDB.Close()
-		return nil, fmt.Errorf("set busy_timeout: %w", err)
+		return nil, fmt.Errorf("open library.ydb %q: %w", path, err)
 	}
 	return &DB{sql: sqlDB}, nil
 }
