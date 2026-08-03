@@ -46,11 +46,15 @@ reader restores the same breadcrumb depth rather than resetting to the root).
 It swaps `window.SetContent()` between the two views.
 
 **Local app config.** A small third store — separate from `library.ydb` and
-the progress store — holding the configured library path and window
-size/position, as JSON in the OS user-config directory (`os.UserConfigDir()`).
-Read at startup before anything else: if missing or invalid, the first-run
-picker runs before the Library view loads. The progress store's SQLite file
-lives alongside it in the same directory.
+the progress store — holding the configured **`.yacreaderlibrary` directory
+path** (the same directory the first-run picker returns — not the
+`library.ydb` file path, and not its parent) and window size/position, as
+JSON in the OS user-config directory (`os.UserConfigDir()`). Read at startup
+before anything else: if missing or invalid, the first-run picker runs before
+the Library view loads. The progress store's SQLite file lives alongside it in
+the same directory. Window size/position is written on close (not
+continuously on every resize/move event), since it's a best-effort restore,
+not durable progress data.
 
 ## Screens
 
@@ -67,33 +71,58 @@ virtualized cover grid (Fyne's `widget.GridWrap`, built for large grids
 without loading every thumbnail up front) showing the current folder's
 subfolders and comics together — folders first, then comics, both
 alphabetical by default. Folder tiles show a generic folder icon and name (no
-cover); comic tiles show the cover thumbnail and title, with a small
-read-status badge in the corner. A toolbar above the grid has an unread-first
-toggle — a client-side re-sort of the folder contents `ComicsInFolder` already
-returned, no new Engine query needed. Clicking a folder tile drills in;
+cover); comic tiles show the cover thumbnail (from
+`yacreader.CoverPath(configuredDir, hash)` — the same persisted
+`.yacreaderlibrary` directory used elsewhere, since that's where `covers/`
+lives — checking the file exists before use, since a rescan may not have
+generated one yet) and title, with a small read-status badge in the corner.
+A toolbar above the grid has an unread-first toggle — a client-side re-sort
+of the folder contents `ComicsInFolder` already returned, no new Engine query
+needed. Clicking a folder tile drills in;
 clicking a comic tile opens the Reader. Right-clicking a comic tile opens a
 context menu with Mark read / Mark unread.
 
 **Reader view.** Full-window page image, fit-to-window, single page at a time
 (see Future Extensibility for two-page spreads). A title bar (back arrow +
 comic title) stays visible except in fullscreen. A progress overlay ("page 12
-of 44") fades in on mouse movement and auto-hides shortly after. Left/right
-click zones, plus arrow keys/spacebar, turn pages; the back arrow or Escape
-returns to the Library view at the same breadcrumb spot. There is no read
+of 44") fades in on mouse movement and auto-hides shortly after. Fullscreen
+(toggled with F11, hiding the title bar too) is in scope for v1 since it's a
+natural extension of "immersive" with no new Engine or state-management
+surface — just another window mode. Left/right click zones, plus arrow
+keys/spacebar, turn pages. Escape's behavior depends on state: while
+fullscreen, it exits fullscreen first (leaving you in the windowed Reader);
+pressed again (or the back arrow, at any time) it returns to the Library view
+at the same breadcrumb spot. There is no read
 toggle in the reader — that's the grid's context menu (see above); the
 existing automatic "mark read on last page" behavior in `comic.Session` still
 applies underneath.
 
 ## Data flow
 
-- **Startup:** worker opens `yacreader.DB` and `progress.Store` → Library view
-  requests `FolderTree()` + `ComicsInFolder(rootID)` → renders breadcrumb +
-  grid.
-- **Opening a comic:** click → worker calls
-  `comic.Open(path, hash, yacCurrentPage, yacRead, store)` using fields
-  already present on the `yacreader.Comic` the grid fetched → immediately
-  follows with `CurrentPageImage()` → bytes go to the UI, which switches to
-  the Reader view.
+- **Startup:** worker computes `dbPath := filepath.Join(configuredDir,
+  "library.ydb")` (`configuredDir` is the persisted `.yacreaderlibrary`
+  directory) and opens it with `yacreader.Open(dbPath)`, plus opens
+  `progress.Store` → Library view requests `FolderTree()`, which returns
+  every folder in the library as a flat list (each row's `ParentID`); the
+  worker builds the folder hierarchy client-side from that, and identifies
+  the root by the self-referential `parentId == id` convention (the Engine
+  doesn't return a tree structure or an exported root-ID directly — this
+  convention is visible in, though not currently documented beyond, the
+  `engine/yacreader` package's own test fixtures). It then calls
+  `ComicsInFolder(rootID)` to render the initial breadcrumb + grid.
+- **Opening a comic:** click → worker resolves the comic's absolute path by
+  computing `libraryRoot := filepath.Dir(configuredDir)` (the directory
+  *containing* `.yacreaderlibrary` — a single `Dir()` call on the persisted
+  directory, not the file path used at startup) and joining it with
+  `yacreader.Comic.Path`, which is library-relative (e.g. `/Saga/Saga
+  01.cbz`), not directly openable:
+  `filepath.Join(libraryRoot, c.Path)`. This mirrors what `cmd/enginecli`
+  does, but starting from the directory the picker already stores rather than
+  re-deriving it from a `library.ydb` file path. It then calls
+  `comic.Open(resolvedPath, hash, yacCurrentPage, yacRead, store)` using the
+  hash/currentPage/read fields already present on the `yacreader.Comic` the
+  grid fetched → immediately follows with `CurrentPageImage()` → bytes go to
+  the UI, which switches to the Reader view.
 - **Page turns:** `NextPage()`/`PrevPage()` run on the worker goroutine. Cache
   hits return near-instantly; a cache-miss decode blocks only the worker,
   never the UI thread, so input stays responsive even on a slow page. The UI
@@ -104,6 +133,16 @@ applies underneath.
 - **Read/unread from the grid context menu:** `progress.Store.SetRead(hash,
   bool)` is already public and doesn't require an open `Session`, so this
   action writes directly through the worker without opening the archive.
+  Because `SetRead` inserts a fresh row with `current_page` hardcoded to `0`
+  when none exists yet, the worker must first call
+  `store.ImportIfMissing(hash, comic.CurrentPage, comic.Read)` — using the
+  fields already present on the `yacreader.Comic` the grid holds, no archive
+  open required — immediately before `SetRead`. Without this, marking a
+  never-opened comic read/unread from the grid would permanently discard
+  YACReader's imported `currentPage` for it (`ImportIfMissing` is a
+  no-op once any row exists), silently resetting it to page 0 the first time
+  it's actually opened — directly undermining the "import YACReader's
+  existing state on first encounter" requirement from the parent design doc.
 - **Back navigation:** worker calls `Session.Close()` and drops its reference.
 - **Sort/unread-first:** both are client-side re-orderings of what
   `ComicsInFolder` already returns — no Engine change needed.
@@ -126,6 +165,12 @@ applies underneath.
   `SetRead` errors surface as a brief toast, but per `Session`'s existing
   contract the already-decoded page is still shown regardless — reading is
   never blocked by a progress-write hiccup.
+- **A queued closure panics** — the engine worker runs each request under
+  `recover()`, converting a panic into a normal error result for that
+  request's callback. Without this, a single unexpected edge case (e.g. a
+  malformed archive triggering a bug deeper in a decoder) would kill the
+  worker goroutine and silently hang every request queued after it, with no
+  visible symptom beyond the UI never responding again.
 
 ## Testing strategy
 
