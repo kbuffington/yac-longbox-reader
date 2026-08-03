@@ -13,7 +13,8 @@ CREATE TABLE comic_info (
 	hash TEXT UNIQUE NOT NULL,
 	currentPage INTEGER DEFAULT 1,
 	read BOOLEAN DEFAULT 0,
-	hasBeenOpened BOOLEAN DEFAULT 0
+	hasBeenOpened BOOLEAN DEFAULT 0,
+	lastTimeOpened INTEGER DEFAULT 0
 );
 CREATE TABLE folder (
 	id INTEGER PRIMARY KEY,
