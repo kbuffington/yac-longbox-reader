@@ -1295,10 +1295,19 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open progress store: %w", err)
 	}
-	if _, err := sqlDB.Exec("PRAGMA journal_mode=WAL"); err != nil {
+	var mode string
+	if err := sqlDB.QueryRow("PRAGMA journal_mode=WAL").Scan(&mode); err != nil {
 		sqlDB.Close()
 		return nil, fmt.Errorf("set WAL mode: %w", err)
 	}
+	if mode != "wal" {
+		sqlDB.Close()
+		return nil, fmt.Errorf("WAL mode not supported on this filesystem (got journal_mode=%q)", mode)
+	}
+	// SQLite allows only one writer at a time; pin the pool to a single
+	// connection so database/sql serializes concurrent access instead of
+	// racing goroutines into immediate SQLITE_BUSY errors.
+	sqlDB.SetMaxOpenConns(1)
 	if _, err := sqlDB.Exec(schemaSQL); err != nil {
 		sqlDB.Close()
 		return nil, fmt.Errorf("create schema: %w", err)
