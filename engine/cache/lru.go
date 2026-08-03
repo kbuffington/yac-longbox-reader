@@ -8,6 +8,11 @@ import (
 // LRU is a fixed-capacity, concurrency-safe cache of decoded page
 // bytes keyed by page index. Every Get/Put marks the entry as
 // most-recently-used.
+//
+// Ownership contract: LRU stores and returns []byte slices directly,
+// without defensive copying. Callers must not mutate a slice after
+// passing it to Put, nor mutate a slice received from Get — doing so
+// will corrupt data visible to other holders of the same slice.
 type LRU struct {
 	mu       sync.Mutex
 	capacity int
