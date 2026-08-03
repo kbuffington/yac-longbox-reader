@@ -4,7 +4,9 @@
 
 A comics reader/organizer that handles very large (10k+) CBR/CBZ libraries with a
 strong emphasis on fast startup, fast archive parsing/page opening, and stability.
-It tracks read history and current page per comic.
+It tracks read history and current page per comic. Windows is the primary target
+for v1; cross-platform (Mac/Linux) support is a goal for a later phase, not v1,
+and factors into the tech stack choice below.
 
 ## Scope decision: reader/frontend on top of YACReaderLibrary
 
@@ -140,7 +142,8 @@ change.
 
 - **Engine** is the priority for automated tests — pure Go, no GUI dependency:
   fixture `.cbz`/`.cbr` files in `testdata/` verify page ordering (natural sort),
-  page-extraction bytes, and metadata parsing.
+  page-extraction bytes, and metadata parsing. Fixtures also include a
+  deliberately corrupt archive to verify the per-item error-state path.
 - **`library.ydb` reader** — tested against a small synthetic SQLite fixture
   matching the real schema, independent of any real library.
 - **Progress Store** — unit tests around hash-keyed upsert/import logic and
