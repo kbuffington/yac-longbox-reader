@@ -17,6 +17,7 @@ This plan corresponds to the design in `docs/superpowers/specs/2026-08-02-longbo
 - `modernc.org/sqlite` supports multi-statement strings passed to a single `Exec` call (used below for schema + seed setup in tests).
 - The exact encoded byte sizes of the 8×8 synthetic PNG fixture pages were measured directly (`page1.png`=80, `page2.png`=81, `page3.png`=81, `page10.png`=82, `page20.png`=82 bytes) — the size assertions in the zip/rar tests below are real measured values, not guesses. If a re-run ever produces slightly different sizes (e.g. from a different Go/PNG-encoder version), the test failure will show the actual value clearly; update the assertion rather than treating it as a bug.
 - The installed Go toolchain (1.21.3) auto-downloads a newer toolchain (1.25.0) on first build if a dependency's `go.mod` requires it — expect this on first `go get`/`go build`, it's normal.
+- YACReaderLibrary's `comic_info.currentPage` column is **1-based**, not a 0-based array index — confirmed directly against YACReader's own upstream source (`YACReader/viewer.cpp`: `comic.info.currentPage = render->getIndex() + 1`; `common/comic.cpp`: `_firstPage = comic.info.currentPage - 1`). The `yacreader` package converts this to a 0-based index before it's ever used as a page array index elsewhere in the Engine — see `yacToZeroBasedPage` in Task 6. Getting this wrong would silently reset every fully-read comic's progress back to page 0 on first import (a fully-read comic has `currentPage == numPages`, which is out of bounds as a raw 0-based index).
 
 ---
 
@@ -795,6 +796,9 @@ func newTestDB(t *testing.T) *DB {
 	if _, err := sqlDB.Exec(schemaSQL); err != nil {
 		t.Fatalf("create schema: %v", err)
 	}
+	// currentPage=5 here is a raw, 1-based YACReaderLibrary value (as it
+	// would actually be stored on disk) — the queries below must convert
+	// it to the 0-based index 4 before returning it as Comic.CurrentPage.
 	seed := `
 		INSERT INTO folder (id, parentId, name, path) VALUES (1, 1, 'root', '/');
 		INSERT INTO folder (id, parentId, name, path) VALUES (2, 1, 'Saga', '/Saga');
@@ -834,8 +838,8 @@ func TestComicsInFolder(t *testing.T) {
 		t.Fatalf("got %d comics, want 1", len(comics))
 	}
 	c := comics[0]
-	if c.Hash != "hash-saga-1" || c.Title != "Saga 1" || c.NumPages != 22 || c.CurrentPage != 5 {
-		t.Errorf("comic = %+v, unexpected values", c)
+	if c.Hash != "hash-saga-1" || c.Title != "Saga 1" || c.NumPages != 22 || c.CurrentPage != 4 {
+		t.Errorf("comic = %+v, want CurrentPage=4 (converted from raw 1-based value 5)", c)
 	}
 }
 
@@ -850,8 +854,8 @@ func TestFindComicByPath(t *testing.T) {
 	if !ok {
 		t.Fatal("FindComicByPath() ok = false, want true")
 	}
-	if c.Hash != "hash-saga-1" || c.CurrentPage != 5 {
-		t.Errorf("comic = %+v, unexpected values", c)
+	if c.Hash != "hash-saga-1" || c.CurrentPage != 4 {
+		t.Errorf("comic = %+v, want CurrentPage=4 (converted from raw 1-based value 5)", c)
 	}
 
 	_, ok, err = db.FindComicByPath("/nonexistent.cbz")
@@ -860,6 +864,25 @@ func TestFindComicByPath(t *testing.T) {
 	}
 	if ok {
 		t.Error("FindComicByPath() ok = true for a path that doesn't exist, want false")
+	}
+}
+
+func TestYacToZeroBasedPage(t *testing.T) {
+	cases := []struct {
+		raw  int
+		want int
+	}{
+		{1, 0},  // first page viewed -> index 0
+		{5, 4},
+		{22, 21},
+		{0, 0},  // defensive clamp: shouldn't happen given the column's DEFAULT 1, but must not go negative
+		{-3, 0}, // defensive clamp
+	}
+	for _, c := range cases {
+		got := yacToZeroBasedPage(c.raw)
+		if got != c.want {
+			t.Errorf("yacToZeroBasedPage(%d) = %d, want %d", c.raw, got, c.want)
+		}
 	}
 }
 
@@ -977,16 +1000,33 @@ type Folder struct {
 }
 
 type Comic struct {
-	ID            int64
-	FolderID      int64
-	FileName      string
-	Path          string
-	Hash          string
-	Title         string
-	NumPages      int
+	ID       int64
+	FolderID int64
+	FileName string
+	Path     string
+	Hash     string
+	Title    string
+	NumPages int
+	// CurrentPage is 0-based (an index into a Session's pages), already
+	// converted from YACReaderLibrary's on-disk column, which is
+	// 1-based. Confirmed against YACReader's own source: it writes
+	// `comic.info.currentPage = render->getIndex() + 1` (viewer.cpp) and
+	// reads it back via `_firstPage = comic.info.currentPage - 1`
+	// (common/comic.cpp) — a fully-read comic has currentPage == numPages,
+	// which is only possible if it counts 1..numPages, not 0..numPages-1.
 	CurrentPage   int
 	Read          bool
 	HasBeenOpened bool
+}
+
+// yacToZeroBasedPage converts YACReaderLibrary's 1-based currentPage
+// column to a 0-based page index, clamping defensively at 0 (the
+// column should never be non-positive in practice, per its DEFAULT 1).
+func yacToZeroBasedPage(yacCurrentPage int) int {
+	if yacCurrentPage <= 0 {
+		return 0
+	}
+	return yacCurrentPage - 1
 }
 
 // FolderTree returns every folder in the library, including the root.
@@ -1026,8 +1066,9 @@ func (db *DB) ComicsInFolder(folderID int64) ([]Comic, error) {
 		var c Comic
 		var title sql.NullString
 		var numPages sql.NullInt64
+		var rawCurrentPage int
 		if err := rows.Scan(&c.ID, &c.FolderID, &c.FileName, &c.Path, &c.Hash,
-			&title, &numPages, &c.CurrentPage, &c.Read, &c.HasBeenOpened); err != nil {
+			&title, &numPages, &rawCurrentPage, &c.Read, &c.HasBeenOpened); err != nil {
 			return nil, fmt.Errorf("scan comic: %w", err)
 		}
 		if title.Valid {
@@ -1036,6 +1077,7 @@ func (db *DB) ComicsInFolder(folderID int64) ([]Comic, error) {
 		if numPages.Valid {
 			c.NumPages = int(numPages.Int64)
 		}
+		c.CurrentPage = yacToZeroBasedPage(rawCurrentPage)
 		comics = append(comics, c)
 	}
 	return comics, rows.Err()
@@ -1062,8 +1104,9 @@ func (db *DB) FindComicByPath(path string) (c Comic, ok bool, err error) {
 		WHERE c.path = ?`, path)
 	var title sql.NullString
 	var numPages sql.NullInt64
+	var rawCurrentPage int
 	err = row.Scan(&c.ID, &c.FolderID, &c.FileName, &c.Path, &c.Hash,
-		&title, &numPages, &c.CurrentPage, &c.Read, &c.HasBeenOpened)
+		&title, &numPages, &rawCurrentPage, &c.Read, &c.HasBeenOpened)
 	if err == sql.ErrNoRows {
 		return Comic{}, false, nil
 	}
@@ -1076,6 +1119,7 @@ func (db *DB) FindComicByPath(path string) (c Comic, ok bool, err error) {
 	if numPages.Valid {
 		c.NumPages = int(numPages.Int64)
 	}
+	c.CurrentPage = yacToZeroBasedPage(rawCurrentPage)
 	return c, true, nil
 }
 ```
@@ -1086,7 +1130,7 @@ func (db *DB) FindComicByPath(path string) (c Comic, ok bool, err error) {
 go test ./engine/yacreader/... -v
 ```
 
-Expected: PASS (`TestFolderTree`, `TestComicsInFolder`, `TestFindComicByPath`, `TestCoverPath`).
+Expected: PASS (`TestFolderTree`, `TestComicsInFolder`, `TestFindComicByPath`, `TestYacToZeroBasedPage`, `TestCoverPath`).
 
 - [ ] **Step 8: Manually verify against the real library.ydb (not an automated test — a sanity check)**
 
@@ -1781,11 +1825,14 @@ type Session struct {
 
 // Open opens the comic archive at path (identified by hash, the same
 // content hash YACReaderLibrary computes). If this app has never seen
-// this hash before, yacCurrentPage/yacRead (read from YACReaderLibrary's
-// library.ydb by the caller) seed the initial progress; after that, the
-// app's own Progress Store is authoritative and this seed is ignored on
-// subsequent opens. This is what fulfills the spec's "on first
-// encounter, import YACReader's existing currentPage/read" requirement.
+// this hash before, yacCurrentPage/yacRead seed the initial progress;
+// after that, the app's own Progress Store is authoritative and this
+// seed is ignored on subsequent opens. This is what fulfills the spec's
+// "on first encounter, import YACReader's existing currentPage/read"
+// requirement. yacCurrentPage must already be 0-based — callers get
+// this from yacreader.Comic.CurrentPage, which has already converted it
+// from YACReaderLibrary's 1-based on-disk column; do not pass the raw
+// library.ydb value directly.
 func Open(path, hash string, yacCurrentPage int, yacRead bool, store *progress.Store) (*Session, error) {
 	if err := store.ImportIfMissing(hash, yacCurrentPage, yacRead); err != nil {
 		return nil, fmt.Errorf("import progress for %q: %w", hash, err)
@@ -2131,10 +2178,10 @@ git commit -m "Add enginecli smoke-test harness for manual end-to-end verificati
 
 ```bash
 go vet ./...
-go test ./... -v
+go test ./... -v -race
 ```
 
-Expected: `go vet` reports nothing; every test across `engine/archive`, `engine/yacreader`, `engine/progress`, `engine/cache`, `engine/comic` passes.
+Expected: `go vet` reports nothing; every test across `engine/archive`, `engine/yacreader`, `engine/progress`, `engine/cache`, `engine/comic` passes. `-race` matters specifically for `engine/cache` (worker-pool goroutines + shared LRU) and `engine/comic` (prefetch running concurrently with foreground reads) — this is the concurrency-heavy part of the design.
 
 - [ ] **Step 2: Confirm the module builds cleanly end-to-end**
 
