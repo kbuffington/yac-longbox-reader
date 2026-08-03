@@ -10,6 +10,7 @@ import (
 	"longbox-reader/engine/archive"
 	"longbox-reader/engine/cache"
 	"longbox-reader/engine/progress"
+	"longbox-reader/engine/yacreader"
 )
 
 const (
@@ -25,22 +26,29 @@ type Session struct {
 	hash     string
 	arc      archive.Archive
 	progress *progress.Store
+	writer   *yacreader.Writer
 	cache    *cache.LRU
 	prefetch *cache.Prefetcher
 	current  int
 }
 
 // Open opens the comic archive at path (identified by hash, the same
-// content hash YACReaderLibrary computes). If this app has never seen
-// this hash before, yacCurrentPage/yacRead seed the initial progress;
-// after that, the app's own Progress Store is authoritative and this
-// seed is ignored on subsequent opens. This is what fulfills the spec's
-// "on first encounter, import YACReader's existing currentPage/read"
-// requirement. yacCurrentPage must already be 0-based — callers get
-// this from yacreader.Comic.CurrentPage, which has already converted it
-// from YACReaderLibrary's 1-based on-disk column; do not pass the raw
+// content hash YACReaderLibrary computes). writer, if non-nil, is used to
+// push progress back to library.ydb at checkpoints (see Checkpoint) -- pass
+// nil if this session has no library.ydb to sync with.
+//
+// yacCurrentPage/yacRead are the comic's current values as of this call
+// (from yacreader.Comic, already 0-based). If this app has no pending local
+// change for hash, these fresh values are adopted as the starting point --
+// this is what lets a comic read further in YACReaderLibrary since this app
+// last touched it show up correctly here. If a local change hasn't yet been
+// pushed to library.ydb, the local value wins instead, so in-app progress
+// is never silently overwritten by a value that hasn't caught up yet.
+// yacCurrentPage must already be 0-based -- callers get this from
+// yacreader.Comic.CurrentPage, which has already converted it from
+// YACReaderLibrary's 1-based on-disk column; do not pass the raw
 // library.ydb value directly.
-func Open(path, hash string, yacCurrentPage int, yacRead bool, store *progress.Store) (*Session, error) {
+func Open(path, hash string, yacCurrentPage int, yacRead bool, store *progress.Store, writer *yacreader.Writer) (*Session, error) {
 	arc, err := openArchive(path)
 	if err != nil {
 		return nil, err
@@ -50,9 +58,16 @@ func Open(path, hash string, yacCurrentPage int, yacRead bool, store *progress.S
 		return nil, fmt.Errorf("no readable pages in archive: %s", path)
 	}
 
-	if err := store.ImportIfMissing(hash, yacCurrentPage, yacRead); err != nil {
+	pending, err := store.IsPending(hash)
+	if err != nil {
 		arc.Close()
-		return nil, fmt.Errorf("import progress for %q: %w", hash, err)
+		return nil, fmt.Errorf("check pending progress for %q: %w", hash, err)
+	}
+	if !pending {
+		if err := store.SetSynced(hash, yacCurrentPage, yacRead); err != nil {
+			arc.Close()
+			return nil, fmt.Errorf("sync progress for %q: %w", hash, err)
+		}
 	}
 
 	current := 0
@@ -71,7 +86,7 @@ func Open(path, hash string, yacCurrentPage int, yacRead bool, store *progress.S
 	c := cache.NewLRU(lookahead + lookbehind + 1)
 	pf := cache.NewPrefetcher(pageDecoder{arc}, c, 2)
 
-	s := &Session{hash: hash, arc: arc, progress: store, cache: c, prefetch: pf, current: current}
+	s := &Session{hash: hash, arc: arc, progress: store, writer: writer, cache: c, prefetch: pf, current: current}
 	s.prefetchForward(current)
 	return s, nil
 }

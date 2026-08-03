@@ -22,7 +22,7 @@ func newTestStore(t *testing.T) *progress.Store {
 
 func TestSession_NavigationAndAutoRead(t *testing.T) {
 	store := newTestStore(t)
-	s, err := Open("../archive/testdata/sample.cbz", "testhash", 0, false, store)
+	s, err := Open("../archive/testdata/sample.cbz", "testhash", 0, false, store, nil)
 	if err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}
@@ -61,10 +61,10 @@ func TestSession_NavigationAndAutoRead(t *testing.T) {
 // This test exists specifically to lock in the YACReader import wiring
 // with an automated check, rather than relying only on the manual CLI
 // smoke test (Task 11, Step 5) to catch a regression. It checks
-// store.Get BEFORE any navigation — if Open() stopped calling
-// ImportIfMissing, this would fail (whereas
-// TestSession_NavigationAndAutoRead would not, since SetCurrentPage
-// creates its own row regardless).
+// store.Get BEFORE any navigation — if Open() stopped adopting
+// library.ydb's fresh value when nothing is pending, this would fail
+// (whereas TestSession_NavigationAndAutoRead would not, since
+// SetCurrentPage creates its own row regardless).
 func TestSession_ImportsYACReaderProgressOnFirstOpen(t *testing.T) {
 	store := newTestStore(t)
 
@@ -72,7 +72,7 @@ func TestSession_ImportsYACReaderProgressOnFirstOpen(t *testing.T) {
 		t.Fatal("store already has a record before Open() — test setup is wrong")
 	}
 
-	s, err := Open("../archive/testdata/sample.cbz", "imported-hash", 2, true, store)
+	s, err := Open("../archive/testdata/sample.cbz", "imported-hash", 2, true, store, nil)
 	if err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}
@@ -92,7 +92,7 @@ func TestSession_ImportsYACReaderProgressOnFirstOpen(t *testing.T) {
 
 func TestSession_PrevPage(t *testing.T) {
 	store := newTestStore(t)
-	s, err := Open("../archive/testdata/sample.cbz", "prevpage-hash", 0, false, store)
+	s, err := Open("../archive/testdata/sample.cbz", "prevpage-hash", 0, false, store, nil)
 	if err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}
@@ -121,7 +121,7 @@ func TestSession_PrevPage(t *testing.T) {
 
 func TestSession_SetCurrentPage_OutOfRange(t *testing.T) {
 	store := newTestStore(t)
-	s, err := Open("../archive/testdata/sample.cbz", "outofrange-hash", 0, false, store)
+	s, err := Open("../archive/testdata/sample.cbz", "outofrange-hash", 0, false, store, nil)
 	if err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}
@@ -169,7 +169,7 @@ func TestOpen_ZeroRecognizedPages(t *testing.T) {
 		t.Fatalf("close zip file: %v", err)
 	}
 
-	_, err = Open(zipPath, "no-pages-hash", 0, false, store)
+	_, err = Open(zipPath, "no-pages-hash", 0, false, store, nil)
 	if err == nil {
 		t.Fatal("Open() error = nil for an archive with zero recognized pages, want a clear error")
 	}
@@ -178,7 +178,8 @@ func TestOpen_ZeroRecognizedPages(t *testing.T) {
 	}
 
 	// Fix 5: a failed Open must not leave an orphaned/seeded progress row
-	// behind -- ImportIfMissing must not run before the zero-pages check.
+	// behind -- the pending check/adopt logic must not run before the
+	// zero-pages check.
 	if _, ok, _ := store.Get("no-pages-hash"); ok {
 		t.Error("Open() failure left a seeded progress row behind, want none")
 	}
@@ -192,12 +193,64 @@ func TestOpen_ZeroRecognizedPages(t *testing.T) {
 func TestOpen_FailedArchiveOpen_NoOrphanedProgressRow(t *testing.T) {
 	store := newTestStore(t)
 
-	_, err := Open("../archive/testdata/corrupt.cbz", "corrupt-hash", 0, false, store)
+	_, err := Open("../archive/testdata/corrupt.cbz", "corrupt-hash", 0, false, store, nil)
 	if err == nil {
 		t.Fatal("Open() error = nil for a corrupt archive, want non-nil")
 	}
 	if _, ok, _ := store.Get("corrupt-hash"); ok {
 		t.Error("Open() failure on a corrupt archive left a seeded progress row behind, want none")
+	}
+}
+
+func TestSession_Open_NotPending_AdoptsFreshYACReaderValue(t *testing.T) {
+	store := newTestStore(t)
+	s, err := Open("../archive/testdata/sample.cbz", "adopt-hash", 3, false, store, nil)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	if s.CurrentPage() != 3 {
+		t.Fatalf("CurrentPage() = %d, want 3 (adopted from fresh yac value)", s.CurrentPage())
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+
+	// Local row is now synced (pending=false, set by SetSynced during the
+	// first Open). A second Open with a *different* fresh yac value should
+	// adopt it, simulating YACReaderLibrary having advanced the page since.
+	s2, err := Open("../archive/testdata/sample.cbz", "adopt-hash", 4, false, store, nil)
+	if err != nil {
+		t.Fatalf("second Open() error = %v", err)
+	}
+	defer s2.Close()
+	if s2.CurrentPage() != 4 {
+		t.Errorf("CurrentPage() = %d, want 4 (should adopt the newer library.ydb value, not the stale local one)", s2.CurrentPage())
+	}
+}
+
+func TestSession_Open_Pending_KeepsLocalValue(t *testing.T) {
+	store := newTestStore(t)
+	s, err := Open("../archive/testdata/sample.cbz", "pending-hash", 0, false, store, nil)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+	if _, err := s.NextPage(); err != nil {
+		t.Fatalf("NextPage() error = %v", err)
+	}
+	if s.CurrentPage() != 1 {
+		t.Fatalf("CurrentPage() = %d, want 1", s.CurrentPage())
+	}
+	// Local row is now pending=true (page 1, unsynced -- nil writer means
+	// nothing will ever push it). A second Open with an older-looking fresh
+	// yac value must NOT override it.
+	s2, err := Open("../archive/testdata/sample.cbz", "pending-hash", 0, false, store, nil)
+	if err != nil {
+		t.Fatalf("second Open() error = %v", err)
+	}
+	defer s2.Close()
+	if s2.CurrentPage() != 1 {
+		t.Errorf("CurrentPage() = %d, want 1 (pending local value must win over a fresh-but-older yac value)", s2.CurrentPage())
 	}
 }
 
@@ -209,7 +262,7 @@ func TestOpenArchive_UnsupportedExtension(t *testing.T) {
 
 func TestSession_MarkRead_Direct(t *testing.T) {
 	store := newTestStore(t)
-	s, err := Open("../archive/testdata/sample.cbz", "markread-hash", 0, false, store)
+	s, err := Open("../archive/testdata/sample.cbz", "markread-hash", 0, false, store, nil)
 	if err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}
