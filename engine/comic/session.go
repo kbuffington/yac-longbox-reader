@@ -1,5 +1,3 @@
-// Package comic ties together archive access, decoded-page caching,
-// and persisted reading progress behind a single facade type.
 package comic
 
 import (
