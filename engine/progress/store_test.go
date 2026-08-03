@@ -298,3 +298,99 @@ func TestReopen_PersistsAcrossRestart(t *testing.T) {
 		t.Errorf("CurrentPage after reopen = %d, want 42", rec.CurrentPage)
 	}
 }
+
+func TestSetCurrentPage_MarksPending(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.SetSynced("hash-pending", 0, false); err != nil {
+		t.Fatalf("SetSynced() error = %v", err)
+	}
+	pending, err := s.IsPending("hash-pending")
+	if err != nil || pending {
+		t.Fatalf("IsPending() after SetSynced = %v, %v; want false, nil", pending, err)
+	}
+
+	if err := s.SetCurrentPage("hash-pending", 5); err != nil {
+		t.Fatalf("SetCurrentPage() error = %v", err)
+	}
+	pending, err = s.IsPending("hash-pending")
+	if err != nil {
+		t.Fatalf("IsPending() error = %v", err)
+	}
+	if !pending {
+		t.Error("IsPending() = false after SetCurrentPage(), want true")
+	}
+}
+
+func TestSetRead_MarksPending(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.SetSynced("hash-pending-2", 0, false); err != nil {
+		t.Fatalf("SetSynced() error = %v", err)
+	}
+	if err := s.SetRead("hash-pending-2", true); err != nil {
+		t.Fatalf("SetRead() error = %v", err)
+	}
+	pending, err := s.IsPending("hash-pending-2")
+	if err != nil {
+		t.Fatalf("IsPending() error = %v", err)
+	}
+	if !pending {
+		t.Error("IsPending() = false after SetRead(), want true")
+	}
+}
+
+func TestSetSynced_ClearsPending(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.SetCurrentPage("hash-sync", 3); err != nil {
+		t.Fatalf("SetCurrentPage() error = %v", err)
+	}
+	pending, err := s.IsPending("hash-sync")
+	if err != nil || !pending {
+		t.Fatalf("IsPending() after SetCurrentPage = %v, %v; want true, nil", pending, err)
+	}
+
+	if err := s.SetSynced("hash-sync", 3, false); err != nil {
+		t.Fatalf("SetSynced() error = %v", err)
+	}
+	pending, err = s.IsPending("hash-sync")
+	if err != nil {
+		t.Fatalf("IsPending() error = %v", err)
+	}
+	if pending {
+		t.Error("IsPending() = true after SetSynced(), want false")
+	}
+	rec, ok, err := s.Get("hash-sync")
+	if err != nil || !ok {
+		t.Fatalf("Get() = %+v, %v, %v", rec, ok, err)
+	}
+	if rec.CurrentPage != 3 || rec.Read {
+		t.Errorf("Get() = %+v, want CurrentPage=3, Read=false", rec)
+	}
+}
+
+func TestIsPending_NoRecord(t *testing.T) {
+	s := newTestStore(t)
+	pending, err := s.IsPending("never-written-pending")
+	if err != nil {
+		t.Fatalf("IsPending() error = %v, want nil", err)
+	}
+	if pending {
+		t.Error("IsPending() = true for a hash with no record, want false")
+	}
+}
+
+func TestMigrateAddPendingColumn_Idempotent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "progress.db")
+	s1, err := Open(path)
+	if err != nil {
+		t.Fatalf("first Open() error = %v", err)
+	}
+	if err := s1.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+
+	s2, err := Open(path)
+	if err != nil {
+		t.Fatalf("second Open() error = %v, want nil (migration must be idempotent)", err)
+	}
+	defer s2.Close()
+}

@@ -47,7 +47,46 @@ func Open(path string) (*Store, error) {
 		sqlDB.Close()
 		return nil, fmt.Errorf("create schema: %w", err)
 	}
+	if err := migrateAddPendingColumn(sqlDB); err != nil {
+		sqlDB.Close()
+		return nil, fmt.Errorf("migrate progress store: %w", err)
+	}
 	return &Store{sql: sqlDB}, nil
+}
+
+// migrateAddPendingColumn adds the pending column to an existing progress
+// table if it isn't already there. Idempotent: safe to call on every
+// Open(), whether the table was just created by schemaSQL (which doesn't
+// include this column -- CREATE TABLE IF NOT EXISTS doesn't retrofit
+// columns onto an existing table) or already existed from a prior version
+// of this app.
+func migrateAddPendingColumn(db *sql.DB) error {
+	rows, err := db.Query(`PRAGMA table_info(progress)`)
+	if err != nil {
+		return fmt.Errorf("check progress table schema: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			return fmt.Errorf("scan progress table schema: %w", err)
+		}
+		if name == "pending" {
+			return nil // already migrated
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("check progress table schema: %w", err)
+	}
+
+	if _, err := db.Exec(`ALTER TABLE progress ADD COLUMN pending INTEGER NOT NULL DEFAULT 1`); err != nil {
+		return fmt.Errorf("add pending column: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) Close() error { return s.sql.Close() }
@@ -159,12 +198,13 @@ func (s *Store) GetMany(hashes []string) (map[string]Record, error) {
 	return records, nil
 }
 
-// SetCurrentPage records the page the user is currently on.
+// SetCurrentPage records the page the user is currently on, and marks the
+// row pending (not yet pushed to library.ydb).
 func (s *Store) SetCurrentPage(hash string, page int) error {
 	_, err := s.sql.Exec(`
-		INSERT INTO progress (hash, current_page, read, last_opened)
-		VALUES (?, ?, 0, ?)
-		ON CONFLICT(hash) DO UPDATE SET current_page = excluded.current_page, last_opened = excluded.last_opened`,
+		INSERT INTO progress (hash, current_page, read, last_opened, pending)
+		VALUES (?, ?, 0, ?, 1)
+		ON CONFLICT(hash) DO UPDATE SET current_page = excluded.current_page, last_opened = excluded.last_opened, pending = 1`,
 		hash, page, time.Now().Unix())
 	if err != nil {
 		return fmt.Errorf("set current page for %q: %w", hash, err)
@@ -172,15 +212,49 @@ func (s *Store) SetCurrentPage(hash string, page int) error {
 	return nil
 }
 
-// SetRead marks a comic read or unread, overriding any automatic state.
+// SetRead marks a comic read or unread, overriding any automatic state,
+// and marks the row pending (not yet pushed to library.ydb).
 func (s *Store) SetRead(hash string, read bool) error {
 	_, err := s.sql.Exec(`
-		INSERT INTO progress (hash, current_page, read, last_opened)
-		VALUES (?, 0, ?, ?)
-		ON CONFLICT(hash) DO UPDATE SET read = excluded.read, last_opened = excluded.last_opened`,
+		INSERT INTO progress (hash, current_page, read, last_opened, pending)
+		VALUES (?, 0, ?, ?, 1)
+		ON CONFLICT(hash) DO UPDATE SET read = excluded.read, last_opened = excluded.last_opened, pending = 1`,
 		hash, read, time.Now().Unix())
 	if err != nil {
 		return fmt.Errorf("set read for %q: %w", hash, err)
+	}
+	return nil
+}
+
+// IsPending reports whether hash has a local change that hasn't yet been
+// successfully pushed to library.ydb. A hash with no saved record at all is
+// reported as not pending -- there's nothing local to protect, so the
+// caller should trust library.ydb's value.
+func (s *Store) IsPending(hash string) (bool, error) {
+	var pending bool
+	err := s.sql.QueryRow(`SELECT pending FROM progress WHERE hash = ?`, hash).Scan(&pending)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("check pending for %q: %w", hash, err)
+	}
+	return pending, nil
+}
+
+// SetSynced unconditionally writes currentPage/read for hash and clears
+// pending. Used both when comic.Session.Open adopts library.ydb's fresh
+// value (already in sync by definition) and after a checkpoint push to
+// library.ydb succeeds (writing back the same value just pushed, so the
+// local row and library.ydb agree).
+func (s *Store) SetSynced(hash string, currentPage int, read bool) error {
+	_, err := s.sql.Exec(`
+		INSERT INTO progress (hash, current_page, read, last_opened, pending)
+		VALUES (?, ?, ?, ?, 0)
+		ON CONFLICT(hash) DO UPDATE SET current_page = excluded.current_page, read = excluded.read, last_opened = excluded.last_opened, pending = 0`,
+		hash, currentPage, read, time.Now().Unix())
+	if err != nil {
+		return fmt.Errorf("set synced for %q: %w", hash, err)
 	}
 	return nil
 }
