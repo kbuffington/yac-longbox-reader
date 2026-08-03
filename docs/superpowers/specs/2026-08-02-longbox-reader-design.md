@@ -82,10 +82,15 @@ Two layers:
 - *Library Reader* — opens `library.ydb` read-only; queries folder tree, comic
   metadata, cover lookups by hash. Retries with backoff/timeout on `SQLITE_BUSY`.
 - *Progress Store* — app-owned SQLite DB (WAL mode), keyed by comic `hash`:
-  `currentPage`, read/unread, `lastOpened`, bookmarks.
+  `currentPage`, read/unread, `lastOpened`. `read` is set automatically when the
+  user reaches the last page, but the UI also exposes a manual read/unread toggle
+  that overrides it. Bookmarks are explicitly out of scope for this phase (see
+  Non-goals).
 - *Archive Engine* — opens `.cbz`/`.cbr` files, lists page entries (natural-sorted),
   decodes a requested page's image bytes on demand. Background prefetch pool
-  (goroutines) decodes the next 2-3 pages ahead into an in-memory LRU cache.
+  (goroutines) decodes the next 2-3 pages ahead into an in-memory LRU cache, and
+  also keeps the last 1-2 pages already seen in that cache so a quick back-flip
+  stays instant without full symmetric prefetching in both directions.
 
 **UI (Fyne)**
 
@@ -93,7 +98,7 @@ Two layers:
   never loads all thumbnails into memory at once.
 - Reader view: displays pages from the prefetch cache (falling back to synchronous
   decode if the user flips faster than prefetch keeps up), writes current page to
-  the Progress Store on a debounce.
+  the Progress Store on a debounce, and exposes a manual read/unread toggle.
 
 The UI only calls the Engine through plain function calls that take/return simple
 data — no shared mutable state — keeping a future HTTP-server wrapper an additive
@@ -104,14 +109,18 @@ change.
 1. User clicks a comic in the library grid (already painted from cached cover
    thumbnails — no archive access needed just to browse).
 2. UI asks the Engine for the comic's metadata (from `library.ydb`) plus saved
-   state from the Progress Store (`currentPage`, bookmarks).
+   state from the Progress Store (`currentPage`, read/unread).
 3. Engine opens the archive and reads just its index/central directory (page list,
    natural sort) — no image decoding yet.
 4. Engine decodes the target page (`currentPage`) first and returns it immediately
    so the reader shows content right away.
-5. Engine starts background prefetch of next/previous pages into the LRU cache.
+5. Engine starts background prefetch of the next few pages into the LRU cache,
+   and retains the last 1-2 pages already seen so a quick back-flip is also
+   instant.
 6. As the user navigates, the UI pulls from cache (instant) or decodes on demand,
-   and writes the new `currentPage` to the Progress Store on a debounce.
+   and writes the new `currentPage` to the Progress Store on a debounce. Reaching
+   the last page automatically marks the comic read; the user can also toggle
+   read/unread manually at any time.
 
 ## Error handling
 
@@ -146,3 +155,5 @@ change.
   continues to own this).
 - Any network/remote/multi-device access (designed for, not built).
 - Web-UI/Electron-based UI, or a .NET-based UI.
+- Bookmarks (marking specific pages within a comic, separate from `currentPage`)
+  — not part of the original ask; can be added as its own feature later.
