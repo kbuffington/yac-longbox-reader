@@ -29,7 +29,7 @@ func newTestDB(t *testing.T) *DB {
 			VALUES (1, 2, 1, 'Saga 01.cbz', '/Saga/Saga 01.cbz');
 		INSERT INTO folder (id, parentId, name, path) VALUES (3, 1, 'NullFolder', '/NullFolder');
 		INSERT INTO comic_info (id, title, numPages, hash, currentPage, read, hasBeenOpened)
-			VALUES (2, NULL, NULL, 'hash-null-1', 1, NULL, NULL);
+			VALUES (2, NULL, NULL, 'hash-null-1', NULL, NULL, NULL);
 		INSERT INTO comic (id, parentId, comicInfoId, fileName, path)
 			VALUES (2, 3, 2, 'Null 01.cbz', NULL);
 	`
@@ -96,10 +96,10 @@ func TestFindComicByPath(t *testing.T) {
 }
 
 // TestComicsInFolderWithNulls covers a comic row whose read, hasBeenOpened,
-// and path columns are all NULL — legal per the schema (none of the three
-// is NOT NULL) even though a well-behaved YACReaderLibrary write normally
-// populates them. ComicsInFolder must tolerate this and fall back to zero
-// values instead of erroring out of the whole folder listing.
+// path, and currentPage columns are all NULL — legal per the schema (none
+// of the four is NOT NULL) even though a well-behaved YACReaderLibrary write
+// normally populates them. ComicsInFolder must tolerate this and fall back
+// to zero values instead of erroring out of the whole folder listing.
 func TestComicsInFolderWithNulls(t *testing.T) {
 	db := newTestDB(t)
 	defer db.Close()
@@ -120,6 +120,9 @@ func TestComicsInFolderWithNulls(t *testing.T) {
 	}
 	if c.HasBeenOpened != false {
 		t.Errorf("c.HasBeenOpened = %v, want false (zero value) for NULL hasBeenOpened", c.HasBeenOpened)
+	}
+	if c.CurrentPage != 0 {
+		t.Errorf("c.CurrentPage = %v, want 0 (zero value) for NULL currentPage", c.CurrentPage)
 	}
 }
 

@@ -81,7 +81,7 @@ func (db *DB) ComicsInFolder(folderID int64) ([]Comic, error) {
 		var path sql.NullString
 		var title sql.NullString
 		var numPages sql.NullInt64
-		var rawCurrentPage int
+		var rawCurrentPage sql.NullInt64
 		var read sql.NullBool
 		var hasBeenOpened sql.NullBool
 		if err := rows.Scan(&c.ID, &c.FolderID, &c.FileName, &path, &c.Hash,
@@ -103,7 +103,11 @@ func (db *DB) ComicsInFolder(folderID int64) ([]Comic, error) {
 		if hasBeenOpened.Valid {
 			c.HasBeenOpened = hasBeenOpened.Bool
 		}
-		c.CurrentPage = yacToZeroBasedPage(rawCurrentPage)
+		if rawCurrentPage.Valid {
+			c.CurrentPage = yacToZeroBasedPage(int(rawCurrentPage.Int64))
+		} else {
+			c.CurrentPage = 0
+		}
 		comics = append(comics, c)
 	}
 	return comics, rows.Err()
@@ -131,7 +135,7 @@ func (db *DB) FindComicByPath(path string) (c Comic, ok bool, err error) {
 	var pathVal sql.NullString
 	var title sql.NullString
 	var numPages sql.NullInt64
-	var rawCurrentPage int
+	var rawCurrentPage sql.NullInt64
 	var read sql.NullBool
 	var hasBeenOpened sql.NullBool
 	err = row.Scan(&c.ID, &c.FolderID, &c.FileName, &pathVal, &c.Hash,
@@ -157,6 +161,10 @@ func (db *DB) FindComicByPath(path string) (c Comic, ok bool, err error) {
 	if hasBeenOpened.Valid {
 		c.HasBeenOpened = hasBeenOpened.Bool
 	}
-	c.CurrentPage = yacToZeroBasedPage(rawCurrentPage)
+	if rawCurrentPage.Valid {
+		c.CurrentPage = yacToZeroBasedPage(int(rawCurrentPage.Int64))
+	} else {
+		c.CurrentPage = 0
+	}
 	return c, true, nil
 }
