@@ -1,0 +1,64 @@
+package cache
+
+import (
+	"container/list"
+	"sync"
+)
+
+// LRU is a fixed-capacity, concurrency-safe cache of decoded page
+// bytes keyed by page index. Every Get/Put marks the entry as
+// most-recently-used.
+//
+// Ownership contract: LRU stores and returns []byte slices directly,
+// without defensive copying. Callers must not mutate a slice after
+// passing it to Put, nor mutate a slice received from Get — doing so
+// will corrupt data visible to other holders of the same slice.
+type LRU struct {
+	mu       sync.Mutex
+	capacity int
+	ll       *list.List
+	items    map[int]*list.Element
+}
+
+type entry struct {
+	page int
+	data []byte
+}
+
+func NewLRU(capacity int) *LRU {
+	return &LRU{
+		capacity: capacity,
+		ll:       list.New(),
+		items:    make(map[int]*list.Element),
+	}
+}
+
+func (c *LRU) Get(page int) ([]byte, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	el, ok := c.items[page]
+	if !ok {
+		return nil, false
+	}
+	c.ll.MoveToFront(el)
+	return el.Value.(*entry).data, true
+}
+
+func (c *LRU) Put(page int, data []byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.items[page]; ok {
+		c.ll.MoveToFront(el)
+		el.Value.(*entry).data = data
+		return
+	}
+	el := c.ll.PushFront(&entry{page: page, data: data})
+	c.items[page] = el
+	if c.ll.Len() > c.capacity {
+		oldest := c.ll.Back()
+		if oldest != nil {
+			c.ll.Remove(oldest)
+			delete(c.items, oldest.Value.(*entry).page)
+		}
+	}
+}

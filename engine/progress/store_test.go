@@ -1,0 +1,300 @@
+package progress
+
+import (
+	"fmt"
+	"path/filepath"
+	"sync"
+	"testing"
+)
+
+func newTestStore(t *testing.T) *Store {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "progress.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func TestImportIfMissing_SeedsOnlyOnce(t *testing.T) {
+	s := newTestStore(t)
+
+	if err := s.ImportIfMissing("hash1", 5, false); err != nil {
+		t.Fatalf("ImportIfMissing() error = %v", err)
+	}
+	rec, ok, err := s.Get("hash1")
+	if err != nil || !ok {
+		t.Fatalf("Get() = %+v, %v, %v", rec, ok, err)
+	}
+	if rec.CurrentPage != 5 {
+		t.Errorf("CurrentPage = %d, want 5", rec.CurrentPage)
+	}
+
+	// Simulate the app taking over: user moves to page 10.
+	if err := s.SetCurrentPage("hash1", 10); err != nil {
+		t.Fatalf("SetCurrentPage() error = %v", err)
+	}
+
+	// A later import (e.g. app restart) must not clobber page 10.
+	if err := s.ImportIfMissing("hash1", 5, false); err != nil {
+		t.Fatalf("second ImportIfMissing() error = %v", err)
+	}
+	rec, _, _ = s.Get("hash1")
+	if rec.CurrentPage != 10 {
+		t.Errorf("CurrentPage after re-import = %d, want 10 (import must not overwrite)", rec.CurrentPage)
+	}
+}
+
+func TestSetRead_ManualOverride(t *testing.T) {
+	s := newTestStore(t)
+
+	if err := s.SetCurrentPage("hash2", 3); err != nil {
+		t.Fatalf("SetCurrentPage() error = %v", err)
+	}
+	if err := s.SetRead("hash2", true); err != nil {
+		t.Fatalf("SetRead() error = %v", err)
+	}
+	rec, ok, _ := s.Get("hash2")
+	if !ok || !rec.Read {
+		t.Fatalf("Read = %v, want true", rec.Read)
+	}
+	if rec.CurrentPage != 3 {
+		t.Errorf("CurrentPage = %d, want 3 (SetRead must not disturb it)", rec.CurrentPage)
+	}
+}
+
+// TestConcurrentWrites_NoErrors reproduces the reviewer's stress test that
+// found ~98.6% SQLITE_BUSY failures under concurrent writers before the
+// connection pool was pinned to a single connection (SetMaxOpenConns(1)).
+// With that fix in place, database/sql serializes access and no writer
+// should ever see an error.
+func TestConcurrentWrites_NoErrors(t *testing.T) {
+	s := newTestStore(t)
+
+	const goroutines = 20
+	const iterations = 20
+	hashes := []string{"hashA", "hashB", "hashC", "hashD", "hashE"}
+
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var errs []error
+
+	for g := 0; g < goroutines; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			for i := 0; i < iterations; i++ {
+				hash := hashes[(g+i)%len(hashes)]
+				var err error
+				if i%2 == 0 {
+					err = s.SetCurrentPage(hash, i)
+				} else {
+					err = s.SetRead(hash, i%4 == 1)
+				}
+				if err != nil {
+					mu.Lock()
+					errs = append(errs, fmt.Errorf("goroutine %d iter %d: %w", g, i, err))
+					mu.Unlock()
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+
+	if len(errs) != 0 {
+		t.Fatalf("%d/%d concurrent ops failed; first error: %v", len(errs), goroutines*iterations, errs[0])
+	}
+}
+
+// TestGet_NonexistentHash asserts Get on a hash that was never written
+// returns ok=false and no error, rather than a zero-value record or an
+// error.
+func TestGet_NonexistentHash(t *testing.T) {
+	s := newTestStore(t)
+
+	rec, ok, err := s.Get("never-written")
+	if err != nil {
+		t.Fatalf("Get() error = %v, want nil", err)
+	}
+	if ok {
+		t.Fatalf("Get() ok = true, want false for a hash that was never written")
+	}
+	if rec != (Record{}) {
+		t.Errorf("Get() rec = %+v, want zero value", rec)
+	}
+}
+
+// TestGetMany_EmptyInput asserts GetMany(nil) and GetMany([]string{}) both
+// return an empty, non-nil map and no error -- the trivial case a
+// virtualized grid would hit on an empty library.
+func TestGetMany_EmptyInput(t *testing.T) {
+	s := newTestStore(t)
+
+	got, err := s.GetMany(nil)
+	if err != nil {
+		t.Fatalf("GetMany(nil) error = %v, want nil", err)
+	}
+	if len(got) != 0 {
+		t.Errorf("GetMany(nil) = %+v, want empty map", got)
+	}
+
+	got, err = s.GetMany([]string{})
+	if err != nil {
+		t.Fatalf("GetMany([]string{}) error = %v, want nil", err)
+	}
+	if len(got) != 0 {
+		t.Errorf("GetMany([]string{}) = %+v, want empty map", got)
+	}
+}
+
+// TestGetMany_MixOfPresentAndAbsent is GetMany's core contract test: given
+// a mix of hashes that do and don't have saved records, it must return
+// exactly the ones that exist (keyed correctly) and simply omit the rest,
+// rather than erroring or returning zero-value placeholders for them.
+func TestGetMany_MixOfPresentAndAbsent(t *testing.T) {
+	s := newTestStore(t)
+
+	if err := s.SetCurrentPage("present-1", 7); err != nil {
+		t.Fatalf("SetCurrentPage() error = %v", err)
+	}
+	if err := s.SetRead("present-2", true); err != nil {
+		t.Fatalf("SetRead() error = %v", err)
+	}
+
+	got, err := s.GetMany([]string{"present-1", "absent-1", "present-2", "absent-2"})
+	if err != nil {
+		t.Fatalf("GetMany() error = %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("GetMany() returned %d records, want 2: %+v", len(got), got)
+	}
+	rec1, ok := got["present-1"]
+	if !ok {
+		t.Fatal(`GetMany() result missing "present-1"`)
+	}
+	if rec1.CurrentPage != 7 {
+		t.Errorf(`got["present-1"].CurrentPage = %d, want 7`, rec1.CurrentPage)
+	}
+	rec2, ok := got["present-2"]
+	if !ok {
+		t.Fatal(`GetMany() result missing "present-2"`)
+	}
+	if !rec2.Read {
+		t.Errorf(`got["present-2"].Read = false, want true`)
+	}
+	if _, ok := got["absent-1"]; ok {
+		t.Error(`GetMany() result contains "absent-1", want it omitted (no saved record)`)
+	}
+	if _, ok := got["absent-2"]; ok {
+		t.Error(`GetMany() result contains "absent-2", want it omitted (no saved record)`)
+	}
+}
+
+// TestGetMany_InputOrderDoesNotMatter confirms the same set of hashes,
+// queried in a different order, yields an identical result -- GetMany's
+// result is keyed by hash, not positional, so order must be irrelevant.
+func TestGetMany_InputOrderDoesNotMatter(t *testing.T) {
+	s := newTestStore(t)
+
+	for i, h := range []string{"h1", "h2", "h3"} {
+		if err := s.SetCurrentPage(h, i+1); err != nil {
+			t.Fatalf("SetCurrentPage(%q) error = %v", h, err)
+		}
+	}
+
+	forward, err := s.GetMany([]string{"h1", "h2", "h3", "missing"})
+	if err != nil {
+		t.Fatalf("GetMany() (forward order) error = %v", err)
+	}
+	reversed, err := s.GetMany([]string{"missing", "h3", "h2", "h1"})
+	if err != nil {
+		t.Fatalf("GetMany() (reversed order) error = %v", err)
+	}
+
+	if len(forward) != len(reversed) {
+		t.Fatalf("result sizes differ: forward=%d reversed=%d", len(forward), len(reversed))
+	}
+	for hash, rec := range forward {
+		other, ok := reversed[hash]
+		if !ok || other != rec {
+			t.Errorf("hash %q: forward-order result = %+v, reversed-order result = %+v (ok=%v)", hash, rec, other, ok)
+		}
+	}
+}
+
+// TestGetMany_ChunksLargeInput exercises the maxHashesPerQuery batching
+// path with an input larger than one batch, confirming GetMany doesn't
+// silently truncate results for realistic-but-large inputs (it just costs
+// more round-trips internally).
+func TestGetMany_ChunksLargeInput(t *testing.T) {
+	s := newTestStore(t)
+
+	const n = maxHashesPerQuery + 50 // spans two batches
+	hashes := make([]string, n)
+	for i := 0; i < n; i++ {
+		hashes[i] = fmt.Sprintf("hash-%d", i)
+		if i%2 == 0 { // only seed every other hash, to also exercise the absent case at scale
+			if err := s.SetCurrentPage(hashes[i], i); err != nil {
+				t.Fatalf("SetCurrentPage(%q) error = %v", hashes[i], err)
+			}
+		}
+	}
+
+	got, err := s.GetMany(hashes)
+	if err != nil {
+		t.Fatalf("GetMany() error = %v", err)
+	}
+	wantCount := n/2 + n%2
+	if len(got) != wantCount {
+		t.Fatalf("GetMany() returned %d records, want %d", len(got), wantCount)
+	}
+	for i := 0; i < n; i++ {
+		rec, ok := got[hashes[i]]
+		if i%2 == 0 {
+			if !ok || rec.CurrentPage != i {
+				t.Errorf("hash %q: got %+v, ok=%v; want CurrentPage=%d, ok=true", hashes[i], rec, ok, i)
+			}
+		} else if ok {
+			t.Errorf("hash %q: unexpectedly present in result: %+v", hashes[i], rec)
+		}
+	}
+}
+
+// TestReopen_PersistsAcrossRestart proves that a record written via
+// SetCurrentPage survives a Close() followed by re-opening the same file,
+// which is the primary reason WAL/durability matters here (simulates an
+// app restart).
+func TestReopen_PersistsAcrossRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "progress.db")
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	if err := s.SetCurrentPage("hash-restart", 42); err != nil {
+		s.Close()
+		t.Fatalf("SetCurrentPage() error = %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+
+	s2, err := Open(path)
+	if err != nil {
+		t.Fatalf("reopen Open() error = %v", err)
+	}
+	defer s2.Close()
+
+	rec, ok, err := s2.Get("hash-restart")
+	if err != nil {
+		t.Fatalf("Get() after reopen error = %v", err)
+	}
+	if !ok {
+		t.Fatalf("Get() after reopen ok = false, want true (record should persist)")
+	}
+	if rec.CurrentPage != 42 {
+		t.Errorf("CurrentPage after reopen = %d, want 42", rec.CurrentPage)
+	}
+}

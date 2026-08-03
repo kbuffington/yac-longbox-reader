@@ -1,1 +1,7 @@
 .worktrees/
+/bin/
+*.exe
+*.test
+*.png
+!engine/archive/testdata/**
+out.*

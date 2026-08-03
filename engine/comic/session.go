@@ -1,0 +1,173 @@
+// Package comic ties together archive access, decoded-page caching,
+// and persisted reading progress behind a single facade type.
+package comic
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"longbox-reader/engine/archive"
+	"longbox-reader/engine/cache"
+	"longbox-reader/engine/progress"
+)
+
+const (
+	lookahead  = 3
+	lookbehind = 2
+)
+
+// Session represents one open comic: its pages, current position, and
+// the prefetch cache backing fast navigation. Session methods are not
+// safe for concurrent use — call them from a single goroutine (e.g. a
+// UI's event/main thread).
+type Session struct {
+	hash     string
+	arc      archive.Archive
+	progress *progress.Store
+	cache    *cache.LRU
+	prefetch *cache.Prefetcher
+	current  int
+}
+
+// Open opens the comic archive at path (identified by hash, the same
+// content hash YACReaderLibrary computes). If this app has never seen
+// this hash before, yacCurrentPage/yacRead seed the initial progress;
+// after that, the app's own Progress Store is authoritative and this
+// seed is ignored on subsequent opens. This is what fulfills the spec's
+// "on first encounter, import YACReader's existing currentPage/read"
+// requirement. yacCurrentPage must already be 0-based — callers get
+// this from yacreader.Comic.CurrentPage, which has already converted it
+// from YACReaderLibrary's 1-based on-disk column; do not pass the raw
+// library.ydb value directly.
+func Open(path, hash string, yacCurrentPage int, yacRead bool, store *progress.Store) (*Session, error) {
+	arc, err := openArchive(path)
+	if err != nil {
+		return nil, err
+	}
+	if len(arc.Pages()) == 0 {
+		arc.Close()
+		return nil, fmt.Errorf("no readable pages in archive: %s", path)
+	}
+
+	if err := store.ImportIfMissing(hash, yacCurrentPage, yacRead); err != nil {
+		arc.Close()
+		return nil, fmt.Errorf("import progress for %q: %w", hash, err)
+	}
+
+	current := 0
+	rec, ok, err := store.Get(hash)
+	if err != nil {
+		arc.Close()
+		return nil, fmt.Errorf("get progress for %q: %w", hash, err)
+	}
+	if ok {
+		current = rec.CurrentPage
+	}
+	if current < 0 || current >= len(arc.Pages()) {
+		current = 0
+	}
+
+	c := cache.NewLRU(lookahead + lookbehind + 1)
+	pf := cache.NewPrefetcher(pageDecoder{arc}, c, 2)
+
+	s := &Session{hash: hash, arc: arc, progress: store, cache: c, prefetch: pf, current: current}
+	s.prefetchForward(current)
+	return s, nil
+}
+
+func openArchive(path string) (archive.Archive, error) {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".cbz":
+		return archive.OpenZip(path)
+	case ".cbr":
+		return archive.OpenRar(path)
+	default:
+		return nil, fmt.Errorf("unsupported comic archive type: %s", path)
+	}
+}
+
+type pageDecoder struct{ arc archive.Archive }
+
+func (d pageDecoder) PageCount() int                  { return len(d.arc.Pages()) }
+func (d pageDecoder) PageBytes(i int) ([]byte, error) { return d.arc.PageBytes(i) }
+
+func (s *Session) PageCount() int   { return len(s.arc.Pages()) }
+func (s *Session) CurrentPage() int { return s.current }
+
+// CurrentPageImage returns the decoded bytes of the current page,
+// serving from cache when available.
+func (s *Session) CurrentPageImage() ([]byte, error) {
+	return s.pageImage(s.current)
+}
+
+func (s *Session) pageImage(i int) ([]byte, error) {
+	if data, ok := s.cache.Get(i); ok {
+		return data, nil
+	}
+	data, err := s.arc.PageBytes(i)
+	if err != nil {
+		return nil, err
+	}
+	s.cache.Put(i, data)
+	return data, nil
+}
+
+// prefetchForward kicks off background decoding of the pages ahead of i.
+// It never prefetches backward -- "warmth" behind the current page comes
+// entirely from the LRU cache's capacity, not from active prefetching.
+func (s *Session) prefetchForward(i int) {
+	var pages []int
+	for p := i + 1; p <= i+lookahead; p++ {
+		pages = append(pages, p)
+	}
+	s.prefetch.Ahead(pages)
+}
+
+// SetCurrentPage moves to page i, returning its decoded bytes. Reaching
+// the last page automatically marks the comic read. s.current never
+// advances ahead of what's durably persisted in the Progress Store: it
+// is only updated after the page has decoded successfully AND the
+// current-page write has been committed. If marking the comic read (only
+// attempted on the last page) fails, that's a best-effort step reported
+// via the returned error, but the already-successfully-decoded page data
+// is still returned rather than discarded.
+func (s *Session) SetCurrentPage(i int) ([]byte, error) {
+	if i < 0 || i >= s.PageCount() {
+		return nil, fmt.Errorf("page index %d out of range (0-%d)", i, s.PageCount()-1)
+	}
+	data, err := s.pageImage(i)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.progress.SetCurrentPage(s.hash, i); err != nil {
+		return nil, fmt.Errorf("persist current page %d: %w", i, err)
+	}
+	s.current = i
+	if i == s.PageCount()-1 {
+		if err := s.progress.SetRead(s.hash, true); err != nil {
+			s.prefetchForward(i)
+			return data, fmt.Errorf("mark comic read: %w", err)
+		}
+	}
+	s.prefetchForward(i)
+	return data, nil
+}
+
+func (s *Session) NextPage() ([]byte, error) { return s.SetCurrentPage(s.current + 1) }
+func (s *Session) PrevPage() ([]byte, error) { return s.SetCurrentPage(s.current - 1) }
+
+// MarkRead/MarkUnread let the user override read status regardless of
+// current page position.
+func (s *Session) MarkRead() error   { return s.progress.SetRead(s.hash, true) }
+func (s *Session) MarkUnread() error { return s.progress.SetRead(s.hash, false) }
+
+// Close closes the underlying archive. Known limitation, accepted for
+// v1 (like the RAR solid-compression note above): in-flight prefetch
+// goroutines from Prefetcher.Ahead aren't cancelled or waited on here,
+// so a decode already in progress may still touch the archive briefly
+// after Close returns. Low real risk (Go's I/O surfaces this as an
+// error rather than corrupting anything, and prefetch errors are
+// silently dropped), so this is left as-is unless real usage shows
+// otherwise.
+func (s *Session) Close() error { return s.arc.Close() }
