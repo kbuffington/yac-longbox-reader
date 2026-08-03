@@ -181,7 +181,10 @@ import (
 )
 
 func main() {
-	names := []string{"page1.png", "page2.png", "page3.png", "page10.png", "page20.png"}
+	// Deliberately NOT in natural order when stored, so the archive
+	// tests actually exercise OpenZip's sort call rather than passing
+	// vacuously because the files happened to already be in order.
+	names := []string{"page20.png", "page3.png", "page10.png", "page1.png", "page2.png"}
 	out, err := os.Create("engine/archive/testdata/sample.cbz")
 	if err != nil {
 		panic(err)
@@ -219,19 +222,43 @@ Requires WinRAR (confirmed installed at `C:\Program Files\WinRAR\Rar.exe` during
 
 ```bash
 cd fixturegen_tmp/pages
-"/c/Program Files/WinRAR/Rar.exe" a -ep -inul "../sample.rar" page1.png page2.png page3.png page10.png page20.png
+"/c/Program Files/WinRAR/Rar.exe" a -ep -inul "../sample.rar" page20.png page3.png page10.png page1.png page2.png
 cd ../..
 mv fixturegen_tmp/sample.rar engine/archive/testdata/sample.cbr
 ls -la engine/archive/testdata/sample.cbr
 ```
+
+(Files are added out of natural order for the same reason as the zip above — so the RAR archive test actually exercises `OpenRar`'s sort call.)
 
 Expected: `sample.cbr` exists, roughly 650 bytes.
 
 - [ ] **Step 4: Create corrupt fixtures**
 
 ```bash
-python -c "import os; open('engine/archive/testdata/corrupt.cbz','wb').write(os.urandom(200))"
-python -c "import os; open('engine/archive/testdata/corrupt.cbr','wb').write(os.urandom(200))"
+cat > fixturegen_tmp/gencorrupt.go <<'EOF'
+package main
+
+import (
+	"crypto/rand"
+	"os"
+)
+
+func main() {
+	data := make([]byte, 200)
+	if _, err := rand.Read(data); err != nil {
+		panic(err)
+	}
+	for _, path := range []string{
+		"engine/archive/testdata/corrupt.cbz",
+		"engine/archive/testdata/corrupt.cbr",
+	} {
+		if err := os.WriteFile(path, data, 0644); err != nil {
+			panic(err)
+		}
+	}
+}
+EOF
+go run fixturegen_tmp/gencorrupt.go
 ls -la engine/archive/testdata/
 ```
 
@@ -550,10 +577,10 @@ git commit -m "Add CBZ (zip) archive backend"
 - [ ] **Step 1: Add the RAR dependency**
 
 ```bash
-go get github.com/nwaples/rardecode/v2
+go get github.com/nwaples/rardecode/v2@v2.3.0
 ```
 
-Expected: updates `go.mod`/`go.sum`. This may trigger an automatic Go toolchain download (confirmed to happen and succeed during planning) — that's expected, not an error.
+Expected: updates `go.mod`/`go.sum`. This pins the exact version confirmed during planning to decode a WinRAR-5.61-generated archive correctly, including RAR5. (A newer patch/minor version is likely fine too — this pin is about reproducing what was actually verified, not a hard ceiling.) This may trigger an automatic Go toolchain download (confirmed to happen and succeed during planning) — that's expected, not an error.
 
 - [ ] **Step 2: Write the failing test**
 
@@ -739,10 +766,10 @@ This package reads `library.ydb` read-only. `schema.go` holds a trimmed-down fix
 - [ ] **Step 1: Add the SQLite dependency**
 
 ```bash
-go get modernc.org/sqlite
+go get modernc.org/sqlite@v1.55.0
 ```
 
-Expected: updates `go.mod`/`go.sum`.
+Expected: updates `go.mod`/`go.sum`. This pins the exact version confirmed during planning to open the real `library.ydb` read-only and support the multi-statement `Exec` calls used in the tests below. (A newer patch/minor version is likely fine too — this pin is about reproducing what was actually verified, not a hard ceiling.)
 
 - [ ] **Step 2: Write the failing test**
 
@@ -752,6 +779,7 @@ package yacreader
 
 import (
 	"database/sql"
+	"path/filepath"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -809,6 +837,38 @@ func TestComicsInFolder(t *testing.T) {
 		t.Errorf("comic = %+v, unexpected values", c)
 	}
 }
+
+func TestFindComicByPath(t *testing.T) {
+	db := newTestDB(t)
+	defer db.Close()
+
+	c, ok, err := db.FindComicByPath("/Saga/Saga 01.cbz")
+	if err != nil {
+		t.Fatalf("FindComicByPath() error = %v", err)
+	}
+	if !ok {
+		t.Fatal("FindComicByPath() ok = false, want true")
+	}
+	if c.Hash != "hash-saga-1" || c.CurrentPage != 5 {
+		t.Errorf("comic = %+v, unexpected values", c)
+	}
+
+	_, ok, err = db.FindComicByPath("/nonexistent.cbz")
+	if err != nil {
+		t.Fatalf("FindComicByPath() error = %v", err)
+	}
+	if ok {
+		t.Error("FindComicByPath() ok = true for a path that doesn't exist, want false")
+	}
+}
+
+func TestCoverPath(t *testing.T) {
+	got := CoverPath(`F:\Comics\Image\.yacreaderlibrary`, "abc123")
+	want := filepath.Join(`F:\Comics\Image\.yacreaderlibrary`, "covers", "abc123.jpg")
+	if got != want {
+		t.Errorf("CoverPath() = %q, want %q", got, want)
+	}
+}
 ```
 
 - [ ] **Step 3: Run to confirm it fails to compile**
@@ -817,7 +877,7 @@ func TestComicsInFolder(t *testing.T) {
 go test ./engine/yacreader/... -v
 ```
 
-Expected: FAIL — `DB`, `schemaSQL`, `FolderTree`, `ComicsInFolder` undefined.
+Expected: FAIL — `DB`, `schemaSQL`, `FolderTree`, `ComicsInFolder`, `FindComicByPath` undefined.
 
 - [ ] **Step 4: Implement `schema.go`**
 
@@ -986,6 +1046,37 @@ func (db *DB) ComicsInFolder(folderID int64) ([]Comic, error) {
 func CoverPath(libraryDir, hash string) string {
 	return filepath.Join(libraryDir, "covers", hash+".jpg")
 }
+
+// FindComicByPath looks up a single comic by its library-relative path
+// (the `comic.path` column, e.g. "/Saga/Saga 01.cbz" — not an absolute
+// filesystem path). Used to seed a comic.Session with YACReaderLibrary's
+// existing hash/currentPage/read before this app's Progress Store takes
+// over. ok is false if no comic has that path.
+func (db *DB) FindComicByPath(path string) (c Comic, ok bool, err error) {
+	row := db.sql.QueryRow(`
+		SELECT c.id, c.parentId, c.fileName, c.path, ci.hash, ci.title,
+		       ci.numPages, ci.currentPage, ci.read, ci.hasBeenOpened
+		FROM comic c
+		JOIN comic_info ci ON c.comicInfoId = ci.id
+		WHERE c.path = ?`, path)
+	var title sql.NullString
+	var numPages sql.NullInt64
+	err = row.Scan(&c.ID, &c.FolderID, &c.FileName, &c.Path, &c.Hash,
+		&title, &numPages, &c.CurrentPage, &c.Read, &c.HasBeenOpened)
+	if err == sql.ErrNoRows {
+		return Comic{}, false, nil
+	}
+	if err != nil {
+		return Comic{}, false, fmt.Errorf("find comic by path %q: %w", path, err)
+	}
+	if title.Valid {
+		c.Title = title.String
+	}
+	if numPages.Valid {
+		c.NumPages = int(numPages.Int64)
+	}
+	return c, true, nil
+}
 ```
 
 - [ ] **Step 7: Run tests to confirm they pass**
@@ -994,7 +1085,7 @@ func CoverPath(libraryDir, hash string) string {
 go test ./engine/yacreader/... -v
 ```
 
-Expected: PASS (`TestFolderTree`, `TestComicsInFolder`).
+Expected: PASS (`TestFolderTree`, `TestComicsInFolder`, `TestFindComicByPath`, `TestCoverPath`).
 
 - [ ] **Step 8: Manually verify against the real library.ydb (not an automated test — a sanity check)**
 
@@ -1578,7 +1669,7 @@ func newTestStore(t *testing.T) *progress.Store {
 
 func TestSession_NavigationAndAutoRead(t *testing.T) {
 	store := newTestStore(t)
-	s, err := Open("../archive/testdata/sample.cbz", "testhash", store)
+	s, err := Open("../archive/testdata/sample.cbz", "testhash", 0, false, store)
 	if err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}
@@ -1656,9 +1747,17 @@ type Session struct {
 }
 
 // Open opens the comic archive at path (identified by hash, the same
-// content hash YACReaderLibrary computes) and restores the last-read
-// page from the progress store, if any.
-func Open(path, hash string, store *progress.Store) (*Session, error) {
+// content hash YACReaderLibrary computes). If this app has never seen
+// this hash before, yacCurrentPage/yacRead (read from YACReaderLibrary's
+// library.ydb by the caller) seed the initial progress; after that, the
+// app's own Progress Store is authoritative and this seed is ignored on
+// subsequent opens. This is what fulfills the spec's "on first
+// encounter, import YACReader's existing currentPage/read" requirement.
+func Open(path, hash string, yacCurrentPage int, yacRead bool, store *progress.Store) (*Session, error) {
+	if err := store.ImportIfMissing(hash, yacCurrentPage, yacRead); err != nil {
+		return nil, fmt.Errorf("import progress for %q: %w", hash, err)
+	}
+
 	arc, err := openArchive(path)
 	if err != nil {
 		return nil, err
@@ -1756,6 +1855,14 @@ func (s *Session) PrevPage() ([]byte, error) { return s.SetCurrentPage(s.current
 func (s *Session) MarkRead() error   { return s.progress.SetRead(s.hash, true) }
 func (s *Session) MarkUnread() error { return s.progress.SetRead(s.hash, false) }
 
+// Close closes the underlying archive. Known limitation, accepted for
+// v1 (like the RAR solid-compression note above): in-flight prefetch
+// goroutines from Prefetcher.Ahead aren't cancelled or waited on here,
+// so a decode already in progress may still touch the archive briefly
+// after Close returns. Low real risk (Go's I/O surfaces this as an
+// error rather than corrupting anything, and prefetch errors are
+// silently dropped), so this is left as-is unless real usage shows
+// otherwise.
 func (s *Session) Close() error { return s.arc.Close() }
 ```
 
@@ -1820,6 +1927,8 @@ func usage() {
 	fmt.Println("usage:")
 	fmt.Println("  enginecli list <path-to-library.ydb>")
 	fmt.Println("  enginecli page <path-to-comic.cbz-or-cbr> <page-index> <output-file>")
+	fmt.Println("  enginecli page --library <path-to-library.ydb> <library-relative-comic-path> <page-index> <output-file>")
+	fmt.Println(`    (the relative path is the one 'list' prints, e.g. "/Saga/Saga 01.cbz")`)
 }
 
 func runList(args []string) {
@@ -1849,20 +1958,29 @@ func runList(args []string) {
 		}
 		fmt.Printf("%s (%d comics)\n", f.Path, len(comics))
 		for _, c := range comics {
-			fmt.Printf("  %s [hash=%s pages=%d currentPage=%d read=%v]\n",
-				c.FileName, c.Hash, c.NumPages, c.CurrentPage, c.Read)
+			fmt.Printf("  %s -> %s [hash=%s pages=%d currentPage=%d read=%v]\n",
+				c.FileName, c.Path, c.Hash, c.NumPages, c.CurrentPage, c.Read)
 		}
 	}
 }
 
+// runPage has two modes:
+//   - a bare archive path: opens it directly, with no YACReader-sourced
+//     progress to import (hash is a fixed placeholder).
+//   - "--library <ydb> <relative-path>": looks the comic up in
+//     library.ydb first, so its real hash/currentPage/read get passed to
+//     comic.Open and exercised through Session.Open's ImportIfMissing
+//     call — this is the mode that actually proves the YACReader ->
+//     Progress Store import path works end-to-end.
 func runPage(args []string) {
 	fs := flag.NewFlagSet("page", flag.ExitOnError)
+	library := fs.String("library", "", "path to library.ydb; look up hash/progress for the comic instead of using a placeholder")
 	fs.Parse(args)
 	if fs.NArg() < 3 {
 		usage()
 		os.Exit(1)
 	}
-	comicPath := fs.Arg(0)
+	comicArg := fs.Arg(0)
 	var pageIndex int
 	fmt.Sscanf(fs.Arg(1), "%d", &pageIndex)
 	outPath := fs.Arg(2)
@@ -1874,7 +1992,36 @@ func runPage(args []string) {
 	}
 	defer store.Close()
 
-	sess, err := comic.Open(comicPath, "enginecli-smoke-test", store)
+	comicPath := comicArg
+	hash := "enginecli-no-library"
+	var yacCurrentPage int
+	var yacRead bool
+
+	if *library != "" {
+		db, err := yacreader.Open(*library)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+		defer db.Close()
+
+		c, ok, err := db.FindComicByPath(comicArg)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+		if !ok {
+			fmt.Fprintf(os.Stderr, "no comic found with path %q (use the path 'list' prints after \"->\")\n", comicArg)
+			os.Exit(1)
+		}
+		libraryRoot := filepath.Dir(filepath.Dir(*library)) // parent of the .yacreaderlibrary folder
+		comicPath = filepath.Join(libraryRoot, c.Path)
+		hash = c.Hash
+		yacCurrentPage = c.CurrentPage
+		yacRead = c.Read
+	}
+
+	sess, err := comic.Open(comicPath, hash, yacCurrentPage, yacRead, store)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
@@ -1890,7 +2037,8 @@ func runPage(args []string) {
 		fmt.Fprintln(os.Stderr, "error writing output:", err)
 		os.Exit(1)
 	}
-	fmt.Printf("wrote page %d of %d to %s (%d bytes)\n", pageIndex, sess.PageCount(), outPath, len(data))
+	fmt.Printf("wrote page %d of %d to %s (%d bytes); hash=%s imported currentPage=%d read=%v\n",
+		pageIndex, sess.PageCount(), outPath, len(data), hash, yacCurrentPage, yacRead)
 }
 ```
 
@@ -1908,19 +2056,29 @@ Expected: builds with no errors, produces `bin/enginecli.exe`.
 ./bin/enginecli.exe list "F:\Comics\Image\.yacreaderlibrary\library.ydb"
 ```
 
-Expected: prints the folder tree and comics with hashes/page counts/read state — should match the 13 folders / 408 comics inspected during planning.
+Expected: prints the folder tree and comics with hashes/page counts/read state, each with its library-relative path after `->` — should match the 13 folders / 408 comics inspected during planning.
 
-- [ ] **Step 4: Smoke-test page decoding against a real comic**
+- [ ] **Step 4: Smoke-test page decoding directly against a real archive**
 
-Pick any `.cbz` or `.cbr` path printed by Step 3, then:
+Pick any `.cbz` or `.cbr` absolute path from the library (e.g. joining the library root with a relative path from Step 3), then:
 
 ```bash
 ./bin/enginecli.exe page "<path-to-a-real-comic>" 0 out.png
 ```
 
-Expected: `wrote page 0 of N to out.png (... bytes)`. Open `out.png` to visually confirm it's a real comic page.
+Expected: `wrote page 0 of N to out.png (...); hash=enginecli-no-library imported currentPage=0 read=false`. Open `out.png` to visually confirm it's a real comic page.
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 5: Smoke-test the `--library` path (proves the YACReader import wiring end-to-end)**
+
+Pick a relative path printed by Step 3 (the part after `->`, e.g. `/Saga/Saga 01.cbz`):
+
+```bash
+./bin/enginecli.exe page --library "F:\Comics\Image\.yacreaderlibrary\library.ydb" "/Saga/Saga 01.cbz" 0 out2.png
+```
+
+Expected: `wrote page 0 of N to out2.png (...); hash=<real hash> imported currentPage=<real value> read=<real value>` — the hash and imported values should match what `list` printed for that same comic, confirming `comic.Open` -> `progress.Store.ImportIfMissing` is actually wired to real YACReaderLibrary data, not just covered by a unit test in isolation.
+
+- [ ] **Step 6: Commit**
 
 ```bash
 git add cmd/enginecli/main.go
