@@ -11,6 +11,7 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // setupLibraryFile creates a fresh library.ydb-shaped SQLite file at path,
@@ -28,6 +29,50 @@ func setupLibraryFile(t *testing.T, path string) {
 	}
 	if err := setupDB.Close(); err != nil {
 		t.Fatalf("close setup db: %v", err)
+	}
+}
+
+// TestIsBusyOrLockedCode is the regression test for the bug where
+// isBusyOrLockedCode (called isBusyOrLocked's underlying code check)
+// compared a *sqlite.Error's Code() against the bare primary result codes
+// only. modernc.org/sqlite enables sqlite3_extended_result_codes, so a real
+// busy/locked error's Code() can come back as one of several extended
+// variants (e.g. SQLITE_BUSY_RECOVERY, SQLITE_LOCKED_SHAREDCACHE) instead of
+// the primary SQLITE_BUSY/SQLITE_LOCKED values -- an exact-match comparison
+// silently misclassifies all of those as "not busy". The function takes a
+// bare int rather than an *sqlite.Error because modernc.org/sqlite's Error
+// type has unexported fields and no exported constructor, so there's no way
+// for a test in this package to construct one with an arbitrary Code(); the
+// int-level classification is what's actually worth covering directly, and
+// it's the same logic exercised no matter how the code is boxed.
+func TestIsBusyOrLockedCode(t *testing.T) {
+	tests := []struct {
+		name string
+		code int
+		want bool
+	}{
+		{"SQLITE_BUSY (primary)", sqlite3.SQLITE_BUSY, true},
+		{"SQLITE_LOCKED (primary)", sqlite3.SQLITE_LOCKED, true},
+		{"SQLITE_BUSY_RECOVERY (extended)", sqlite3.SQLITE_BUSY_RECOVERY, true},
+		{"SQLITE_BUSY_SNAPSHOT (extended)", sqlite3.SQLITE_BUSY_SNAPSHOT, true},
+		{"SQLITE_BUSY_TIMEOUT (extended)", sqlite3.SQLITE_BUSY_TIMEOUT, true},
+		{"SQLITE_LOCKED_SHAREDCACHE (extended)", sqlite3.SQLITE_LOCKED_SHAREDCACHE, true},
+		{"SQLITE_LOCKED_VTAB (extended)", sqlite3.SQLITE_LOCKED_VTAB, true},
+		{"SQLITE_OK", sqlite3.SQLITE_OK, false},
+		{"SQLITE_ERROR", sqlite3.SQLITE_ERROR, false},
+		{"SQLITE_READONLY", sqlite3.SQLITE_READONLY, false},
+		// An extended code whose primary component is neither BUSY nor
+		// LOCKED -- confirms the 0xff mask doesn't cause a false
+		// positive by accidentally lining up with SQLITE_BUSY/LOCKED's
+		// low byte for an unrelated extended error family.
+		{"SQLITE_IOERR|(1<<8) (extended, unrelated)", sqlite3.SQLITE_IOERR | (1 << 8), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isBusyOrLockedCode(tt.code); got != tt.want {
+				t.Errorf("isBusyOrLockedCode(%d) = %v, want %v", tt.code, got, tt.want)
+			}
+		})
 	}
 }
 

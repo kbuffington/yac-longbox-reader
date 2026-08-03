@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"longbox-reader/engine/comic"
 	"longbox-reader/engine/progress"
@@ -85,8 +86,8 @@ func runPage(args []string) {
 		os.Exit(1)
 	}
 	comicArg := fs.Arg(0)
-	var pageIndex int
-	if _, err := fmt.Sscanf(fs.Arg(1), "%d", &pageIndex); err != nil {
+	pageIndex, err := strconv.Atoi(fs.Arg(1))
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: invalid page index %q: %v\n", fs.Arg(1), err)
 		os.Exit(1)
 	}
