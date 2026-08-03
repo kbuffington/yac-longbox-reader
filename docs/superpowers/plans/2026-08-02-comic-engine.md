@@ -15,6 +15,7 @@ This plan corresponds to the design in `docs/superpowers/specs/2026-08-02-longbo
 - `github.com/nwaples/rardecode/v2` (v2.3.0 as of this planning session) successfully decodes a WinRAR 5.61-generated archive, including RAR5 format.
 - `modernc.org/sqlite` (v1.55.0 as of this planning session) successfully opens the user's real `library.ydb` file (`F:\Comics\Image\.yacreaderlibrary\library.ydb`) read-only and queries it.
 - `modernc.org/sqlite` supports multi-statement strings passed to a single `Exec` call (used below for schema + seed setup in tests).
+- The exact encoded byte sizes of the 8×8 synthetic PNG fixture pages were measured directly (`page1.png`=80, `page2.png`=81, `page3.png`=81, `page10.png`=82, `page20.png`=82 bytes) — the size assertions in the zip/rar tests below are real measured values, not guesses. If a re-run ever produces slightly different sizes (e.g. from a different Go/PNG-encoder version), the test failure will show the actual value clearly; update the assertion rather than treating it as a bug.
 - The installed Go toolchain (1.21.3) auto-downloads a newer toolchain (1.25.0) on first build if a dependency's `go.mod` requires it — expect this on first `go get`/`go build`, it's normal.
 
 ---
@@ -1704,6 +1705,38 @@ func TestSession_NavigationAndAutoRead(t *testing.T) {
 		t.Error("MarkUnread() should override the automatic read state")
 	}
 }
+
+// This test exists specifically to lock in the YACReader import wiring
+// with an automated check, rather than relying only on the manual CLI
+// smoke test (Task 11, Step 5) to catch a regression. It checks
+// store.Get BEFORE any navigation — if Open() stopped calling
+// ImportIfMissing, this would fail (whereas
+// TestSession_NavigationAndAutoRead would not, since SetCurrentPage
+// creates its own row regardless).
+func TestSession_ImportsYACReaderProgressOnFirstOpen(t *testing.T) {
+	store := newTestStore(t)
+
+	if _, ok, _ := store.Get("imported-hash"); ok {
+		t.Fatal("store already has a record before Open() — test setup is wrong")
+	}
+
+	s, err := Open("../archive/testdata/sample.cbz", "imported-hash", 2, true, store)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	rec, ok, err := store.Get("imported-hash")
+	if err != nil || !ok {
+		t.Fatalf("store.Get() after Open() = %+v, %v, %v; want a seeded record", rec, ok, err)
+	}
+	if rec.CurrentPage != 2 || !rec.Read {
+		t.Errorf("seeded record = %+v, want CurrentPage=2, Read=true", rec)
+	}
+	if s.CurrentPage() != 2 {
+		t.Errorf("Session.CurrentPage() = %d, want 2 (restored from imported progress)", s.CurrentPage())
+	}
+}
 ```
 
 - [ ] **Step 2: Run to confirm it fails to compile**
@@ -1825,16 +1858,19 @@ func (s *Session) prefetchAround(i int) {
 }
 
 // SetCurrentPage moves to page i, returning its decoded bytes. Reaching
-// the last page automatically marks the comic read.
+// the last page automatically marks the comic read. s.current is only
+// updated once the page has actually decoded successfully, so a failed
+// decode can't leave in-memory state (CurrentPage()) ahead of what's
+// persisted in the Progress Store.
 func (s *Session) SetCurrentPage(i int) ([]byte, error) {
 	if i < 0 || i >= s.PageCount() {
 		return nil, fmt.Errorf("page index %d out of range (0-%d)", i, s.PageCount()-1)
 	}
-	s.current = i
 	data, err := s.pageImage(i)
 	if err != nil {
 		return nil, err
 	}
+	s.current = i
 	if err := s.progress.SetCurrentPage(s.hash, i); err != nil {
 		return nil, err
 	}
@@ -1872,7 +1908,7 @@ func (s *Session) Close() error { return s.arc.Close() }
 go test ./engine/comic/... -v
 ```
 
-Expected: PASS (`TestSession_NavigationAndAutoRead`).
+Expected: PASS (`TestSession_NavigationAndAutoRead`, `TestSession_ImportsYACReaderProgressOnFirstOpen`).
 
 - [ ] **Step 5: Commit**
 
