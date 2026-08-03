@@ -67,15 +67,6 @@ ALTER TABLE progress ADD COLUMN pending INTEGER NOT NULL DEFAULT 1;
   changes below) and does not touch `pending`.
 - A hash with no row at all is equivalent to "not pending" for the purposes of
   `Session.Open`'s decision (see below) — there's nothing local to protect.
-- **One-time migration effect:** `DEFAULT 1` means every pre-existing local
-  row becomes `pending` the moment this ships, so the first post-upgrade
-  checkpoint for an already-tracked comic pushes local state to `library.ydb`
-  even if `library.ydb` was updated more recently elsewhere (e.g. read
-  further in YACReader before this app was ever upgraded). This is a
-  deliberate, accepted one-time tradeoff — consistent with "local pending
-  wins" (see Non-goals) — not an oversight; a `DEFAULT 0` would silently
-  discard any progress this app already had locally but had never had reason
-  to push before, which is worse.
 
 ## New `engine/progress` surface
 
