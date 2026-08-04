@@ -9,13 +9,6 @@ view: displays pages, writes progress on a debounce." The Engine's public API
 stable. This doc fixes the concrete screens, navigation model, and UI-to-Engine
 threading needed to write an implementation plan against that settled API.
 
-**Updated since first written:** the Engine gained two-way progress sync with
-`library.ydb` (`docs/superpowers/specs/2026-08-03-progress-sync-design.md`,
-implemented). `comic.Open` now takes an extra `*yacreader.Writer` parameter,
-and `Session` pushes progress back to `library.ydb` at checkpoints. The
-sections below have been revised to match; see the "Opening a comic" and
-"Read/unread from the grid context menu" bullets under Data flow.
-
 ## Navigation model
 
 Single window. Opening a comic replaces the library view entirely with the
