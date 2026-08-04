@@ -744,9 +744,9 @@ type setReadCall struct {
 	read bool
 }
 
-func (f *fakeEngine) FolderTree() ([]yacreader.Folder, error) { return f.folders, nil }
+func (f *fakeEngine) FolderTree() ([]yacreader.Folder, error)            { return f.folders, nil }
 func (f *fakeEngine) ComicsInFolder(id int64) ([]yacreader.Comic, error) { return f.comics[id], nil }
-func (f *fakeEngine) CoverPath(hash string) string { return "" } // never exists -> broken-image placeholder
+func (f *fakeEngine) CoverPath(hash string) string                       { return "" } // never exists -> broken-image placeholder
 func (f *fakeEngine) SetRead(c yacreader.Comic, read bool) error {
 	f.setReadCalls = append(f.setReadCalls, setReadCall{hash: c.Hash, read: read})
 	return nil
@@ -1054,6 +1054,12 @@ func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
 			t.image.Resource = theme.BrokenImageIcon()
 			t.image.File = ""
 		}
+		// The design spec calls for "a small read-status badge in the
+		// corner"; a checkmark prefix on the label is a deliberate v1
+		// simplification of that (same information, no corner-overlay
+		// layout code to get right without being able to see it
+		// rendered) -- revisit for visual polish once this can actually
+		// be seen running.
 		title := comicSortKey(c)
 		if c.Read {
 			title = "✓ " + title
