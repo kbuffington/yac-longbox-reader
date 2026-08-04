@@ -131,9 +131,18 @@ func main() {
 	}
 
 	win.SetOnClosed(func() {
-		size := win.Canvas().Size()
-		a.cfg.WindowWidth = int(size.Width)
-		a.cfg.WindowHeight = int(size.Height)
+		// Skip recording the size while fullscreen (the Reader's F
+		// toggle) -- otherwise closing fullscreen persists those
+		// dimensions as the normal windowed size, so the next launch
+		// (now windowed, title bar and all) opens oversized instead of
+		// at whatever size the user actually had before going
+		// fullscreen. Fyne has no cross-platform way to detect OS-level
+		// maximize, so this only guards against our own FullScreen().
+		if !win.FullScreen() {
+			size := win.Canvas().Size()
+			a.cfg.WindowWidth = int(size.Width)
+			a.cfg.WindowHeight = int(size.Height)
+		}
 		config.Save(a.configPath, a.cfg)
 		a.worker.Close()
 		if a.state != nil {

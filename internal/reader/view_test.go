@@ -245,3 +245,68 @@ func TestView_KeyBindings_NavigateAndBack(t *testing.T) {
 		t.Error("KeyEscape should trigger back navigation")
 	}
 }
+
+// TestView_KeyF_TogglesFullScreenAndTitleBar covers the fullscreen
+// toggle: F both flips the window's fullscreen state and hides/shows the
+// title bar (back arrow, comic title, page count), matching the design
+// spec's "fullscreen ... hiding the title bar too". Both are local
+// window/UI state, no worker round trip needed.
+func TestView_KeyF_TogglesFullScreenAndTitleBar(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+
+	handler := win.Canvas().OnTypedKey()
+
+	handler(&fyne.KeyEvent{Name: fyne.KeyF})
+	if !win.FullScreen() {
+		t.Fatal("FullScreen() = false after F, want true")
+	}
+	if v.titleBar.Visible() {
+		t.Error("titleBar.Visible() = true while fullscreen, want hidden")
+	}
+
+	handler(&fyne.KeyEvent{Name: fyne.KeyF})
+	if win.FullScreen() {
+		t.Fatal("FullScreen() = true after second F, want false")
+	}
+	if !v.titleBar.Visible() {
+		t.Error("titleBar.Visible() = false after exiting fullscreen, want visible")
+	}
+}
+
+// TestView_Escape_WhileFullScreen_ExitsFullScreenNotBack covers the
+// design spec's "Escape's behavior depends on state: while fullscreen,
+// it exits fullscreen first ... pressed again ... it returns to the
+// Library view."
+func TestView_Escape_WhileFullScreen_ExitsFullScreenNotBack(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	backCalled := false
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() { backCalled = true })
+	win.SetContent(v.CanvasObject())
+
+	handler := win.Canvas().OnTypedKey()
+	handler(&fyne.KeyEvent{Name: fyne.KeyF})
+	if !win.FullScreen() {
+		t.Fatal("setup: FullScreen() = false after F, want true")
+	}
+
+	handler(&fyne.KeyEvent{Name: fyne.KeyEscape})
+
+	if win.FullScreen() {
+		t.Error("FullScreen() = true after Escape while fullscreen, want false (exit fullscreen, not back)")
+	}
+	if backCalled {
+		t.Error("onBack was called on the Escape that should only have exited fullscreen")
+	}
+}

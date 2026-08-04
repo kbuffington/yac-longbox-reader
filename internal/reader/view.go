@@ -50,6 +50,7 @@ type View struct {
 	titleLabel *widget.Label
 	pageLabel  *widget.Label
 	pageImage  *canvas.Image
+	titleBar   *fyne.Container
 	container  *fyne.Container
 }
 
@@ -71,13 +72,13 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacre
 	backBtn := widget.NewButtonWithIcon("", theme.NavigateBackIcon(), v.back)
 	v.titleLabel = widget.NewLabel(comicTitle(c))
 	v.pageLabel = widget.NewLabel("")
-	titleBar := container.NewBorder(nil, nil, backBtn, v.pageLabel, v.titleLabel)
+	v.titleBar = container.NewBorder(nil, nil, backBtn, v.pageLabel, v.titleLabel)
 
 	v.pageImage = canvas.NewImageFromResource(nil)
 	v.pageImage.FillMode = canvas.ImageFillContain
 	area := newPageArea(v.pageImage, v.prevPage, v.nextPage)
 
-	v.container = container.NewBorder(titleBar, nil, nil, nil, area)
+	v.container = container.NewBorder(v.titleBar, nil, nil, nil, area)
 
 	win.Canvas().SetOnTypedKey(v.typedKey)
 
@@ -104,9 +105,35 @@ func (v *View) typedKey(e *fyne.KeyEvent) {
 		v.nextPage()
 	case fyne.KeyLeft:
 		v.prevPage()
+	case fyne.KeyF:
+		v.toggleFullScreen()
 	case fyne.KeyEscape:
-		v.back()
+		if v.win.FullScreen() {
+			v.exitFullScreen()
+		} else {
+			v.back()
+		}
 	}
+}
+
+// toggleFullScreen/exitFullScreen are local window/UI state only (no
+// Engine call, no worker round trip needed) -- fullscreen also hides the
+// title bar (back arrow, comic title, page count), per the design spec's
+// "fullscreen ... hiding the title bar too". Border layout skips hidden
+// children entirely, so the page image takes the full window once the
+// title bar is hidden.
+func (v *View) toggleFullScreen() {
+	if v.win.FullScreen() {
+		v.exitFullScreen()
+		return
+	}
+	v.win.SetFullScreen(true)
+	v.titleBar.Hide()
+}
+
+func (v *View) exitFullScreen() {
+	v.win.SetFullScreen(false)
+	v.titleBar.Show()
 }
 
 func (v *View) showPage(data []byte) {
