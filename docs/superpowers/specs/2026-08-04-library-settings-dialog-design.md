@@ -128,6 +128,9 @@ func Show(
 
 Behavior:
 
+- **Construction**: `d.dir` seeds from `current.Dir` when `hasExisting` (so
+  a rename-only Save — tapping Save without ever touching "Open Library" —
+  has a valid staged `dir` to apply), else stays `""`.
 - **Path display**: a read-only label. Prepopulated with
   `firstrun.DisplayPath(current.Dir)` if `hasExisting`, else a placeholder
   ("No library selected").
@@ -143,9 +146,12 @@ Behavior:
   (and `saveBtn`'s enabled state) untouched.
 - **Save button**: starts disabled unless `hasExisting` (so a fresh first
   run can't Save before ever picking a folder); tapping it calls
-  `onSave(nameEntry.Text, d.dir)`, then `d.dialog.Hide()`.
-- **Cancel button**: tapping it calls `onCancel()` unconditionally, then
-  `d.dialog.Hide()`; the dialog itself has no opinion on what `onCancel`
+  `d.dialog.Hide()` **then** `onSave(nameEntry.Text, d.dir)` — closing the
+  dialog first, not after, so that if `onSave`'s underlying work fails (see
+  Error Handling below) its error dialog shows over whatever's behind the
+  Settings dialog, not stacked on top of it.
+- **Cancel button**: tapping it calls `d.dialog.Hide()` then `onCancel()`
+  unconditionally; the dialog itself has no opinion on what `onCancel`
   means.
 
 Staged state is just `d.dir` plus whatever's currently typed in
@@ -164,7 +170,7 @@ holds it.
   instead.
 - `application` gains a `quit func()` field, set in `main()` to
   `fyneApp.Quit`.
-- `openSettings`:
+- `openSettings` branches on whether the staged `dir` actually changed:
   ```go
   func (a *application) openSettings() {
   	current := config.LibraryConfig{}
@@ -173,13 +179,39 @@ holds it.
   		current = a.cfg.Libraries[0]
   	}
   	settings.Show(a.win, current, hasExisting, firstrun.PickLibrary,
-  		func(name, dir string) { a.openLibrary(dir, name) },
+  		func(name, dir string) {
+  			if hasExisting && dir == current.Dir {
+  				a.renameLibrary(name)
+  				return
+  			}
+  			a.openLibrary(dir, name)
+  		},
   		func() {
   			if !hasExisting {
   				a.quit()
   			}
   		},
   	)
+  }
+  ```
+  A rename-only Save (the common case — editing the friendly name of an
+  already-configured library without re-picking a folder) goes through
+  `renameLibrary`, not `openLibrary`. `openLibrary` opens a *new*
+  `enginestate.State` (a new set of SQLite connections against
+  `library.ydb`/`progress.db`) before closing the old one — calling it when
+  `dir` hasn't changed would briefly hold two sets of connections open
+  against the same files, the kind of thing CLAUDE.md's "Concurrency
+  gotchas" section warns this codebase has been bitten by before. It would
+  also rebuild `library.View` from scratch, silently discarding the
+  `unreadFirst` checkbox state and scroll position for a change that never
+  touched the actual library content.
+- `renameLibrary` updates just the name, in config only:
+  ```go
+  func (a *application) renameLibrary(name string) {
+  	a.cfg.Libraries[0].Name = name
+  	if err := config.Save(a.configPath, a.cfg); err != nil {
+  		dialog.ShowError(err, a.win)
+  	}
   }
   ```
 - `openLibrary` gains a `name string` parameter; its body is otherwise the
@@ -211,9 +243,9 @@ holds it.
   	a.win.SetContent(a.libraryView.CanvasObject())
   }
   ```
-  Save always goes through this same path, whether only the name changed or
-  the directory did too — re-opening `enginestate` against an unchanged `dir`
-  is cheap enough that a same-dir fast path isn't worth the extra branch.
+  Called only when `dir` is actually new (a fresh pick, or the very first
+  library ever configured) — `openSettings`'s branch above is what keeps a
+  rename-only Save from reaching this path.
 - `main()`'s `if cfg.LibraryDir != "" { a.openLibrary(cfg.LibraryDir) } else
   { a.pickLibrary() }` becomes `if len(cfg.Libraries) > 0 { lib :=
   cfg.Libraries[0]; a.openLibrary(lib.Dir, lib.Name) } else {
@@ -226,10 +258,11 @@ holds it.
   Settings dialog just means the staged dir/name are left as they were.
 - **`enginestate.Open` fails on Save**: unchanged existing behavior in
   `openLibrary` — shows an error dialog. The Settings dialog has already
-  closed by this point (Save is the confirm callback), so on first run this
-  leaves an error dialog over a blank window; same class of edge case as
-  today's direct-picker flow failing after a seemingly-valid pick, not made
-  worse by this change.
+  closed by this point (its Save button hides the dialog before calling
+  `onSave`, per the Behavior section above), so on first run this leaves an
+  error dialog over a blank window; same class of edge case as today's
+  direct-picker flow failing after a seemingly-valid pick, not made worse by
+  this change.
 - **Empty friendly name on Save**: allowed. `LibraryConfig.Name` is simply
   `""`; nothing currently displays it outside the Settings dialog (a future
   multi-library switcher would need its own empty-name fallback, out of scope
@@ -241,13 +274,22 @@ holds it.
   computation).
 - `internal/config`: update `Load`/`Save` tests for the `Libraries` shape;
   add a test confirming an old-shape or empty config reads as unconfigured.
+  `Config` becomes non-comparable with `==`/`!=` once `LibraryDir string`
+  becomes `Libraries []LibraryConfig` — existing round-trip tests that do
+  `if got != want` need to switch to `reflect.DeepEqual(got, want)` (or a
+  field-by-field check), not just have their literal field values updated.
 - `internal/settings`: new tests, following `internal/library`'s Fyne
   headless `test`-package conventions — calling `Show` directly (tests live
   in package `settings`, same as `library`'s tests live in package
   `library`) and reading/driving the returned `*Dialog`'s unexported fields:
   - `hasExisting=true` prepopulates `d.pathLabel`/`d.nameEntry` from
-    `current`, and `d.saveBtn` starts enabled; `hasExisting=false` shows the
-    placeholder and `d.saveBtn` starts disabled.
+    `current`, `d.dir` from `current.Dir`, and `d.saveBtn` starts enabled;
+    `hasExisting=false` shows the placeholder and `d.saveBtn` starts
+    disabled.
+  - `hasExisting=true`, `test.Tap(d.saveBtn)` **without** first tapping
+    `d.openLibBtn` — the rename-only path — invokes `onSave` with
+    `current.Dir` still intact (confirms construction seeds `d.dir`, not
+    just the display).
   - `test.Tap(d.openLibBtn)` calls the injected `pickLibrary` fake; a test
     fake captures the `onChosen` closure `Dialog` passes it and invokes it
     directly (same shape `view_test.go`'s `fakeEngine` uses to fake Engine
@@ -258,7 +300,17 @@ holds it.
   - `test.Tap(d.cancelBtn)` invokes `onCancel`.
 - `cmd/longbox-reader`: no test package exists today; not adding one for this
   change. The wiring is thin enough to verify manually (build + launch),
-  consistent with how the recent tile-spacing fix was verified.
+  consistent with how the recent tile-spacing fix was verified. Manual
+  verification should specifically include a rename-only Save (confirm no
+  visible reload/flicker of the library grid, and that `unreadFirst`/scroll
+  position survive it) alongside a folder-changing Save.
+- Doc comments that go stale and need updating alongside this change, beyond
+  `library.View.New`'s (noted in the wiring section above):
+  `internal/config/config.go`'s `Config`/`Load` comments currently describe
+  a singular configured directory (`LibraryDir`); `internal/firstrun`'s
+  package comment currently describes `PickLibrary` as reached directly
+  from "the Library view's settings gear," which is no longer true once the
+  gear opens the Settings dialog instead.
 
 ## Future extensibility (not this change)
 
