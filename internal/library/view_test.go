@@ -275,3 +275,49 @@ func TestView_TappingComicTile_InvokesOnOpenComic(t *testing.T) {
 		t.Fatalf("opened = %+v, want the tapped comic (hash h1)", opened)
 	}
 }
+
+// TestView_Refresh_RefetchesComicsInCurrentFolder is the regression test
+// for a real bug: after returning from the Reader (main.go's
+// backToLibrary swaps window content back to the same, never-refreshed
+// *View), a tile's tap handler still closed over the CurrentPage this
+// View fetched *before* the comic was ever read -- so reopening it
+// passed that stale value into comic.Open, which adopted it as if it
+// were library.ydb's fresh value (since the just-completed checkpoint
+// had already cleared the local progress store's pending flag),
+// overwriting the correct just-persisted resume position with the old
+// one. Refresh() is the fix: re-fetch so both cachedItems and any
+// freshly-built tile's closure see the real current state.
+func TestView_Refresh_RefetchesComicsInCurrentFolder(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {{ID: 1, FolderID: 1, Hash: "h1", Title: "A Comic", FileName: "a.cbz", CurrentPage: 0}},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {})
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	if v.cachedItems[0].comic.CurrentPage != 0 {
+		t.Fatalf("cachedItems[0].comic.CurrentPage = %d, want 0 before the simulated read session", v.cachedItems[0].comic.CurrentPage)
+	}
+
+	// Simulate having read the comic and returned: library.ydb (behind
+	// the Engine) now has a newer CurrentPage, but this View's cached
+	// data doesn't know that yet.
+	engine.comics[1][0].CurrentPage = 12
+
+	v.Refresh()
+	drainOne(t, pending)
+
+	if v.cachedItems[0].comic.CurrentPage != 12 {
+		t.Fatalf("cachedItems[0].comic.CurrentPage = %d after Refresh(), want 12 (freshly reloaded)", v.cachedItems[0].comic.CurrentPage)
+	}
+}

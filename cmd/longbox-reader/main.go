@@ -86,7 +86,14 @@ func (a *application) onOpenComic(c yacreader.Comic) {
 // -- reused rather than rebuilt, so it's still showing the same folder at
 // the same breadcrumb depth the user left it at. Always called from
 // inside a fyne.Do (see reader.View.back), so no marshaling needed here.
+// Refresh() re-fetches that folder's comics before showing it again --
+// without this, the comic just read would still show its pre-read
+// CurrentPage/Read, and reopening it would feed that stale value back
+// into comic.Open, overwriting the resume position the checkpoint on
+// close just correctly persisted (see library.View.Refresh's doc
+// comment for the full mechanism).
 func (a *application) backToLibrary() {
+	a.libraryView.Refresh()
 	a.win.SetContent(a.libraryView.CanvasObject())
 }
 

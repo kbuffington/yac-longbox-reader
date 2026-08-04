@@ -175,6 +175,21 @@ func (v *View) CanvasObject() fyne.CanvasObject {
 	return v.container
 }
 
+// Refresh re-fetches the current folder's comics from the Engine and
+// redraws the grid. The caller (main.go, when swapping window content
+// back from the Reader) is responsible for calling this -- View has no
+// way to know it's being shown again after being hidden. Without it,
+// reopening a comic after reading some pages would pass this View's
+// stale pre-read CurrentPage/Read (cached at the last folder navigation,
+// baked into each tile's tap-handler closure) into comic.Open, which
+// would adopt that stale value as if it were library.ydb's fresh state
+// -- the checkpoint that just correctly wrote the real position also
+// clears the local progress store's pending flag, so nothing stops the
+// stale value from overwriting it right back.
+func (v *View) Refresh() {
+	v.refreshComicsAndGrid()
+}
+
 func (v *View) itemCount() int { return len(v.cachedItems) }
 
 func (v *View) createItem() fyne.CanvasObject {
