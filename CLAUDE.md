@@ -11,7 +11,7 @@ Full design context lives in `docs/superpowers/specs/2026-08-02-longbox-reader-d
 ## Commands
 
 ```bash
-go build ./...          # build everything (pure Go, no cgo needed)
+go build ./...          # build everything (pure Go except cmd/longbox-reader, which needs cgo -- see below)
 go vet ./...
 gofmt -l .               # should print nothing; CI-equivalent formatting check
 go test ./...            # run all tests
@@ -26,6 +26,8 @@ go test ./... -race -count=1
 # unset CGO_ENABLED and remove that PATH entry afterward -- the shipping build is CGO_ENABLED=0
 ```
 This codebase has a history of concurrency bugs that only `-race` or targeted stress tests caught (see "Concurrency gotchas" below) — run it after touching anything in `engine/cache` or `engine/progress`, or anything that opens a `*sql.DB`.
+
+**Building the GUI** (`cmd/longbox-reader`) also needs the same `CGO_ENABLED=1` + MinGW setup — Fyne's desktop driver (`fyne.io/fyne/v2/app`) needs a C compiler, unlike everything else in this repo. Because `go build ./...`, `go vet ./...`, and `go test ./...` all try to compile every package under `./...` (a package with no test files still has to build successfully to report `[no test files]` rather than fail), all three commands above need `CGO_ENABLED=1` now, not just `go build`. Every other package here still builds and tests fine under `CGO_ENABLED=0` — only `cmd/longbox-reader` itself needs cgo.
 
 **CLI smoke-test harness** (`cmd/enginecli`) — exercises the whole engine against a real YACReaderLibrary without a GUI:
 ```bash
