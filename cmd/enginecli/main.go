@@ -71,12 +71,15 @@ func runList(args []string) {
 
 // runPage has two modes:
 //   - a bare archive path: opens it directly, with no YACReader-sourced
-//     progress to import (hash is a fixed placeholder).
+//     progress to import and no library.ydb to write back to (hash is a
+//     fixed placeholder, writer is nil).
 //   - "--library <ydb> <relative-path>": looks the comic up in
 //     library.ydb first, so its real hash/currentPage/read get passed to
-//     comic.Open and exercised through Session.Open's ImportIfMissing
-//     call — this is the mode that actually proves the YACReader ->
-//     Progress Store import path works end-to-end.
+//     comic.Open and exercised through Session.Open's sync-aware progress
+//     adoption, and opens a real *yacreader.Writer so Close's checkpoint
+//     push is also exercised end-to-end — this is the mode that proves
+//     both the YACReader -> Progress Store and Progress Store ->
+//     library.ydb directions of the sync work.
 func runPage(args []string) {
 	fs := flag.NewFlagSet("page", flag.ExitOnError)
 	library := fs.String("library", "", "path to library.ydb; look up hash/progress for the comic instead of using a placeholder")
@@ -104,6 +107,7 @@ func runPage(args []string) {
 	hash := "enginecli-no-library"
 	var yacCurrentPage int
 	var yacRead bool
+	var writer *yacreader.Writer
 
 	if *library != "" {
 		db, err := yacreader.Open(*library)
@@ -127,9 +131,17 @@ func runPage(args []string) {
 		hash = c.Hash
 		yacCurrentPage = c.CurrentPage
 		yacRead = c.Read
+
+		w, err := yacreader.OpenWriter(*library)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+		defer w.Close()
+		writer = w
 	}
 
-	sess, err := comic.Open(comicPath, hash, yacCurrentPage, yacRead, store)
+	sess, err := comic.Open(comicPath, hash, yacCurrentPage, yacRead, store, writer)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
