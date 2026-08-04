@@ -1,0 +1,81 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestLoad_MissingFile_ReturnsNotOK(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "does-not-exist.json")
+	cfg, ok := Load(path)
+	if ok {
+		t.Fatalf("Load() ok = true for a missing file, want false (got %+v)", cfg)
+	}
+}
+
+func TestLoad_CorruptJSON_ReturnsNotOK(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte("{not valid json"), 0o644); err != nil {
+		t.Fatalf("os.WriteFile() error = %v", err)
+	}
+	cfg, ok := Load(path)
+	if ok {
+		t.Fatalf("Load() ok = true for corrupt JSON, want false (got %+v)", cfg)
+	}
+}
+
+func TestLoad_EmptyLibraryDir_ReturnsNotOK(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"libraryDir":""}`), 0o644); err != nil {
+		t.Fatalf("os.WriteFile() error = %v", err)
+	}
+	cfg, ok := Load(path)
+	if ok {
+		t.Fatalf("Load() ok = true for an empty libraryDir, want false (got %+v)", cfg)
+	}
+}
+
+func TestSave_ThenLoad_RoundTrips(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nested", "config.json")
+	want := Config{LibraryDir: `F:\Comics\Image\.yacreaderlibrary`, WindowWidth: 1280, WindowHeight: 800}
+
+	if err := Save(path, want); err != nil {
+		t.Fatalf("Save() error = %v", err)
+	}
+	got, ok := Load(path)
+	if !ok {
+		t.Fatal("Load() ok = false after Save(), want true")
+	}
+	if got != want {
+		t.Errorf("Load() = %+v, want %+v", got, want)
+	}
+}
+
+func TestSave_CreatesParentDirectory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "does", "not", "exist", "yet", "config.json")
+	if err := Save(path, Config{LibraryDir: "somewhere"}); err != nil {
+		t.Fatalf("Save() error = %v", err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("config file not created: %v", err)
+	}
+}
+
+func TestPath_UnderUserConfigDir(t *testing.T) {
+	p, err := Path()
+	if err != nil {
+		t.Fatalf("Path() error = %v", err)
+	}
+	userConfigDir, err := os.UserConfigDir()
+	if err != nil {
+		t.Skipf("os.UserConfigDir() unavailable in this environment: %v", err)
+	}
+	wantPrefix := filepath.Join(userConfigDir, "longbox-reader")
+	if filepath.Dir(p) != wantPrefix {
+		t.Errorf("Path() = %q, want it under %q", p, wantPrefix)
+	}
+	if filepath.Base(p) != "config.json" {
+		t.Errorf("Path() base = %q, want \"config.json\"", filepath.Base(p))
+	}
+}
