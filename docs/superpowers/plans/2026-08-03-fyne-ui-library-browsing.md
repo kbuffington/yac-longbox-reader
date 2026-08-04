@@ -18,7 +18,11 @@ Read `docs/superpowers/specs/2026-08-03-fyne-ui-design.md` in full, especially "
 
 **Scope boundary, deliberately:** clicking a comic tile does **not** open it in this plan — no `comic.Open`, no `comic.Session`, no Reader screen. That entire "open and read a comic" flow, including the path-resolution logic and the App controller's view-switching, belongs to plan 3. Comic tiles in this plan support exactly two interactions: showing a cover + read status, and the right-click "mark read/unread" context menu (which works without opening the archive, via `comic.AdoptIfNotPending`/`comic.Checkpoint` from plan 1).
 
-**A note on testing GUI code:** this plan writes Fyne widget code that cannot be visually verified in this environment (no way to see a rendered window or click through it here). Automated tests use Fyne's `test` package (headless, no real display) wherever meaningful. Fyne's real desktop driver marshals `fyne.Do` calls onto the main thread correctly from any goroutine — that's the whole point of it, and exactly why `View`'s production code calls it from inside the engine worker's background goroutine (see Architecture). **Fyne's `test` driver does not do this** — it documents itself as assuming everything runs on a single thread, and its `fyne.Do` is a bare inline call with no marshaling. Calling it from a background goroutine in a test races against the test's own goroutine touching Fyne's internal caches (confirmed directly: intermittent panics deep in Fyne's font-shaping code, and `go test -race` flags a real data race). Task 5 works around this with a small `dispatch func(func())` seam on `View` — `fyne.Do` in production, swapped for a channel-based hand-off to the test's own goroutine in tests — so tests never trigger Fyne widget work from any goroutine but their own. This is a deliberate design choice forced by a real, verified limitation of Fyne's test driver, not a workaround for a bug in this plan's architecture. **Actually launching and clicking through the app is manual verification you do yourself after this plan's automated steps pass** — called out explicitly in Task 7, not skipped silently.
+**A note on testing GUI code:** this plan writes Fyne widget code that cannot be visually verified in this environment (no way to see a rendered window or click through it here). Automated tests use Fyne's `test` package (headless, no real display) wherever meaningful. Fyne's real desktop driver marshals `fyne.Do` calls onto the main thread correctly from any goroutine — that's the whole point of it, and exactly why `View`'s production code calls it from inside the engine worker's background goroutine (see Architecture). **Fyne's `test` driver does not do this** — it documents itself as assuming everything runs on a single thread, and its `fyne.Do` is a bare inline call with no marshaling. Calling it from a background goroutine in a test races against the test's own goroutine touching Fyne's internal caches (confirmed directly: intermittent panics deep in Fyne's font-shaping code, and `go test -race` flags a real data race). Task 5 works around this with a small `dispatch func(func())` seam on `View` — `fyne.Do` in production, swapped for a channel-based hand-off to the test's own goroutine in tests — so tests never trigger Fyne widget work from any goroutine but their own. This is a deliberate design choice forced by a real, verified limitation of Fyne's test driver, not a workaround for a bug in this plan's architecture.
+
+One more thing the `dispatch` seam requires getting right, also `go test -race`-confirmed: it must be set *before* `New` kicks off `refreshTree`'s first `worker.Submit`, not after. `New` returning and then a caller overwriting a field on the result is a real, ordinary-looking Go pattern that's wrong here specifically, because `New` doesn't wait for anything — the worker goroutine can already be running the submitted request, and racing to read `v.dispatch`, before the caller's next line executes. That's why the implementation below splits `New` into a thin public wrapper and an unexported `newView` that takes `dispatch` as a constructor argument — tests call `newView` directly with their channel-based dispatch already in hand, so there's no window where the field is written after it could already have been read.
+
+**Actually launching and clicking through the app is manual verification you do yourself after this plan's automated steps pass** — called out explicitly in Task 7, not skipped silently.
 
 **A note on cgo:** `fyne.io/fyne/v2/app` (used only by `cmd/longbox-reader/main.go`, Task 6) pulls in Fyne's desktop driver (glfw/OpenGL), which needs a C compiler — confirmed directly: `go build ./cmd/longbox-reader` fails under `CGO_ENABLED=0` with `github.com/go-gl/gl/v2.1/gl: build constraints exclude all Go files`, and succeeds under `CGO_ENABLED=1` with the MinGW toolchain `CLAUDE.md`'s race-detector instructions already set up (`C:\ProgramData\mingw64\mingw64\bin`). Tasks 6 and 7, wherever they build or run `cmd/longbox-reader`, need:
 ```bash
@@ -763,15 +767,26 @@ func (f *fakeEngine) SetRead(c yacreader.Comic, read bool) error {
 // goroutine, every time) keeps all Fyne widget work on a single goroutine
 // in tests, sidestepping that limitation entirely.
 func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func()) (*View, chan func()) {
-	v := New(win, worker, state, onSettings)
 	pending := make(chan func(), 8)
-	v.dispatch = func(fn func()) { pending <- fn }
+	// Uses the unexported newView (not New) to install the test dispatch
+	// *before* the constructor kicks off refreshTree's worker.Submit --
+	// setting v.dispatch on the *View New returns, one line later, is too
+	// late: the worker goroutine can read v.dispatch to invoke its
+	// callback before this goroutine's next line overwrites it. This is a
+	// real, go-test-race-confirmed race, not a hypothetical one -- see
+	// newView's doc comment.
+	v := newView(win, worker, state, onSettings, func(fn func()) { pending <- fn })
 	return v, pending
 }
 
 // drainOne waits for one dispatched closure and runs it on the calling
 // (test) goroutine, then returns. Fails the test if none arrives within
-// 2 seconds.
+// 2 seconds. Note that a fresh View's initial load is two dispatch hops,
+// not one -- refreshTree's dispatched closure sets root/path and calls
+// refreshComicsAndGrid, which submits a *second* worker request; only
+// that second request's dispatched closure actually populates
+// cachedItems. Callers waiting on the initial load need two drainOne
+// calls, not one (confirmed directly: one call leaves cachedItems empty).
 func drainOne(t *testing.T, pending chan func()) {
 	t.Helper()
 	select {
@@ -841,7 +856,8 @@ func TestView_RendersFoldersThenComics(t *testing.T) {
 	v, pending := newTestView(win, worker, engine, func() {})
 	win.SetContent(v.CanvasObject())
 
-	drainOne(t, pending) // folder tree + comics load
+	drainOne(t, pending) // 1/2: folder tree load, which kicks off the comics load
+	drainOne(t, pending) // 2/2: comics load, which actually populates cachedItems
 
 	if len(v.cachedItems) != 3 { // 1 subfolder + 2 comics
 		t.Fatalf("len(cachedItems) = %d, want 3", len(v.cachedItems))
@@ -866,7 +882,8 @@ func TestView_ContextMenuMarksRead(t *testing.T) {
 	v, pending := newTestView(win, worker, engine, func() {})
 	win.SetContent(v.CanvasObject())
 
-	drainOne(t, pending) // folder tree + comics load
+	drainOne(t, pending) // 1/2: folder tree load, which kicks off the comics load
+	drainOne(t, pending) // 2/2: comics load, which actually populates cachedItems
 
 	if len(v.cachedItems) != 1 {
 		t.Fatalf("len(cachedItems) = %d, want 1", len(v.cachedItems))
@@ -1000,7 +1017,19 @@ type View struct {
 // completes. onSettings is called when the settings gear is tapped (the
 // caller wires this to firstrun.PickLibrary).
 func New(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func()) *View {
-	v := &View{worker: worker, state: state, win: win, dispatch: fyne.Do}
+	return newView(win, worker, state, onSettings, fyne.Do)
+}
+
+// newView is New's real constructor, taking dispatch explicitly so tests
+// can install their channel-based dispatch (see view_test.go) *before*
+// refreshTree ever runs -- not after New returns. Setting v.dispatch only
+// after New(...) kicked off refreshTree's worker.Submit would race: the
+// worker goroutine can read v.dispatch to invoke a callback before the
+// caller's next line overwrites it (confirmed directly: go test -race
+// flagged exactly this when the field was mutated post-construction
+// instead).
+func newView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), dispatch func(func())) *View {
+	v := &View{worker: worker, state: state, win: win, dispatch: dispatch}
 
 	unreadCheck := widget.NewCheck("Unread first", func(checked bool) {
 		v.unreadFirst = checked
@@ -1186,7 +1215,22 @@ Run: `go test ./internal/library/... -v`
 Expected: PASS for all tests, including the tile tests from Task 3 and the
 tree tests from Task 2.
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 5: Run with the race detector**
+
+This package is exactly where the two real races described in "A note on
+testing GUI code" above were caught — worth confirming directly, not just
+trusting the fix:
+
+```bash
+export PATH="/c/ProgramData/mingw64/mingw64/bin:$PATH"
+export CGO_ENABLED=1
+go test ./internal/library/... -race -count=1
+unset CGO_ENABLED
+export PATH=$(echo "$PATH" | sed 's|/c/ProgramData/mingw64/mingw64/bin:||')
+```
+Expected: PASS, no data races reported.
+
+- [ ] **Step 6: Commit**
 
 ```bash
 git add internal/library/view.go internal/library/view_test.go
