@@ -1,0 +1,233 @@
+# Library Settings Dialog — Design
+
+## Goal
+
+Today, the Library view's gear icon jumps straight to the OS folder picker
+(`firstrun.PickLibrary`), and the configured library is a single unnamed path
+(`config.Config.LibraryDir`). This doc designs a proper Settings dialog: shows
+the active library's path (one level up from the `.yacreaderlibrary` folder,
+which is what a user actually recognizes as "their" library) and a friendly
+name, with an "Open Library" button to change it. It replaces the direct
+picker on both the gear icon and first launch, and reshapes the config format
+to be list-ready for a future multi-library switcher — without building that
+switcher now.
+
+## Config shape (`internal/config`)
+
+```go
+type LibraryConfig struct {
+	Name string `json:"name"`
+	Dir  string `json:"dir"` // the .yacreaderlibrary folder -- same meaning as today's LibraryDir
+}
+
+type Config struct {
+	Libraries       []LibraryConfig `json:"libraries"`
+	WindowWidth     int    `json:"windowWidth,omitempty"`
+	WindowHeight    int    `json:"windowHeight,omitempty"`
+	WindowMaximized bool   `json:"windowMaximized,omitempty"`
+	LastFolderPath  string `json:"lastFolderPath,omitempty"`
+}
+```
+
+`LibraryDir` is replaced by `Libraries`. There is no active-library index yet:
+with no add/remove UI, `Libraries[0]` *is* the active library whenever the
+list is non-empty. That index is a future addition, made when multi-library
+support is actually built — not modeled speculatively now.
+
+`Load()`'s validity check changes from "`LibraryDir` non-empty" to "`Libraries`
+non-empty and `Libraries[0].Dir` non-empty". There is no migration from the
+old flat `libraryDir` field: an existing config on disk simply reads as
+unconfigured (`ok=false`), and the Settings dialog opens fresh, same as first
+run. This is a one-time, low-cost re-pick+re-name for whoever already has a
+library configured (currently just the developer).
+
+## `internal/firstrun`: `DisplayPath`
+
+One new function alongside the existing `PickLibrary`/`validate`:
+
+```go
+// DisplayPath returns dir's parent -- the actual library folder a user set
+// up in YACReaderLibrary, as opposed to dir itself (the .yacreaderlibrary
+// metadata folder inside it, which is what's actually persisted and passed
+// to the Engine everywhere else). Used for display, and for deriving a
+// library's default friendly name (filepath.Base of this).
+func DisplayPath(dir string) string {
+	return filepath.Dir(dir)
+}
+```
+
+Nothing else in `firstrun` changes; `PickLibrary` still validates and returns
+the `.yacreaderlibrary` directory itself, since that's what the rest of the
+app (config, Engine) needs.
+
+## `internal/settings` package
+
+A new package, structured like `internal/library`'s `View`, owning the
+dialog's UI and staging logic.
+
+```go
+// Show builds and displays a modal Settings dialog over win.
+//
+// current/hasExisting describe the presently-active library, if any (zero
+// value/false on first run): the dialog prepopulates its path display and
+// name field from current when hasExisting is true, or shows a placeholder
+// otherwise.
+//
+// pickLibrary is firstrun.PickLibrary in production, injected so tests can
+// fake the folder-picker without touching the real OS dialog.
+//
+// onSave is called with the staged (name, dir) when Save is pressed; the
+// dialog does not persist or apply anything itself. onCancel is called when
+// Cancel is pressed, unconditionally -- the caller decides what that means
+// (see main.go wiring below).
+func Show(
+	win fyne.Window,
+	current config.LibraryConfig,
+	hasExisting bool,
+	pickLibrary func(win fyne.Window, onChosen func(dir string), onCancelled func()),
+	onSave func(name, dir string),
+	onCancel func(),
+)
+```
+
+Behavior:
+
+- **Path display**: a read-only label. Prepopulated with
+  `firstrun.DisplayPath(current.Dir)` if `hasExisting`, else a placeholder
+  ("No library selected").
+- **Name field**: an editable `*widget.Entry`, prepopulated with
+  `current.Name` if `hasExisting`, else blank.
+- **"Open Library" button**: calls `pickLibrary`. On a valid pick, updates
+  the staged dir, updates the path display, and **always** overwrites the
+  name field with the newly-picked folder's derived name
+  (`filepath.Base(firstrun.DisplayPath(newDir))`) — no tracking of whether
+  the name was previously customized; a fresh pick always re-derives it.
+  `PickLibrary`'s own error dialog + `onCancelled` already handle an invalid
+  folder by leaving the staged state untouched.
+- **Save** (the dialog's confirm button, via `dialog.NewCustomConfirm`):
+  calls `onSave(stagedName, stagedDir)`. Disabled until some directory is
+  staged — either `current.Dir` at open time (already-configured library) or
+  a freshly picked one (first run).
+- **Cancel** (the dialog's dismiss button): calls `onCancel()`
+  unconditionally; the dialog itself has no opinion on what that means.
+
+Internal-only staged state: two strings (`dir`, `name`) local to the dialog's
+closures, seeded from `current`/`hasExisting`, mutated only by the "Open
+Library" callback.
+
+## `cmd/longbox-reader/main.go` wiring
+
+- `application.pickLibrary` is replaced by `application.openSettings`, wired
+  as `library.View`'s `onSettings` (same gear button, same position), and
+  also called from `main()` in place of today's direct `a.pickLibrary()` call
+  when no library is configured — first run and later changes now go through
+  the same dialog.
+- `application` gains a `quit func()` field, set in `main()` to
+  `fyneApp.Quit`.
+- `openSettings`:
+  ```go
+  func (a *application) openSettings() {
+  	current := config.LibraryConfig{}
+  	hasExisting := len(a.cfg.Libraries) > 0
+  	if hasExisting {
+  		current = a.cfg.Libraries[0]
+  	}
+  	settings.Show(a.win, current, hasExisting, firstrun.PickLibrary,
+  		func(name, dir string) { a.openLibrary(dir, name) },
+  		func() {
+  			if !hasExisting {
+  				a.quit()
+  			}
+  		},
+  	)
+  }
+  ```
+- `openLibrary` gains a `name string` parameter; its body is otherwise the
+  same shape as today, adapted to the new config field:
+  ```go
+  func (a *application) openLibrary(dir, name string) {
+  	progressPath := filepath.Join(filepath.Dir(a.configPath), "progress.db")
+  	state, err := enginestate.Open(dir, progressPath)
+  	if err != nil {
+  		dialog.ShowError(err, a.win)
+  		return
+  	}
+  	if a.state != nil {
+  		a.state.Close()
+  	}
+  	a.state = state
+  	var currentDir string
+  	if len(a.cfg.Libraries) > 0 {
+  		currentDir = a.cfg.Libraries[0].Dir
+  	}
+  	if dir != currentDir {
+  		a.cfg.LastFolderPath = ""
+  	}
+  	a.cfg.Libraries = []config.LibraryConfig{{Name: name, Dir: dir}}
+  	if err := config.Save(a.configPath, a.cfg); err != nil {
+  		dialog.ShowError(err, a.win)
+  	}
+  	a.libraryView = library.New(a.win, a.worker, a.state, a.openSettings, a.onOpenComic, a.cfg.LastFolderPath, a.onFolderChanged)
+  	a.win.SetContent(a.libraryView.CanvasObject())
+  }
+  ```
+  Save always goes through this same path, whether only the name changed or
+  the directory did too — re-opening `enginestate` against an unchanged `dir`
+  is cheap enough that a same-dir fast path isn't worth the extra branch.
+- `main()`'s `if cfg.LibraryDir != "" { a.openLibrary(cfg.LibraryDir) } else
+  { a.pickLibrary() }` becomes `if len(cfg.Libraries) > 0 { lib :=
+  cfg.Libraries[0]; a.openLibrary(lib.Dir, lib.Name) } else {
+  a.openSettings() }`.
+
+## Error handling
+
+- **Invalid folder picked**: unchanged — `firstrun.PickLibrary`'s existing
+  validation shows an error dialog and calls `onCancelled`, which for the
+  Settings dialog just means the staged dir/name are left as they were.
+- **`enginestate.Open` fails on Save**: unchanged existing behavior in
+  `openLibrary` — shows an error dialog. The Settings dialog has already
+  closed by this point (Save is the confirm callback), so on first run this
+  leaves an error dialog over a blank window; same class of edge case as
+  today's direct-picker flow failing after a seemingly-valid pick, not made
+  worse by this change.
+- **Empty friendly name on Save**: allowed. `LibraryConfig.Name` is simply
+  `""`; nothing currently displays it outside the Settings dialog (a future
+  multi-library switcher would need its own empty-name fallback, out of scope
+  here).
+
+## Testing
+
+- `internal/firstrun`: test `DisplayPath` (parent-of-`.yacreaderlibrary`
+  computation).
+- `internal/config`: update `Load`/`Save` tests for the `Libraries` shape;
+  add a test confirming an old-shape or empty config reads as unconfigured.
+- `internal/settings`: new tests, following `internal/library`'s Fyne
+  headless `test`-package conventions:
+  - prepopulates path/name from `current` when `hasExisting`; shows the
+    placeholder when not.
+  - "Open Library" (faked via the injected `pickLibrary`) updates staged
+    path and always resets the name field.
+  - Save invokes `onSave` with the currently-staged values.
+  - Cancel invokes `onCancel`.
+- `cmd/longbox-reader`: no test package exists today; not adding one for this
+  change. The wiring is thin enough to verify manually (build + launch),
+  consistent with how the recent tile-spacing fix was verified.
+
+## Future extensibility (not this change)
+
+- **Multiple libraries / a switcher UI.** The list-shaped config is prepared
+  for this, but adding it means: an `ActiveLibrary` index (or similar), an
+  "Add Library" flow alongside "Open Library" (replace-in-place vs.
+  append-new), and a way to switch between saved entries from the Settings
+  dialog or elsewhere.
+- **Config migration from the old flat `libraryDir` field.** Explicitly
+  deferred per this doc's Config shape section; would only be worth adding
+  if this app gains users with existing configs worth preserving
+  automatically.
+
+## Non-goals
+
+No changes to how the Engine reads/writes library data, no changes to the
+Library view's grid/breadcrumb behavior beyond what's already covered
+(`onSettings` now opens this dialog instead of the picker directly), no
+multi-library UI.
