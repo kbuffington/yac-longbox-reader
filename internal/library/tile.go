@@ -1,6 +1,8 @@
 package library
 
 import (
+	"image/color"
+
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
@@ -33,6 +35,26 @@ const (
 // every cell in the grid to fit whatever the single longest title needs.
 const tileLabelLines = 2
 
+// mutedTheme redirects widget.LowImportance's color lookup
+// (theme.ColorNameDisabled) to theme.ColorNamePlaceHolder instead.
+// ColorNameDisabled is deliberately very low contrast in both of Fyne's
+// built-in themes (#e3e3e3 on light, #39393a on dark) -- meant for
+// inactive controls, not secondary-but-still-legible text like the
+// status line. PlaceHolder's color (#888888 light / #b2b2b2 dark) is
+// still visibly muted but stays readable. Delegates every other
+// color/size/font/icon lookup unchanged, same pattern as noShadowTheme
+// in view.go.
+type mutedTheme struct {
+	fyne.Theme
+}
+
+func (m mutedTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) color.Color {
+	if name == theme.ColorNameDisabled {
+		return m.Theme.Color(theme.ColorNamePlaceHolder, variant)
+	}
+	return m.Theme.Color(name, variant)
+}
+
 // tile is one grid cell: an image (folder icon or cover), a title label,
 // and a status label underneath ("Read" / "Not read" / "Page N of M"),
 // responding to primary taps (open) and secondary taps (context menu).
@@ -64,12 +86,18 @@ func newTile() *tile {
 	statusLabel := widget.NewLabel("")
 	statusLabel.Importance = widget.LowImportance
 
+	mutedStatus := container.NewThemeOverride(statusLabel, mutedTheme{theme.DefaultTheme()})
+
 	lineHeight := fyne.MeasureText("Ag", theme.TextSize(), fyne.TextStyle{}).Height
 	titleHeight := lineHeight*tileLabelLines + theme.InnerPadding()*2
-	statusHeight := lineHeight + theme.InnerPadding()*2
+	statusHeight := lineHeight + theme.InnerPadding()
 	titleBox := container.NewGridWrap(fyne.NewSize(tileImageWidth, titleHeight), label)
-	statusBox := container.NewGridWrap(fyne.NewSize(tileImageWidth, statusHeight), statusLabel)
-	labelBox := container.NewVBox(titleBox, statusBox)
+	statusBox := container.NewGridWrap(fyne.NewSize(tileImageWidth, statusHeight), mutedStatus)
+	// 0 gap: each box already reserves its own InnerPadding inset (see
+	// titleHeight/statusHeight above), so a default VBox's extra
+	// theme.Padding() gap on top of that read as a lot of dead space
+	// between the title and status text.
+	labelBox := container.New(layout.NewCustomPaddedVBoxLayout(0), titleBox, statusBox)
 
 	border := container.NewBorder(nil, labelBox, nil, nil, img)
 	padded := container.New(layout.NewCustomPaddedLayout(tilePadding, tilePadding, tilePadding, tilePadding), border)

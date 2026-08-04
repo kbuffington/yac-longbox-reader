@@ -6,6 +6,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 )
 
@@ -90,11 +91,45 @@ func TestTile_LongTitleActuallyWrapsToTwoLines(t *testing.T) {
 	}
 }
 
+// TestMutedTheme_Color_RedirectsDisabledToPlaceHolder is the regression
+// test for a real complaint: theme.ColorNameDisabled (what
+// widget.LowImportance uses) is deliberately very low contrast in both
+// Fyne's built-in themes -- #e3e3e3 on light, #39393a on dark -- meant
+// for inactive controls, not secondary-but-legible text. PlaceHolder's
+// color (#888888 light / #b2b2b2 dark) is muted but still readable.
+func TestMutedTheme_Color_RedirectsDisabledToPlaceHolder(t *testing.T) {
+	base := theme.DefaultTheme()
+	mt := mutedTheme{base}
+
+	for _, variant := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark} {
+		got := mt.Color(theme.ColorNameDisabled, variant)
+		want := base.Color(theme.ColorNamePlaceHolder, variant)
+		if got != want {
+			t.Errorf("variant %v: Color(ColorNameDisabled) = %v, want %v (PlaceHolder's color)", variant, got, want)
+		}
+	}
+}
+
+// TestMutedTheme_Color_PassesThroughOtherNames confirms the override is
+// scoped to exactly ColorNameDisabled -- every other color/size/font/icon
+// lookup on the status label must still resolve normally.
+func TestMutedTheme_Color_PassesThroughOtherNames(t *testing.T) {
+	base := theme.DefaultTheme()
+	mt := mutedTheme{base}
+
+	got := mt.Color(theme.ColorNameForeground, theme.VariantLight)
+	want := base.Color(theme.ColorNameForeground, theme.VariantLight)
+	if got != want {
+		t.Errorf("Color(ColorNameForeground) = %v, want unchanged %v", got, want)
+	}
+}
+
 // TestTile_StatusLabelIsLowImportance confirms the status line ("Read" /
 // "Not read" / "Page N of M") uses widget.Label's built-in LowImportance
 // styling -- Fyne renders that as theme.ColorNameDisabled, a dimmer,
 // theme-aware color, rather than a hand-picked one that wouldn't adapt
-// to light/dark theme changes.
+// to light/dark theme changes. mutedTheme (see above) then redirects
+// that specific lookup to a more legible color.
 func TestTile_StatusLabelIsLowImportance(t *testing.T) {
 	tl := newTile()
 	if tl.statusLabel.Importance != widget.LowImportance {
