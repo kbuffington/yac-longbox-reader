@@ -2,6 +2,7 @@ package enginestate
 
 import (
 	"database/sql"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -10,14 +11,24 @@ import (
 	"longbox-reader/engine/yacreader"
 )
 
-// newTestLibrary creates a temp .yacreaderlibrary-shaped directory with a
-// small real dataset: a root folder, a "Saga" subfolder, and one comic in
-// it -- seeded via raw SQL against the same trimmed schema
-// engine/yacreader's own tests use, since schemaSQL there is unexported.
+// newTestLibrary creates a temp library root containing a
+// .yacreaderlibrary-shaped directory (returned) with a small real
+// dataset -- a root folder, a "Saga" subfolder, and one comic in it,
+// seeded via raw SQL against the same trimmed schema engine/yacreader's
+// own tests use, since schemaSQL there is unexported -- plus a real
+// comic archive (engine/archive/testdata/sample.cbz, 5 pages) copied to
+// where OpenComic's path resolution (libraryRoot := filepath.Dir(dir),
+// then filepath.Join(libraryRoot, comic.Path)) expects to find it, as a
+// sibling of .yacreaderlibrary rather than inside it -- so tests can
+// open it for real instead of mocking the archive layer.
 func newTestLibrary(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
-	dbPath := filepath.Join(dir, "library.ydb")
+	root := t.TempDir()
+	libraryDir := filepath.Join(root, ".yacreaderlibrary")
+	if err := os.MkdirAll(libraryDir, 0o755); err != nil {
+		t.Fatalf("create library dir: %v", err)
+	}
+	dbPath := filepath.Join(libraryDir, "library.ydb")
 	setupDB, err := sql.Open("sqlite", dbPath)
 	if err != nil {
 		t.Fatalf("sql.Open() error = %v", err)
@@ -54,7 +65,20 @@ func newTestLibrary(t *testing.T) string {
 	`); err != nil {
 		t.Fatalf("create schema: %v", err)
 	}
-	return dir
+
+	sagaDir := filepath.Join(root, "Saga")
+	if err := os.MkdirAll(sagaDir, 0o755); err != nil {
+		t.Fatalf("create Saga dir: %v", err)
+	}
+	data, err := os.ReadFile("../../engine/archive/testdata/sample.cbz")
+	if err != nil {
+		t.Fatalf("read sample.cbz fixture: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(sagaDir, "Saga 01.cbz"), data, 0o644); err != nil {
+		t.Fatalf("write sample.cbz fixture: %v", err)
+	}
+
+	return libraryDir
 }
 
 func TestOpen_ThenClose(t *testing.T) {
@@ -137,5 +161,148 @@ func TestSetRead_MarksReadAndChecksPointsToLibrary(t *testing.T) {
 	}
 	if !updated[0].Read {
 		t.Error("comic not marked read in library.ydb after SetRead()")
+	}
+}
+
+func TestOpenComic_ReturnsFirstPage(t *testing.T) {
+	dir := newTestLibrary(t)
+	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	comics, err := s.ComicsInFolder(2)
+	if err != nil || len(comics) != 1 {
+		t.Fatalf("ComicsInFolder() = %+v, %v", comics, err)
+	}
+
+	data, err := s.OpenComic(comics[0])
+	if err != nil {
+		t.Fatalf("OpenComic() error = %v", err)
+	}
+	if len(data) == 0 {
+		t.Error("OpenComic() returned empty page data")
+	}
+	if s.PageCount() != 5 {
+		t.Errorf("PageCount() = %d, want 5", s.PageCount())
+	}
+	if s.CurrentPage() != 0 {
+		t.Errorf("CurrentPage() = %d, want 0", s.CurrentPage())
+	}
+}
+
+func TestOpenComic_ThenNextPrev(t *testing.T) {
+	dir := newTestLibrary(t)
+	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	comics, _ := s.ComicsInFolder(2)
+	if _, err := s.OpenComic(comics[0]); err != nil {
+		t.Fatalf("OpenComic() error = %v", err)
+	}
+
+	if _, err := s.NextPage(); err != nil {
+		t.Fatalf("NextPage() error = %v", err)
+	}
+	if s.CurrentPage() != 1 {
+		t.Fatalf("CurrentPage() = %d, want 1", s.CurrentPage())
+	}
+	if _, err := s.PrevPage(); err != nil {
+		t.Fatalf("PrevPage() error = %v", err)
+	}
+	if s.CurrentPage() != 0 {
+		t.Fatalf("CurrentPage() = %d, want 0", s.CurrentPage())
+	}
+}
+
+func TestOpenComic_AlreadyOpen_ReturnsError(t *testing.T) {
+	dir := newTestLibrary(t)
+	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	comics, _ := s.ComicsInFolder(2)
+	if _, err := s.OpenComic(comics[0]); err != nil {
+		t.Fatalf("first OpenComic() error = %v", err)
+	}
+	if _, err := s.OpenComic(comics[0]); err == nil {
+		t.Error("second OpenComic() error = nil, want non-nil (a comic is already open)")
+	}
+}
+
+func TestCloseComic_ChecksPointsToLibraryAndClearsSession(t *testing.T) {
+	dir := newTestLibrary(t)
+	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	comics, _ := s.ComicsInFolder(2)
+	if _, err := s.OpenComic(comics[0]); err != nil {
+		t.Fatalf("OpenComic() error = %v", err)
+	}
+	if _, err := s.NextPage(); err != nil {
+		t.Fatalf("NextPage() error = %v", err)
+	}
+	if err := s.CloseComic(); err != nil {
+		t.Fatalf("CloseComic() error = %v", err)
+	}
+
+	verifyDB, err := yacreader.Open(filepath.Join(dir, "library.ydb"))
+	if err != nil {
+		t.Fatalf("yacreader.Open() (verify) error = %v", err)
+	}
+	defer verifyDB.Close()
+	updated, err := verifyDB.ComicsInFolder(2)
+	if err != nil || len(updated) != 1 {
+		t.Fatalf("verify ComicsInFolder() = %+v, %v", updated, err)
+	}
+	if updated[0].CurrentPage != 1 {
+		t.Errorf("comic currentPage in library.ydb = %d, want 1 (checkpoint after CloseComic)", updated[0].CurrentPage)
+	}
+
+	// The session should be cleared, so opening a comic again works.
+	if _, err := s.OpenComic(comics[0]); err != nil {
+		t.Errorf("OpenComic() after CloseComic() error = %v, want nil (session should be clear)", err)
+	}
+}
+
+func TestClose_ClosesOpenSessionToo(t *testing.T) {
+	dir := newTestLibrary(t)
+	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+
+	comics, _ := s.ComicsInFolder(2)
+	if _, err := s.OpenComic(comics[0]); err != nil {
+		t.Fatalf("OpenComic() error = %v", err)
+	}
+	if _, err := s.NextPage(); err != nil {
+		t.Fatalf("NextPage() error = %v", err)
+	}
+
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+
+	verifyDB, err := yacreader.Open(filepath.Join(dir, "library.ydb"))
+	if err != nil {
+		t.Fatalf("yacreader.Open() (verify) error = %v", err)
+	}
+	defer verifyDB.Close()
+	updated, err := verifyDB.ComicsInFolder(2)
+	if err != nil || len(updated) != 1 {
+		t.Fatalf("verify ComicsInFolder() = %+v, %v", updated, err)
+	}
+	if updated[0].CurrentPage != 1 {
+		t.Errorf("comic currentPage in library.ydb = %d, want 1 (Close() should checkpoint an open comic too)", updated[0].CurrentPage)
 	}
 }

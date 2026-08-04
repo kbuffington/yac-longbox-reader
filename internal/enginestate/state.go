@@ -13,12 +13,14 @@ import (
 	"longbox-reader/engine/yacreader"
 )
 
-// State owns the three long-lived Engine handles for one open library.
+// State owns the three long-lived Engine handles for one open library,
+// plus the currently open comic.Session, if any.
 type State struct {
 	libraryDir string
 	db         *yacreader.DB
 	writer     *yacreader.Writer
 	progress   *progress.Store
+	session    *comic.Session
 }
 
 // Open opens library.ydb (both a read connection and a write connection)
@@ -46,10 +48,15 @@ func Open(libraryDir, progressPath string) (*State, error) {
 	return &State{libraryDir: libraryDir, db: db, writer: writer, progress: store}, nil
 }
 
-// Close closes all three handles, returning the first error encountered
-// (but still attempting to close the rest).
+// Close closes any open comic session (see CloseComic -- its checkpoint
+// push needs writer/progress still open, so it must close first) and all
+// three long-lived handles, returning the first error encountered (but
+// still attempting to close the rest).
 func (s *State) Close() error {
 	var firstErr error
+	if err := s.CloseComic(); err != nil && firstErr == nil {
+		firstErr = err
+	}
 	if err := s.db.Close(); err != nil && firstErr == nil {
 		firstErr = err
 	}
@@ -91,4 +98,47 @@ func (s *State) SetRead(c yacreader.Comic, read bool) error {
 		return err
 	}
 	return comic.Checkpoint(s.progress, s.writer, c.Hash)
+}
+
+// OpenComic opens c's archive for reading and returns its current page's
+// decoded bytes. c.Path is library-relative (e.g. "/Saga/Saga 01.cbz");
+// the absolute path is resolved from libraryDir's parent, the directory
+// containing the .yacreaderlibrary folder (mirrors cmd/enginecli's own
+// resolution). Only one comic can be open at a time -- opening a second
+// one without closing the first would leak the first Session's archive
+// handle, so it's an error instead.
+func (s *State) OpenComic(c yacreader.Comic) ([]byte, error) {
+	if s.session != nil {
+		return nil, fmt.Errorf("a comic is already open (close it first)")
+	}
+	libraryRoot := filepath.Dir(s.libraryDir)
+	path := filepath.Join(libraryRoot, c.Path)
+	sess, err := comic.Open(path, c.Hash, c.CurrentPage, c.Read, s.progress, s.writer)
+	if err != nil {
+		return nil, err
+	}
+	s.session = sess
+	return sess.CurrentPageImage()
+}
+
+// NextPage/PrevPage/SetCurrentPage/PageCount/CurrentPage delegate to the
+// currently open comic.Session (see OpenComic) -- only ever called by
+// the Reader view while a comic is open, so there is no open-comic guard
+// here, matching Session's own "caller's responsibility" contract.
+func (s *State) NextPage() ([]byte, error)            { return s.session.NextPage() }
+func (s *State) PrevPage() ([]byte, error)            { return s.session.PrevPage() }
+func (s *State) SetCurrentPage(i int) ([]byte, error) { return s.session.SetCurrentPage(i) }
+func (s *State) PageCount() int                       { return s.session.PageCount() }
+func (s *State) CurrentPage() int                     { return s.session.CurrentPage() }
+
+// CloseComic closes the currently open comic (a no-op if none is open),
+// pushing a final checkpoint to library.ydb per Session.Close, and clears
+// the session so OpenComic can be called again.
+func (s *State) CloseComic() error {
+	if s.session == nil {
+		return nil
+	}
+	err := s.session.Close()
+	s.session = nil
+	return err
 }
