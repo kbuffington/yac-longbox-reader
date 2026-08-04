@@ -62,10 +62,45 @@ app (config, Engine) needs.
 
 ## `internal/settings` package
 
-A new package, structured like `internal/library`'s `View`, owning the
-dialog's UI and staging logic.
+A new package, structured like `internal/library`'s `View`: an exported
+constructor kicks things off, but returns a struct (`*Dialog`) so tests can
+read its fields directly, the same shape `library.View`'s `New`/`newView`
+split uses for testability. (Unlike `library.View`, this package has no
+worker/`fyne.Do` dispatch to route around — everything here runs
+synchronously on the UI goroutine in response to button taps — so there's no
+need for `newView`'s second constructor-with-injectable-dispatch layer, just
+the "return a handle" part.)
+
+Save's "disabled until something is staged" requirement rules out
+`dialog.NewCustomConfirm`: its returned `*ConfirmDialog` keeps its confirm
+button unexported, with no enable/disable hook (confirmed against Fyne
+v2.8.0's `dialog/custom.go` — only the unrelated `NewForm`/`FormDialog` has
+that capability, driven by `widget.Form` validation). Instead, build the
+dialog with `dialog.NewCustomWithoutButtons(title, content, win)` and
+`(*CustomDialog).SetButtons([]fyne.CanvasObject{cancelBtn, saveBtn})`,
+supplying our own `*widget.Button`s — `Dialog` keeps a reference to `saveBtn`
+so it can call `Enable()`/`Disable()` directly.
 
 ```go
+// Dialog is the handle Show returns for a shown Settings dialog. Its
+// unexported fields let tests read staged state and drive button taps
+// directly (test.Tap(d.saveBtn), inspect d.nameEntry.Text, etc.), the same
+// way internal/library/view_test.go reads a *View's fields.
+type Dialog struct {
+	win         fyne.Window
+	pickLibrary func(win fyne.Window, onChosen func(dir string), onCancelled func())
+	onSave      func(name, dir string)
+	onCancel    func()
+
+	dialog    *dialog.CustomDialog
+	pathLabel *widget.Label
+	nameEntry *widget.Entry
+	saveBtn   *widget.Button
+	cancelBtn *widget.Button
+
+	dir string // staged; "" until current.Dir or a fresh pick populates it
+}
+
 // Show builds and displays a modal Settings dialog over win.
 //
 // current/hasExisting describe the presently-active library, if any (zero
@@ -87,7 +122,7 @@ func Show(
 	pickLibrary func(win fyne.Window, onChosen func(dir string), onCancelled func()),
 	onSave func(name, dir string),
 	onCancel func(),
-)
+) *Dialog
 ```
 
 Behavior:
@@ -98,22 +133,23 @@ Behavior:
 - **Name field**: an editable `*widget.Entry`, prepopulated with
   `current.Name` if `hasExisting`, else blank.
 - **"Open Library" button**: calls `pickLibrary`. On a valid pick, updates
-  the staged dir, updates the path display, and **always** overwrites the
-  name field with the newly-picked folder's derived name
+  `d.dir`, updates the path display, **always** overwrites the name field
+  with the newly-picked folder's derived name
   (`filepath.Base(firstrun.DisplayPath(newDir))`) — no tracking of whether
-  the name was previously customized; a fresh pick always re-derives it.
-  `PickLibrary`'s own error dialog + `onCancelled` already handle an invalid
-  folder by leaving the staged state untouched.
-- **Save** (the dialog's confirm button, via `dialog.NewCustomConfirm`):
-  calls `onSave(stagedName, stagedDir)`. Disabled until some directory is
-  staged — either `current.Dir` at open time (already-configured library) or
-  a freshly picked one (first run).
-- **Cancel** (the dialog's dismiss button): calls `onCancel()`
-  unconditionally; the dialog itself has no opinion on what that means.
+  the name was previously customized; a fresh pick always re-derives it —
+  and calls `d.saveBtn.Enable()`. `PickLibrary`'s own error dialog +
+  `onCancelled` already handle an invalid folder by leaving staged state
+  (and `saveBtn`'s enabled state) untouched.
+- **Save button**: starts disabled unless `hasExisting` (so a fresh first
+  run can't Save before ever picking a folder); tapping it calls
+  `onSave(nameEntry.Text, d.dir)`, then `d.dialog.Hide()`.
+- **Cancel button**: tapping it calls `onCancel()` unconditionally, then
+  `d.dialog.Hide()`; the dialog itself has no opinion on what `onCancel`
+  means.
 
-Internal-only staged state: two strings (`dir`, `name`) local to the dialog's
-closures, seeded from `current`/`hasExisting`, mutated only by the "Open
-Library" callback.
+Staged state is just `d.dir` plus whatever's currently typed in
+`d.nameEntry` — no separate staged-name string, the entry widget already
+holds it.
 
 ## `cmd/longbox-reader/main.go` wiring
 
@@ -202,13 +238,18 @@ Library" callback.
 - `internal/config`: update `Load`/`Save` tests for the `Libraries` shape;
   add a test confirming an old-shape or empty config reads as unconfigured.
 - `internal/settings`: new tests, following `internal/library`'s Fyne
-  headless `test`-package conventions:
-  - prepopulates path/name from `current` when `hasExisting`; shows the
-    placeholder when not.
-  - "Open Library" (faked via the injected `pickLibrary`) updates staged
-    path and always resets the name field.
-  - Save invokes `onSave` with the currently-staged values.
-  - Cancel invokes `onCancel`.
+  headless `test`-package conventions — calling `Show` directly (tests live
+  in package `settings`, same as `library`'s tests live in package
+  `library`) and reading/driving the returned `*Dialog`'s unexported fields:
+  - `hasExisting=true` prepopulates `d.pathLabel`/`d.nameEntry` from
+    `current`, and `d.saveBtn` starts enabled; `hasExisting=false` shows the
+    placeholder and `d.saveBtn` starts disabled.
+  - Calling the injected `pickLibrary` fake's `onChosen` updates `d.dir`,
+    `d.pathLabel`, always resets `d.nameEntry.Text`, and enables
+    `d.saveBtn`.
+  - `test.Tap(d.saveBtn)` invokes `onSave` with `d.nameEntry.Text` and
+    `d.dir`.
+  - `test.Tap(d.cancelBtn)` invokes `onCancel`.
 - `cmd/longbox-reader`: no test package exists today; not adding one for this
   change. The wiring is thin enough to verify manually (build + launch),
   consistent with how the recent tile-spacing fix was verified.
