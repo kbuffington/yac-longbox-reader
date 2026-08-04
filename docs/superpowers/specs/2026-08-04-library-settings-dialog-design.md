@@ -92,11 +92,12 @@ type Dialog struct {
 	onSave      func(name, dir string)
 	onCancel    func()
 
-	dialog    *dialog.CustomDialog
-	pathLabel *widget.Label
-	nameEntry *widget.Entry
-	saveBtn   *widget.Button
-	cancelBtn *widget.Button
+	dialog     *dialog.CustomDialog
+	pathLabel  *widget.Label
+	nameEntry  *widget.Entry
+	openLibBtn *widget.Button
+	saveBtn    *widget.Button
+	cancelBtn  *widget.Button
 
 	dir string // staged; "" until current.Dir or a fresh pick populates it
 }
@@ -132,7 +133,7 @@ Behavior:
   ("No library selected").
 - **Name field**: an editable `*widget.Entry`, prepopulated with
   `current.Name` if `hasExisting`, else blank.
-- **"Open Library" button**: calls `pickLibrary`. On a valid pick, updates
+- **"Open Library" button** (`d.openLibBtn`): calls `pickLibrary`. On a valid pick, updates
   `d.dir`, updates the path display, **always** overwrites the name field
   with the newly-picked folder's derived name
   (`filepath.Base(firstrun.DisplayPath(newDir))`) — no tracking of whether
@@ -157,7 +158,10 @@ holds it.
   as `library.View`'s `onSettings` (same gear button, same position), and
   also called from `main()` in place of today's direct `a.pickLibrary()` call
   when no library is configured — first run and later changes now go through
-  the same dialog.
+  the same dialog. `library.View.New`'s doc comment currently says
+  "`onSettings` ... the caller wires this to `firstrun.PickLibrary`" — update
+  that line since the caller now wires it to `application.openSettings`
+  instead.
 - `application` gains a `quit func()` field, set in `main()` to
   `fyneApp.Quit`.
 - `openSettings`:
@@ -244,9 +248,11 @@ holds it.
   - `hasExisting=true` prepopulates `d.pathLabel`/`d.nameEntry` from
     `current`, and `d.saveBtn` starts enabled; `hasExisting=false` shows the
     placeholder and `d.saveBtn` starts disabled.
-  - Calling the injected `pickLibrary` fake's `onChosen` updates `d.dir`,
-    `d.pathLabel`, always resets `d.nameEntry.Text`, and enables
-    `d.saveBtn`.
+  - `test.Tap(d.openLibBtn)` calls the injected `pickLibrary` fake; a test
+    fake captures the `onChosen` closure `Dialog` passes it and invokes it
+    directly (same shape `view_test.go`'s `fakeEngine` uses to fake Engine
+    calls), letting the test confirm `d.dir`/`d.pathLabel` update,
+    `d.nameEntry.Text` always resets, and `d.saveBtn` becomes enabled.
   - `test.Tap(d.saveBtn)` invokes `onSave` with `d.nameEntry.Text` and
     `d.dir`.
   - `test.Tap(d.cancelBtn)` invokes `onCancel`.
