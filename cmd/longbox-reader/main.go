@@ -9,19 +9,22 @@ import (
 	"fyne.io/fyne/v2/app"
 	"fyne.io/fyne/v2/dialog"
 
+	"longbox-reader/engine/yacreader"
 	"longbox-reader/internal/config"
 	"longbox-reader/internal/enginestate"
 	"longbox-reader/internal/engineworker"
 	"longbox-reader/internal/firstrun"
 	"longbox-reader/internal/library"
+	"longbox-reader/internal/reader"
 )
 
 type application struct {
-	win        fyne.Window
-	worker     *engineworker.Worker
-	configPath string
-	cfg        config.Config
-	state      *enginestate.State
+	win         fyne.Window
+	worker      *engineworker.Worker
+	configPath  string
+	cfg         config.Config
+	state       *enginestate.State
+	libraryView *library.View
 }
 
 func (a *application) openLibrary(dir string) {
@@ -45,8 +48,8 @@ func (a *application) openLibrary(dir string) {
 	if err := config.Save(a.configPath, a.cfg); err != nil {
 		dialog.ShowError(err, a.win)
 	}
-	view := library.New(a.win, a.worker, a.state, a.pickLibrary, a.cfg.LastFolderPath, a.onFolderChanged)
-	a.win.SetContent(view.CanvasObject())
+	a.libraryView = library.New(a.win, a.worker, a.state, a.pickLibrary, a.onOpenComic, a.cfg.LastFolderPath, a.onFolderChanged)
+	a.win.SetContent(a.libraryView.CanvasObject())
 }
 
 func (a *application) onFolderChanged(path string) {
@@ -58,6 +61,33 @@ func (a *application) onFolderChanged(path string) {
 
 func (a *application) pickLibrary() {
 	firstrun.PickLibrary(a.win, a.openLibrary, func() {})
+}
+
+// onOpenComic opens c on the worker goroutine (archive I/O, potentially
+// slow) and only switches to the Reader view once that succeeds -- a
+// failure to open shows an error dialog and leaves the Library view
+// showing, rather than switching to a Reader with nothing to display.
+func (a *application) onOpenComic(c yacreader.Comic) {
+	a.worker.Submit(func() (any, error) {
+		return a.state.OpenComic(c)
+	}, func(result any, err error) {
+		fyne.Do(func() {
+			if err != nil {
+				dialog.ShowError(err, a.win)
+				return
+			}
+			view := reader.New(a.win, a.worker, a.state, c, result.([]byte), a.backToLibrary)
+			a.win.SetContent(view.CanvasObject())
+		})
+	})
+}
+
+// backToLibrary swaps window content back to the retained *library.View
+// -- reused rather than rebuilt, so it's still showing the same folder at
+// the same breadcrumb depth the user left it at. Always called from
+// inside a fyne.Do (see reader.View.back), so no marshaling needed here.
+func (a *application) backToLibrary() {
+	a.win.SetContent(a.libraryView.CanvasObject())
 }
 
 func main() {
