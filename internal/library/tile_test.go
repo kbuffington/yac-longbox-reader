@@ -146,3 +146,64 @@ func TestTile_StatusLabelDoesNotWrap(t *testing.T) {
 		t.Errorf("statusLabel.Wrapping = %v, want fyne.TextWrapOff", tl.statusLabel.Wrapping)
 	}
 }
+
+func TestTile_SetCoverPlaceholder_ShowsPlaceholderWithNoFileOrResource(t *testing.T) {
+	tl := newTile()
+	tl.setCoverPlaceholder()
+
+	if tl.image.Image != coverPlaceholder {
+		t.Error("setCoverPlaceholder() did not set image.Image to the shared placeholder")
+	}
+	if tl.image.File != "" || tl.image.Resource != nil {
+		t.Errorf("setCoverPlaceholder() left File=%q Resource=%v, want both cleared", tl.image.File, tl.image.Resource)
+	}
+}
+
+func TestTile_SetCoverImage_SetsImageAndClearsFileAndResource(t *testing.T) {
+	tl := newTile()
+	tl.image.File = "some/path.jpg"
+	img := fakeCoverImage(42)
+
+	tl.setCoverImage(img)
+
+	if tl.image.Image != img {
+		t.Error("setCoverImage() did not set image.Image to the given image")
+	}
+	if tl.image.File != "" || tl.image.Resource != nil {
+		t.Errorf("setCoverImage() left File=%q Resource=%v, want both cleared", tl.image.File, tl.image.Resource)
+	}
+}
+
+func TestTile_SetCoverBroken_ShowsBrokenImageIconWithNoFileOrImage(t *testing.T) {
+	tl := newTile()
+	tl.image.Image = fakeCoverImage(1)
+
+	tl.setCoverBroken()
+
+	// image.Image is deliberately not asserted here: canvas.Image.Refresh()
+	// itself repopulates Image as a rendered cache of an SVG Resource (see
+	// canvas/image.go's renderSVG branch) -- that's Fyne's own bookkeeping,
+	// not something setCoverBroken controls or needs to prevent.
+	if tl.image.Resource != theme.BrokenImageIcon() {
+		t.Error("setCoverBroken() did not set image.Resource to theme.BrokenImageIcon()")
+	}
+	if tl.image.File != "" {
+		t.Errorf("setCoverBroken() left File=%q, want cleared", tl.image.File)
+	}
+}
+
+// TestCoverPlaceholder_MatchesTileCoverAspectRatio is the regression
+// test for a real mistake caught during review: img.FillMode is
+// ImageFillContain (preserves source aspect ratio), so a placeholder
+// whose aspect ratio didn't match tileImageWidth:tileImageHeight would
+// render letterboxed -- a grey rectangle with visible gaps, not a solid
+// fill of the tile's whole cover box like the user asked for.
+func TestCoverPlaceholder_MatchesTileCoverAspectRatio(t *testing.T) {
+	b := coverPlaceholder.Bounds()
+	want := float64(tileImageWidth) / float64(tileImageHeight)
+	got := float64(b.Dx()) / float64(b.Dy())
+	const tolerance = 0.01
+	if diff := want - got; diff > tolerance || diff < -tolerance {
+		t.Errorf("coverPlaceholder aspect ratio = %.4f, want %.4f (tileImageWidth/tileImageHeight)", got, want)
+	}
+}

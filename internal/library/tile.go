@@ -1,6 +1,7 @@
 package library
 
 import (
+	"image"
 	"image/color"
 
 	"fyne.io/fyne/v2"
@@ -72,6 +73,16 @@ type tile struct {
 	content           fyne.CanvasObject
 	onTapped          func()
 	onTappedSecondary func(*fyne.PointEvent)
+
+	// coverHash is the hash of the comic this tile is currently trying
+	// to show a cover for. widget.GridWrap recycles tile instances as
+	// the grid scrolls (see gridwrap.go's item pool), so a cover decode
+	// requested for one comic can still be in flight after the same
+	// *tile got reassigned to a different comic; setCoverImage's caller
+	// checks this against the hash a completed decode was requested
+	// for, so that stale result is dropped instead of overwriting the
+	// wrong tile's cover.
+	coverHash string
 }
 
 func newTile() *tile {
@@ -109,6 +120,54 @@ func newTile() *tile {
 
 func (t *tile) CreateRenderer() fyne.WidgetRenderer {
 	return widget.NewSimpleRenderer(t.content)
+}
+
+// coverPlaceholder is a solid grey image shown in place of a tile's
+// real cover while that cover is still decoding on a background worker
+// (see coverloader.go). It's sized to the same aspect ratio as
+// tileImageWidth:tileImageHeight -- img.FillMode is ImageFillContain,
+// which preserves source aspect ratio, so a mismatched placeholder
+// aspect would letterbox instead of filling the tile's whole cover box.
+var coverPlaceholder = newSolidImage(color.Gray{Y: 0xd8}, 16, 23)
+
+func newSolidImage(c color.Color, w, h int) image.Image {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.Set(x, y, c)
+		}
+	}
+	return img
+}
+
+// setCoverImage displays img as this tile's cover. Setting File/Resource
+// to empty is what makes this cheap to call from an already-decoded
+// image.Image: canvas.Image.Refresh() only re-reads and re-decodes from
+// disk when File or Resource is set (see canvas/image.go) -- with both
+// empty and Image already populated, it just recomputes aspect from the
+// image's existing bounds.
+func (t *tile) setCoverImage(img image.Image) {
+	t.image.Image = img
+	t.image.Resource = nil
+	t.image.File = ""
+	t.image.Refresh()
+	t.Refresh()
+}
+
+// setCoverPlaceholder shows the grey placeholder while the real cover
+// decodes in the background.
+func (t *tile) setCoverPlaceholder() {
+	t.setCoverImage(coverPlaceholder)
+}
+
+// setCoverBroken shows Fyne's broken-image icon, for a cover file that's
+// missing or failed to decode.
+func (t *tile) setCoverBroken() {
+	t.image.Resource = theme.BrokenImageIcon()
+	t.image.Image = nil
+	t.image.File = ""
+	t.image.Refresh()
+	t.Refresh()
 }
 
 func (t *tile) Tapped(*fyne.PointEvent) {

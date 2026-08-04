@@ -2,8 +2,8 @@ package library
 
 import (
 	"fmt"
+	"image"
 	"image/color"
-	"os"
 	"sort"
 
 	"fyne.io/fyne/v2"
@@ -126,6 +126,10 @@ type View struct {
 	// test races against the test's own goroutine.
 	dispatch func(func())
 
+	// covers decodes comic cover thumbnails off the UI goroutine (see
+	// coverloader.go) -- populated from updateItem via setTileCover.
+	covers *coverLoader
+
 	onOpenComic func(yacreader.Comic)
 
 	initialFolderPath string
@@ -164,7 +168,7 @@ func New(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings 
 // flagged exactly this when the field was mutated post-construction
 // instead).
 func newView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), dispatch func(func())) *View {
-	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, onOpenComic: onOpenComic, initialFolderPath: initialFolderPath, onFolderChanged: onFolderChanged}
+	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, covers: newCoverLoader(coverCacheCapacity, coverWorkers), onOpenComic: onOpenComic, initialFolderPath: initialFolderPath, onFolderChanged: onFolderChanged}
 
 	unreadCheck := widget.NewCheck("Unread first", func(checked bool) {
 		v.unreadFirst = checked
@@ -220,33 +224,57 @@ func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
 
 	if item.folder != nil {
 		folder := item.folder
+		t.coverHash = ""
 		t.image.Resource = theme.FolderIcon()
+		t.image.Image = nil
 		t.image.File = ""
+		t.image.Refresh()
 		t.label.SetText(folder.Name)
 		t.statusLabel.SetText("")
 		t.onTapped = func() { v.openFolder(folder) }
 		t.onTappedSecondary = nil
 	} else {
 		c := *item.comic
-		if cover := v.state.CoverPath(c.Hash); fileExists(cover) {
-			t.image.File = cover
-			t.image.Resource = nil
-		} else {
-			t.image.Resource = theme.BrokenImageIcon()
-			t.image.File = ""
-		}
+		v.setTileCover(t, c.Hash)
 		t.label.SetText(comicSortKey(c))
 		t.statusLabel.SetText(statusText(c))
 		t.onTapped = func() { v.onOpenComic(c) }
 		t.onTappedSecondary = func(e *fyne.PointEvent) { v.showComicMenu(c, e) }
 	}
-	t.image.Refresh()
 	t.Refresh()
 }
 
-func fileExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
+// setTileCover shows hash's cover on t: immediately from v.covers'
+// cache if it's already been decoded, otherwise a grey placeholder
+// while the decode runs in the background (see coverloader.go -- doing
+// this synchronously here, as the old code did via t.image.File, is
+// what used to freeze the whole window for as long as every visible
+// tile's cover took to decode combined).
+//
+// t.coverHash records which comic t is currently trying to show;
+// widget.GridWrap recycles tile instances as the grid scrolls, so by
+// the time a background decode finishes, t may already have been
+// reassigned to a different item. The callback checks coverHash still
+// matches before applying the result, dropping it otherwise.
+func (v *View) setTileCover(t *tile, hash string) {
+	t.coverHash = hash
+	if img, ok := v.covers.get(hash); ok {
+		t.setCoverImage(img)
+		return
+	}
+	t.setCoverPlaceholder()
+	v.covers.load(hash, v.state.CoverPath(hash), func(img image.Image, ok bool) {
+		v.dispatch(func() {
+			if t.coverHash != hash {
+				return
+			}
+			if ok {
+				t.setCoverImage(img)
+			} else {
+				t.setCoverBroken()
+			}
+		})
+	})
 }
 
 func (v *View) refreshTree() {

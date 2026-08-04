@@ -1,11 +1,14 @@
 package library
 
 import (
+	"fmt"
+	"image"
 	"testing"
 	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
 	"longbox-reader/engine/yacreader"
@@ -16,6 +19,7 @@ type fakeEngine struct {
 	folders      []yacreader.Folder
 	comics       map[int64][]yacreader.Comic
 	setReadCalls []setReadCall
+	coverPaths   map[string]string // hash -> cover file path; missing/empty -> broken-image placeholder
 }
 
 type setReadCall struct {
@@ -25,7 +29,7 @@ type setReadCall struct {
 
 func (f *fakeEngine) FolderTree() ([]yacreader.Folder, error)            { return f.folders, nil }
 func (f *fakeEngine) ComicsInFolder(id int64) ([]yacreader.Comic, error) { return f.comics[id], nil }
-func (f *fakeEngine) CoverPath(hash string) string                       { return "" } // never exists -> broken-image placeholder
+func (f *fakeEngine) CoverPath(hash string) string                       { return f.coverPaths[hash] }
 func (f *fakeEngine) SetRead(c yacreader.Comic, read bool) error {
 	f.setReadCalls = append(f.setReadCalls, setReadCall{hash: c.Hash, read: read})
 	return nil
@@ -57,6 +61,33 @@ func drainOne(t *testing.T, pending chan func()) {
 		fn()
 	case <-time.After(2 * time.Second):
 		t.Fatal("expected a dispatched UI update, got none within 2s")
+	}
+}
+
+// drainUntil repeatedly waits for and runs dispatched closures until
+// cond returns true, tolerating any number of unrelated ones along the
+// way. This is needed once a test's action can trigger refreshGrid(),
+// because that also drives widget.GridWrap's own internally-managed
+// tiles (not just whatever *tile a test manually constructs) -- and as
+// of coverLoader, populating one of *those* tiles can itself kick off a
+// background cover decode whose eventual dispatch lands in the same
+// pending channel, interleaved in no particular order with the one a
+// test is actually waiting for. Fails the test if cond never becomes
+// true within 2 seconds of dispatched updates.
+func drainUntil(t *testing.T, pending chan func(), cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for !cond() {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			t.Fatal("condition was not met within 2s of dispatched UI updates")
+		}
+		select {
+		case fn := <-pending:
+			fn()
+		case <-time.After(remaining):
+			t.Fatal("condition was not met within 2s of dispatched UI updates")
+		}
 	}
 }
 
@@ -153,13 +184,15 @@ func TestView_ContextMenuMarksRead(t *testing.T) {
 	}
 
 	v.setRead(*v.cachedItems[0].comic, true)
-	drainOne(t, pending) // setRead's checkpoint result
+	// drainUntil, not drainOne: setRead's own refreshGrid() also drives
+	// GridWrap's internally-managed tile for this comic, which (this
+	// engine having no configured cover file) kicks off its own
+	// background decode-and-fail dispatch -- drainOne could catch that
+	// one instead of setRead's actual checkpoint-result dispatch.
+	drainUntil(t, pending, func() bool { return v.comics[0].Read })
 
 	if len(engine.setReadCalls) != 1 || engine.setReadCalls[0] != (setReadCall{hash: "h1", read: true}) {
 		t.Errorf("setReadCalls = %+v, want one {h1 true}", engine.setReadCalls)
-	}
-	if !v.comics[0].Read {
-		t.Error("comics[0].Read = false, want true after setRead")
 	}
 }
 
@@ -359,9 +392,218 @@ func TestView_Refresh_RefetchesComicsInCurrentFolder(t *testing.T) {
 	engine.comics[1][0].CurrentPage = 12
 
 	v.Refresh()
+	// drainUntil, not drainOne: see TestView_ContextMenuMarksRead's
+	// comment -- Refresh()'s own refreshGrid() can likewise interleave
+	// an unrelated GridWrap-internal-tile cover dispatch ahead of the
+	// one this assertion is actually waiting for.
+	drainUntil(t, pending, func() bool { return v.cachedItems[0].comic.CurrentPage == 12 })
+}
+
+// paddingComics returns n throwaway comics, titled to sort before any
+// "Target ..." comic a test appends after them. widget.GridWrap creates
+// and populates a couple of its own internally-managed tiles as a side
+// effect of any refreshGrid() call -- even before the grid is ever
+// actually shown at a real size -- so a test that manually constructs
+// its own separate *tile and drives it through updateItem needs its
+// target comic placed at an index beyond that range, or it ends up
+// racing GridWrap's own tile for control of the same cache entry.
+// Empirically, indices 0-2 get touched; n=5 leaves a comfortable
+// margin.
+func paddingComics(n int) []yacreader.Comic {
+	comics := make([]yacreader.Comic, n)
+	for i := 0; i < n; i++ {
+		comics[i] = yacreader.Comic{ID: int64(100 + i), FolderID: 1, Hash: fmt.Sprintf("pad%d", i), Title: fmt.Sprintf("%d Pad", i), FileName: fmt.Sprintf("pad%d.cbz", i)}
+	}
+	return comics
+}
+
+// TestView_UpdateItem_ComicCover_ShowsPlaceholderThenLoadsAsync is the
+// regression test for the original performance bug this whole
+// coverLoader/coverCache pair exists to fix: populating a folder's grid
+// used to synchronously decode every visible tile's cover JPEG on the
+// UI goroutine, inside a single dispatched closure -- freezing the
+// whole window for as long as all of them combined took. updateItem
+// must now show the grey placeholder immediately (synchronously, no
+// blocking file I/O) and only receive the real decoded cover later, via
+// a background coverLoader dispatch.
+func TestView_UpdateItem_ComicCover_ShowsPlaceholderThenLoadsAsync(t *testing.T) {
+	_ = test.NewApp()
+	coverPath := writeTestCoverFile(t, 4, 5)
+	targetIdx := len(paddingComics(5))
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: append(paddingComics(5), yacreader.Comic{ID: 1, FolderID: 1, Hash: "target", Title: "Target Comic", FileName: "target.cbz"}),
+		},
+		coverPaths: map[string]string{"target": coverPath},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {})
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
 	drainOne(t, pending)
 
-	if v.cachedItems[0].comic.CurrentPage != 12 {
-		t.Fatalf("cachedItems[0].comic.CurrentPage = %d after Refresh(), want 12 (freshly reloaded)", v.cachedItems[0].comic.CurrentPage)
+	tl := v.createItem().(*tile)
+	v.updateItem(widget.GridWrapItemID(targetIdx), tl)
+
+	if tl.image.Image != coverPlaceholder {
+		t.Fatalf("updateItem() left image.Image = %v immediately, want the placeholder (the real cover decodes in the background)", tl.image.Image)
+	}
+
+	drainUntil(t, pending, func() bool { return tl.image.Image != coverPlaceholder })
+
+	if tl.image.Image == nil {
+		t.Fatal("image.Image is nil after the async decode dispatch")
+	}
+	if b := tl.image.Image.Bounds(); b.Dx() != 4 || b.Dy() != 5 {
+		t.Errorf("decoded cover bounds = %v, want 4x5 (the test fixture's size)", b)
+	}
+}
+
+// TestView_UpdateItem_ComicCover_CacheHitSkipsPlaceholder confirms a
+// second tile asking for an already-decoded hash gets the real cover
+// immediately, with no placeholder flash -- e.g. toggling "Unread
+// first" re-renders visible tiles, and covers already decoded
+// shouldn't redecode or flicker back to grey.
+func TestView_UpdateItem_ComicCover_CacheHitSkipsPlaceholder(t *testing.T) {
+	_ = test.NewApp()
+	coverPath := writeTestCoverFile(t, 4, 5)
+	targetIdx := len(paddingComics(5))
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: append(paddingComics(5), yacreader.Comic{ID: 1, FolderID: 1, Hash: "target", Title: "Target Comic", FileName: "target.cbz"}),
+		},
+		coverPaths: map[string]string{"target": coverPath},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {})
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	first := v.createItem().(*tile)
+	v.updateItem(widget.GridWrapItemID(targetIdx), first)
+	drainUntil(t, pending, func() bool { return first.image.Image != coverPlaceholder }) // warms the cache
+
+	second := v.createItem().(*tile)
+	v.updateItem(widget.GridWrapItemID(targetIdx), second)
+
+	if second.image.Image != first.image.Image {
+		t.Errorf("second tile's image.Image = %v, want the same already-decoded cover as the first tile", second.image.Image)
+	}
+}
+
+// TestView_UpdateItem_ComicCover_MissingFileShowsBrokenImageAsync
+// confirms a cover file that doesn't exist still resolves to the
+// broken-image icon -- just asynchronously, after the background decode
+// attempt fails, instead of synchronously as before.
+func TestView_UpdateItem_ComicCover_MissingFileShowsBrokenImageAsync(t *testing.T) {
+	_ = test.NewApp()
+	targetIdx := len(paddingComics(5))
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: append(paddingComics(5), yacreader.Comic{ID: 1, FolderID: 1, Hash: "target", Title: "Target Comic", FileName: "target.cbz"}),
+		},
+		coverPaths: map[string]string{"target": `Z:\does\not\exist.jpg`},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {})
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	tl := v.createItem().(*tile)
+	v.updateItem(widget.GridWrapItemID(targetIdx), tl)
+	drainUntil(t, pending, func() bool { return tl.image.Resource == theme.BrokenImageIcon() })
+}
+
+// TestView_UpdateItem_StaleCoverResult_DoesNotOverwriteRecycledTile is
+// the regression test for widget.GridWrap's tile-reuse behavior: it
+// reuses the same *tile instance for different items as the grid
+// scrolls (see gridwrap.go's item pool), so a cover decode requested
+// for one comic can still be in flight after that same tile object gets
+// reassigned to a different comic. That stale result must not land on
+// the tile's now-unrelated content.
+func TestView_UpdateItem_StaleCoverResult_DoesNotOverwriteRecycledTile(t *testing.T) {
+	_ = test.NewApp()
+	pad := len(paddingComics(5))
+	idxA, idxB := pad, pad+1
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: append(paddingComics(5),
+				yacreader.Comic{ID: 1, FolderID: 1, Hash: "targetA", Title: "Target A Comic", FileName: "a.cbz"},
+				yacreader.Comic{ID: 2, FolderID: 1, Hash: "targetB", Title: "Target B Comic", FileName: "b.cbz"},
+			),
+		},
+		coverPaths: map[string]string{"targetA": "path-a", "targetB": "path-b"},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {})
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	// A's decode blocks until release closes; B's resolves right away --
+	// lets the test deterministically observe B's real result land
+	// before A's now-stale one arrives, instead of racing two
+	// concurrently-dispatched closures against each other. This
+	// replaces v.covers outright (rather than mutating the existing
+	// loader's decode field) because the initial drains above, besides
+	// touching only the padding comics (see paddingComics' doc
+	// comment), can still leave one or two of *those* comics' own
+	// background decode goroutines in flight -- go test -race caught
+	// exactly this: writing v.covers.decode raced against such a
+	// goroutine's read of that same field on the shared loader.
+	// Swapping in a brand new coverLoader with decode set at
+	// construction, before any goroutine has a reference to it, has no
+	// such race.
+	release := make(chan struct{})
+	v.covers = newCoverLoader(coverCacheCapacity, coverWorkers)
+	v.covers.decode = func(path string) (image.Image, error) {
+		if path == "path-a" {
+			<-release
+		}
+		return fakeCoverImage(1), nil
+	}
+
+	tl := v.createItem().(*tile)
+	v.updateItem(widget.GridWrapItemID(idxA), tl) // kicks off A's decode on tl, blocked on release
+
+	v.updateItem(widget.GridWrapItemID(idxB), tl) // simulate GridWrap recycling tl onto B
+	if tl.coverHash != "targetB" {
+		t.Fatalf("tl.coverHash = %q after recycling onto B, want targetB", tl.coverHash)
+	}
+
+	drainUntil(t, pending, func() bool { return tl.image.Image != coverPlaceholder })
+	bImg := tl.image.Image
+
+	close(release)
+	// Nothing else can still be in flight at this point (the padding
+	// comics' own decodes were already flushed by the initial drains,
+	// and no other comic here was ever touched), so A's now-unblocked
+	// decode is the only dispatch left to arrive.
+	drainOne(t, pending) // A's now-stale dispatch; must be a no-op
+
+	if tl.image.Image != bImg {
+		t.Errorf("tl.image.Image changed after A's stale decode result arrived (was B's %v, now %v) -- coverHash guard should have dropped it", bImg, tl.image.Image)
 	}
 }
