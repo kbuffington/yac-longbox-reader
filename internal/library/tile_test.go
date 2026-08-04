@@ -6,6 +6,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/widget"
 )
 
 func TestTile_Tapped_InvokesCallback(t *testing.T) {
@@ -86,5 +87,27 @@ func TestTile_LongTitleActuallyWrapsToTwoLines(t *testing.T) {
 	textNodes := strings.Count(markup, "<text ")
 	if textNodes < 2 {
 		t.Errorf("rendered markup has %d <text> node(s) for a title that needs wrapping, want >= 2 (one per line):\n%s", textNodes, markup)
+	}
+}
+
+// TestTile_StatusLabelIsLowImportance confirms the status line ("Read" /
+// "Not read" / "Page N of M") uses widget.Label's built-in LowImportance
+// styling -- Fyne renders that as theme.ColorNameDisabled, a dimmer,
+// theme-aware color, rather than a hand-picked one that wouldn't adapt
+// to light/dark theme changes.
+func TestTile_StatusLabelIsLowImportance(t *testing.T) {
+	tl := newTile()
+	if tl.statusLabel.Importance != widget.LowImportance {
+		t.Errorf("statusLabel.Importance = %v, want widget.LowImportance", tl.statusLabel.Importance)
+	}
+}
+
+// TestTile_StatusLabelDoesNotWrap locks in that the status line never
+// wraps (it's always short: "Read", "Not read", or "Page N of M"), so
+// its box can be sized to exactly one line, unlike the title's.
+func TestTile_StatusLabelDoesNotWrap(t *testing.T) {
+	tl := newTile()
+	if tl.statusLabel.Wrapping != fyne.TextWrapOff {
+		t.Errorf("statusLabel.Wrapping = %v, want fyne.TextWrapOff", tl.statusLabel.Wrapping)
 	}
 }

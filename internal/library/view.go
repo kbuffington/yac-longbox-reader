@@ -1,6 +1,7 @@
 package library
 
 import (
+	"fmt"
 	"image/color"
 	"os"
 	"sort"
@@ -88,6 +89,23 @@ func comicSortKey(c yacreader.Comic) string {
 		return c.Title
 	}
 	return c.FileName
+}
+
+// statusText is a comic tile's status line: "Read" once marked read
+// (regardless of page position), "Not read" if it's never been opened,
+// or "Page N of M" for a comic opened but not (yet) marked read.
+// HasBeenOpened -- not CurrentPage == 0 -- distinguishes "never opened"
+// from "opened, currently on page 1": both have CurrentPage 0, but only
+// the former should say "Not read".
+func statusText(c yacreader.Comic) string {
+	switch {
+	case c.Read:
+		return "Read"
+	case !c.HasBeenOpened:
+		return "Not read"
+	default:
+		return fmt.Sprintf("Page %d of %d", c.CurrentPage+1, c.NumPages)
+	}
 }
 
 // View is the library-browsing screen.
@@ -205,6 +223,7 @@ func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
 		t.image.Resource = theme.FolderIcon()
 		t.image.File = ""
 		t.label.SetText(folder.Name)
+		t.statusLabel.SetText("")
 		t.onTapped = func() { v.openFolder(folder) }
 		t.onTappedSecondary = nil
 	} else {
@@ -216,17 +235,8 @@ func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
 			t.image.Resource = theme.BrokenImageIcon()
 			t.image.File = ""
 		}
-		// The design spec calls for "a small read-status badge in the
-		// corner"; a checkmark prefix on the label is a deliberate v1
-		// simplification of that (same information, no corner-overlay
-		// layout code to get right without being able to see it
-		// rendered) -- revisit for visual polish once this can actually
-		// be seen running.
-		title := comicSortKey(c)
-		if c.Read {
-			title = "✓ " + title
-		}
-		t.label.SetText(title)
+		t.label.SetText(comicSortKey(c))
+		t.statusLabel.SetText(statusText(c))
 		t.onTapped = func() { v.onOpenComic(c) }
 		t.onTappedSecondary = func(e *fyne.PointEvent) { v.showComicMenu(c, e) }
 	}

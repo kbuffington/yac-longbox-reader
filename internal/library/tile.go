@@ -33,9 +33,10 @@ const (
 // every cell in the grid to fit whatever the single longest title needs.
 const tileLabelLines = 2
 
-// tile is one grid cell: an image (folder icon or cover) plus a label
-// underneath, responding to primary taps (open) and secondary taps
-// (context menu). image/label are named fields set directly rather than
+// tile is one grid cell: an image (folder icon or cover), a title label,
+// and a status label underneath ("Read" / "Not read" / "Page N of M"),
+// responding to primary taps (open) and secondary taps (context menu).
+// image/label/statusLabel are named fields set directly rather than
 // reached into via a generic content container's Objects slice, since
 // container layouts don't guarantee a stable Objects ordering to index
 // into blindly. content is built once in newTile (not per CreateRenderer
@@ -45,6 +46,7 @@ type tile struct {
 	widget.BaseWidget
 	image             *canvas.Image
 	label             *widget.Label
+	statusLabel       *widget.Label
 	content           fyne.CanvasObject
 	onTapped          func()
 	onTappedSecondary func(*fyne.PointEvent)
@@ -58,15 +60,21 @@ func newTile() *tile {
 	label := widget.NewLabel("")
 	label.Wrapping = fyne.TextWrapWord
 	label.Truncation = fyne.TextTruncateEllipsis
-	
+
+	statusLabel := widget.NewLabel("")
+	statusLabel.Importance = widget.LowImportance
+
 	lineHeight := fyne.MeasureText("Ag", theme.TextSize(), fyne.TextStyle{}).Height
-	labelHeight := lineHeight*tileLabelLines + theme.InnerPadding()*2
-	labelBox := container.NewGridWrap(fyne.NewSize(tileImageWidth, labelHeight), label)
+	titleHeight := lineHeight*tileLabelLines + theme.InnerPadding()*2
+	statusHeight := lineHeight + theme.InnerPadding()*2
+	titleBox := container.NewGridWrap(fyne.NewSize(tileImageWidth, titleHeight), label)
+	statusBox := container.NewGridWrap(fyne.NewSize(tileImageWidth, statusHeight), statusLabel)
+	labelBox := container.NewVBox(titleBox, statusBox)
 
 	border := container.NewBorder(nil, labelBox, nil, nil, img)
 	padded := container.New(layout.NewCustomPaddedLayout(tilePadding, tilePadding, tilePadding, tilePadding), border)
 
-	t := &tile{image: img, label: label, content: padded}
+	t := &tile{image: img, label: label, statusLabel: statusLabel, content: padded}
 	t.ExtendBaseWidget(t)
 	return t
 }

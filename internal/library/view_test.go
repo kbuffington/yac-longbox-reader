@@ -276,6 +276,50 @@ func TestView_TappingComicTile_InvokesOnOpenComic(t *testing.T) {
 	}
 }
 
+func TestView_UpdateItem_SetsStatusLabelText(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {
+				{ID: 1, FolderID: 1, Hash: "h1", Title: "Read Comic", FileName: "a.cbz", Read: true},
+				{ID: 2, FolderID: 1, Hash: "h2", Title: "Unopened Comic", FileName: "b.cbz", Read: false, HasBeenOpened: false},
+				{ID: 3, FolderID: 1, Hash: "h3", Title: "In Progress Comic", FileName: "c.cbz", Read: false, HasBeenOpened: true, CurrentPage: 11, NumPages: 23},
+			},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {})
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	if len(v.cachedItems) != 3 {
+		t.Fatalf("len(cachedItems) = %d, want 3", len(v.cachedItems))
+	}
+
+	wantStatus := map[string]string{
+		"h1": "Read",
+		"h2": "Not read",
+		"h3": "Page 12 of 23",
+	}
+	for i, item := range v.cachedItems {
+		tl := v.createItem().(*tile)
+		v.updateItem(widget.GridWrapItemID(i), tl)
+		want := wantStatus[item.comic.Hash]
+		if tl.statusLabel.Text != want {
+			t.Errorf("cachedItems[%d] (hash %s) statusLabel.Text = %q, want %q", i, item.comic.Hash, tl.statusLabel.Text, want)
+		}
+		if tl.label.Text != item.comic.Title {
+			t.Errorf("cachedItems[%d] label.Text = %q, want %q (no checkmark prefix)", i, tl.label.Text, item.comic.Title)
+		}
+	}
+}
+
 // TestView_Refresh_RefetchesComicsInCurrentFolder is the regression test
 // for a real bug: after returning from the Reader (main.go's
 // backToLibrary swaps window content back to the same, never-refreshed
