@@ -1,6 +1,7 @@
 package library
 
 import (
+	"image/color"
 	"os"
 	"sort"
 
@@ -14,6 +15,23 @@ import (
 	"longbox-reader/engine/yacreader"
 	"longbox-reader/internal/engineworker"
 )
+
+// noShadowTheme suppresses GridWrap's built-in scroll-edge "more content"
+// shadow. That shadow is sized to the grid widget's own width, which is
+// narrower than the window once the grid is padded, so it visibly stops
+// short of the window's true edges. Delegates every other color (and all
+// fonts/icons/sizes, via the embedded Theme) unchanged, so nothing else
+// in the app is affected.
+type noShadowTheme struct {
+	fyne.Theme
+}
+
+func (n noShadowTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) color.Color {
+	if name == theme.ColorNameShadow {
+		return color.Transparent
+	}
+	return n.Theme.Color(name, variant)
+}
 
 // Engine is the subset of *enginestate.State the Library view needs.
 // Declared here rather than importing enginestate directly, so this
@@ -30,6 +48,8 @@ type gridItem struct {
 	folder *Node
 	comic  *yacreader.Comic
 }
+
+const gridPadding = 15
 
 // buildItems returns the current folder's (path's last entry) child
 // folders followed by its comics, folders alphabetical by name, comics
@@ -96,6 +116,7 @@ type View struct {
 
 	breadcrumbRow *fyne.Container
 	grid          *widget.GridWrap
+	gridContainer *fyne.Container
 	container     *fyne.Container
 }
 
@@ -127,11 +148,12 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, onSetti
 
 	v.breadcrumbRow = container.NewHBox()
 	v.grid = widget.NewGridWrap(v.itemCount, v.createItem, v.updateItem)
+	v.gridContainer = container.New(layout.NewCustomPaddedLayout(0, 0, gridPadding, 0), container.NewThemeOverride(v.grid, noShadowTheme{theme.DefaultTheme()}))
 
 	v.container = container.NewBorder(
 		container.NewVBox(v.breadcrumbRow, toolbar),
 		nil, nil, nil,
-		v.grid,
+		v.gridContainer,
 	)
 
 	v.refreshTree()
