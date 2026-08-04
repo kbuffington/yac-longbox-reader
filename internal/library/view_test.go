@@ -1,0 +1,164 @@
+package library
+
+import (
+	"testing"
+	"time"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/widget"
+
+	"longbox-reader/engine/yacreader"
+	"longbox-reader/internal/engineworker"
+)
+
+type fakeEngine struct {
+	folders      []yacreader.Folder
+	comics       map[int64][]yacreader.Comic
+	setReadCalls []setReadCall
+}
+
+type setReadCall struct {
+	hash string
+	read bool
+}
+
+func (f *fakeEngine) FolderTree() ([]yacreader.Folder, error)            { return f.folders, nil }
+func (f *fakeEngine) ComicsInFolder(id int64) ([]yacreader.Comic, error) { return f.comics[id], nil }
+func (f *fakeEngine) CoverPath(hash string) string                       { return "" } // never exists -> broken-image placeholder
+func (f *fakeEngine) SetRead(c yacreader.Comic, read bool) error {
+	f.setReadCalls = append(f.setReadCalls, setReadCall{hash: c.Hash, read: read})
+	return nil
+}
+
+// newTestView builds a View wired to a channel-based dispatch instead of
+// the real fyne.Do: View's production code calls dispatch from inside
+// engineworker.Worker's background goroutine (correct against the real
+// Fyne driver, which marshals fyne.Do onto the main thread from any
+// goroutine) -- but Fyne's test driver does not do that marshaling, and
+// calling it cross-goroutine there races against the test's own goroutine
+// touching Fyne's internal caches. Routing dispatch through a channel and
+// running the received closure on drainOne's caller (the test's own
+// goroutine, every time) keeps all Fyne widget work on a single goroutine
+// in tests, sidestepping that limitation entirely.
+func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func()) (*View, chan func()) {
+	pending := make(chan func(), 8)
+	v := newView(win, worker, state, onSettings, func(fn func()) { pending <- fn })
+	return v, pending
+}
+
+// drainOne waits for one dispatched closure and runs it on the calling
+// (test) goroutine, then returns. Fails the test if none arrives within
+// 2 seconds.
+func drainOne(t *testing.T, pending chan func()) {
+	t.Helper()
+	select {
+	case fn := <-pending:
+		fn()
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected a dispatched UI update, got none within 2s")
+	}
+}
+
+func TestBuildItems_FoldersFirstThenAlphabeticalComics(t *testing.T) {
+	path := []*Node{{Folder: yacreader.Folder{ID: 1, Name: "root"}, Children: []*Node{
+		{Folder: yacreader.Folder{ID: 2, Name: "Saga"}},
+	}}}
+	comics := []yacreader.Comic{
+		{Hash: "h1", Title: "B Comic"},
+		{Hash: "h2", Title: "A Comic"},
+	}
+	items := buildItems(path, comics, false)
+	if len(items) != 3 {
+		t.Fatalf("len(items) = %d, want 3", len(items))
+	}
+	if items[0].folder == nil || items[0].folder.Name != "Saga" {
+		t.Errorf("items[0] = %+v, want the Saga folder first", items[0])
+	}
+	if items[1].comic == nil || items[1].comic.Title != "A Comic" {
+		t.Errorf("items[1] = %+v, want A Comic", items[1])
+	}
+	if items[2].comic == nil || items[2].comic.Title != "B Comic" {
+		t.Errorf("items[2] = %+v, want B Comic", items[2])
+	}
+}
+
+func TestBuildItems_UnreadFirst(t *testing.T) {
+	path := []*Node{{Folder: yacreader.Folder{ID: 1, Name: "root"}}}
+	comics := []yacreader.Comic{
+		{Hash: "h1", Title: "A Comic", Read: true},
+		{Hash: "h2", Title: "Z Comic", Read: false},
+	}
+	items := buildItems(path, comics, true)
+	if len(items) != 2 {
+		t.Fatalf("len(items) = %d, want 2", len(items))
+	}
+	if items[0].comic == nil || items[0].comic.Hash != "h2" {
+		t.Errorf("items[0] = %+v, want the unread comic (h2) first", items[0])
+	}
+}
+
+func TestView_RendersFoldersThenComics(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "Saga", Path: "/Saga"},
+		},
+		comics: map[int64][]yacreader.Comic{
+			1: {
+				{ID: 1, FolderID: 1, Hash: "h1", Title: "B Comic", FileName: "b.cbz"},
+				{ID: 2, FolderID: 1, Hash: "h2", Title: "A Comic", FileName: "a.cbz"},
+			},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {})
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending) // 1/2: folder tree load, which kicks off the comics load
+	drainOne(t, pending) // 2/2: comics load, which actually populates cachedItems
+
+	if len(v.cachedItems) != 3 { // 1 subfolder + 2 comics
+		t.Fatalf("len(cachedItems) = %d, want 3", len(v.cachedItems))
+	}
+	if v.cachedItems[0].folder == nil || v.cachedItems[0].folder.Name != "Saga" {
+		t.Errorf("cachedItems[0] = %+v, want the Saga folder first", v.cachedItems[0])
+	}
+}
+
+func TestView_ContextMenuMarksRead(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {{ID: 1, FolderID: 1, Hash: "h1", Title: "A Comic", FileName: "a.cbz", Read: false}},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {})
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending) // 1/2: folder tree load, which kicks off the comics load
+	drainOne(t, pending) // 2/2: comics load, which actually populates cachedItems
+
+	if len(v.cachedItems) != 1 {
+		t.Fatalf("len(cachedItems) = %d, want 1", len(v.cachedItems))
+	}
+
+	v.setRead(*v.cachedItems[0].comic, true)
+	drainOne(t, pending) // setRead's checkpoint result
+
+	if len(engine.setReadCalls) != 1 || engine.setReadCalls[0] != (setReadCall{hash: "h1", read: true}) {
+		t.Errorf("setReadCalls = %+v, want one {h1 true}", engine.setReadCalls)
+	}
+	if !v.comics[0].Read {
+		t.Error("comics[0].Read = false, want true after setRead")
+	}
+}

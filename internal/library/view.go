@@ -1,0 +1,296 @@
+package library
+
+import (
+	"os"
+	"sort"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/layout"
+	"fyne.io/fyne/v2/theme"
+	"fyne.io/fyne/v2/widget"
+
+	"longbox-reader/engine/yacreader"
+	"longbox-reader/internal/engineworker"
+)
+
+// Engine is the subset of *enginestate.State the Library view needs.
+// Declared here rather than importing enginestate directly, so this
+// package doesn't need to know how its caller opens/holds Engine handles
+// -- only that these four calls exist. Satisfied by *enginestate.State.
+type Engine interface {
+	FolderTree() ([]yacreader.Folder, error)
+	ComicsInFolder(folderID int64) ([]yacreader.Comic, error)
+	CoverPath(hash string) string
+	SetRead(c yacreader.Comic, read bool) error
+}
+
+type gridItem struct {
+	folder *Node
+	comic  *yacreader.Comic
+}
+
+// buildItems returns the current folder's (path's last entry) child
+// folders followed by its comics, folders alphabetical by name, comics
+// either alphabetical by title (falling back to file name if title is
+// empty) or, if unreadFirst is set, unread comics first and alphabetical
+// within each group.
+func buildItems(path []*Node, comics []yacreader.Comic, unreadFirst bool) []gridItem {
+	if len(path) == 0 {
+		return nil
+	}
+	current := path[len(path)-1]
+
+	children := append([]*Node(nil), current.Children...)
+	sort.Slice(children, func(i, j int) bool { return children[i].Name < children[j].Name })
+
+	sorted := append([]yacreader.Comic(nil), comics...)
+	sort.Slice(sorted, func(i, j int) bool {
+		if unreadFirst && sorted[i].Read != sorted[j].Read {
+			return !sorted[i].Read
+		}
+		return comicSortKey(sorted[i]) < comicSortKey(sorted[j])
+	})
+
+	items := make([]gridItem, 0, len(children)+len(sorted))
+	for _, c := range children {
+		items = append(items, gridItem{folder: c})
+	}
+	for i := range sorted {
+		items = append(items, gridItem{comic: &sorted[i]})
+	}
+	return items
+}
+
+func comicSortKey(c yacreader.Comic) string {
+	if c.Title != "" {
+		return c.Title
+	}
+	return c.FileName
+}
+
+// View is the library-browsing screen.
+type View struct {
+	worker *engineworker.Worker
+	state  Engine
+	win    fyne.Window
+
+	// dispatch marshals a closure that touches Fyne widgets onto the
+	// correct goroutine. Set to fyne.Do by New -- fyne.Do is documented
+	// as safe to call from any goroutine, which is exactly why it's used
+	// here rather than requiring every worker callback to hop back
+	// through some other channel itself. Tests override this field
+	// directly (this file's tests live in package library) to route
+	// through a channel instead, since Fyne's headless test driver -
+	// unlike the real desktop driver - does not marshal fyne.Do calls
+	// made from a background goroutine, and calling it that way in a
+	// test races against the test's own goroutine.
+	dispatch func(func())
+
+	root        *Node
+	path        []*Node
+	comics      []yacreader.Comic
+	unreadFirst bool
+	cachedItems []gridItem
+
+	breadcrumbRow *fyne.Container
+	grid          *widget.GridWrap
+	container     *fyne.Container
+}
+
+// New builds a Library view and immediately starts loading the folder
+// tree (see refreshTree) -- the grid is empty until that async load
+// completes. onSettings is called when the settings gear is tapped (the
+// caller wires this to firstrun.PickLibrary).
+func New(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func()) *View {
+	return newView(win, worker, state, onSettings, fyne.Do)
+}
+
+// newView is New's real constructor, taking dispatch explicitly so tests
+// can install their channel-based dispatch (see view_test.go) *before*
+// refreshTree ever runs -- not after New returns. Setting v.dispatch only
+// after New(...) kicked off refreshTree's worker.Submit would race: the
+// worker goroutine can read v.dispatch to invoke a callback before the
+// caller's next line overwrites it (confirmed directly: go test -race
+// flagged exactly this when the field was mutated post-construction
+// instead).
+func newView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), dispatch func(func())) *View {
+	v := &View{worker: worker, state: state, win: win, dispatch: dispatch}
+
+	unreadCheck := widget.NewCheck("Unread first", func(checked bool) {
+		v.unreadFirst = checked
+		v.refreshGrid()
+	})
+	settingsBtn := widget.NewButtonWithIcon("", theme.SettingsIcon(), onSettings)
+	toolbar := container.NewHBox(unreadCheck, layout.NewSpacer(), settingsBtn)
+
+	v.breadcrumbRow = container.NewHBox()
+	v.grid = widget.NewGridWrap(v.itemCount, v.createItem, v.updateItem)
+
+	v.container = container.NewBorder(
+		container.NewVBox(v.breadcrumbRow, toolbar),
+		nil, nil, nil,
+		v.grid,
+	)
+
+	v.refreshTree()
+	return v
+}
+
+// CanvasObject returns the view's root canvas object, ready to set as a
+// window's content.
+func (v *View) CanvasObject() fyne.CanvasObject {
+	return v.container
+}
+
+func (v *View) itemCount() int { return len(v.cachedItems) }
+
+func (v *View) createItem() fyne.CanvasObject {
+	return newTile()
+}
+
+func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
+	t := obj.(*tile)
+	item := v.cachedItems[id]
+
+	if item.folder != nil {
+		folder := item.folder
+		t.image.Resource = theme.FolderIcon()
+		t.image.File = ""
+		t.label.SetText(folder.Name)
+		t.onTapped = func() { v.openFolder(folder) }
+		t.onTappedSecondary = nil
+	} else {
+		c := *item.comic
+		if cover := v.state.CoverPath(c.Hash); fileExists(cover) {
+			t.image.File = cover
+			t.image.Resource = nil
+		} else {
+			t.image.Resource = theme.BrokenImageIcon()
+			t.image.File = ""
+		}
+		// The design spec calls for "a small read-status badge in the
+		// corner"; a checkmark prefix on the label is a deliberate v1
+		// simplification of that (same information, no corner-overlay
+		// layout code to get right without being able to see it
+		// rendered) -- revisit for visual polish once this can actually
+		// be seen running.
+		title := comicSortKey(c)
+		if c.Read {
+			title = "✓ " + title
+		}
+		t.label.SetText(title)
+		t.onTapped = nil // opening a comic is plan 3's scope, not this one
+		t.onTappedSecondary = func(e *fyne.PointEvent) { v.showComicMenu(c, e) }
+	}
+	t.image.Refresh()
+	t.Refresh()
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+func (v *View) refreshTree() {
+	v.worker.Submit(func() (any, error) {
+		folders, err := v.state.FolderTree()
+		if err != nil {
+			return nil, err
+		}
+		return BuildTree(folders)
+	}, func(result any, err error) {
+		v.dispatch(func() {
+			if err != nil {
+				dialog.ShowError(err, v.win)
+				return
+			}
+			root := result.(*Node)
+			v.root = root
+			v.path = []*Node{root}
+			v.refreshComicsAndGrid()
+		})
+	})
+}
+
+func (v *View) openFolder(n *Node) {
+	v.path = append(v.path, n)
+	v.refreshComicsAndGrid()
+}
+
+func (v *View) openBreadcrumb(index int) {
+	v.path = v.path[:index+1]
+	v.refreshComicsAndGrid()
+}
+
+func (v *View) refreshComicsAndGrid() {
+	current := v.path[len(v.path)-1]
+	v.worker.Submit(func() (any, error) {
+		return v.state.ComicsInFolder(current.ID)
+	}, func(result any, err error) {
+		v.dispatch(func() {
+			if err != nil {
+				dialog.ShowError(err, v.win)
+				return
+			}
+			v.comics = result.([]yacreader.Comic)
+			v.refreshGrid()
+			v.refreshBreadcrumb()
+		})
+	})
+}
+
+func (v *View) refreshGrid() {
+	v.cachedItems = buildItems(v.path, v.comics, v.unreadFirst)
+	v.grid.Refresh()
+}
+
+func (v *View) refreshBreadcrumb() {
+	v.breadcrumbRow.RemoveAll()
+	for i, n := range v.path {
+		idx := i
+		label := n.Name
+		if i == 0 {
+			label = "Library"
+		}
+		btn := widget.NewButton(label, func() { v.openBreadcrumb(idx) })
+		btn.Importance = widget.LowImportance
+		v.breadcrumbRow.Add(btn)
+		if i < len(v.path)-1 {
+			v.breadcrumbRow.Add(widget.NewLabel(">"))
+		}
+	}
+	v.breadcrumbRow.Refresh()
+}
+
+func (v *View) showComicMenu(c yacreader.Comic, e *fyne.PointEvent) {
+	label := "Mark read"
+	newRead := true
+	if c.Read {
+		label = "Mark unread"
+		newRead = false
+	}
+	menu := fyne.NewMenu("", fyne.NewMenuItem(label, func() { v.setRead(c, newRead) }))
+	widget.NewPopUpMenu(menu, v.win.Canvas()).ShowAtPosition(e.AbsolutePosition)
+}
+
+func (v *View) setRead(c yacreader.Comic, read bool) {
+	v.worker.Submit(func() (any, error) {
+		return nil, v.state.SetRead(c, read)
+	}, func(_ any, err error) {
+		v.dispatch(func() {
+			if err != nil {
+				dialog.ShowError(err, v.win)
+				return
+			}
+			for i := range v.comics {
+				if v.comics[i].Hash == c.Hash {
+					v.comics[i].Read = read
+					break
+				}
+			}
+			v.refreshGrid()
+		})
+	})
+}
