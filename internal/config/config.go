@@ -12,14 +12,22 @@ import (
 
 // Config is this app's local settings: the configured .yacreaderlibrary
 // directory path (not the library.ydb file path, and not its parent) and
-// the last window size. No window *position* field -- Fyne's standard
-// desktop API doesn't expose a reliable cross-platform way to get/set
-// window position, only size, so persisting one wouldn't be usable.
+// the last window size/maximize state. No window *position* field --
+// Fyne's standard desktop API doesn't expose a reliable cross-platform
+// way to get/set window position, only size, so persisting one wouldn't
+// be usable. WindowMaximized is set only where a native implementation
+// exists to detect/restore real OS-level maximize (currently Windows
+// only -- see cmd/longbox-reader/windowplacement_windows.go); elsewhere
+// it just stays false, which is a harmless no-op on startup.
+// WindowWidth/WindowHeight always store the *normal* (non-maximized)
+// size regardless of WindowMaximized, so the OS's own "Restore" title
+// bar button has a real, correct size to return to.
 type Config struct {
-	LibraryDir     string `json:"libraryDir"`
-	WindowWidth    int    `json:"windowWidth,omitempty"`
-	WindowHeight   int    `json:"windowHeight,omitempty"`
-	LastFolderPath string `json:"lastFolderPath,omitempty"`
+	LibraryDir      string `json:"libraryDir"`
+	WindowWidth     int    `json:"windowWidth,omitempty"`
+	WindowHeight    int    `json:"windowHeight,omitempty"`
+	WindowMaximized bool   `json:"windowMaximized,omitempty"`
+	LastFolderPath  string `json:"lastFolderPath,omitempty"`
 }
 
 // Path returns this app's config file path in the OS user-config

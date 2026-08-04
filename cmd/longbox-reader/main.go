@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
@@ -131,17 +132,17 @@ func main() {
 	}
 
 	win.SetOnClosed(func() {
-		// Skip recording the size while fullscreen (the Reader's F
-		// toggle) -- otherwise closing fullscreen persists those
-		// dimensions as the normal windowed size, so the next launch
-		// (now windowed, title bar and all) opens oversized instead of
-		// at whatever size the user actually had before going
-		// fullscreen. Fyne has no cross-platform way to detect OS-level
-		// maximize, so this only guards against our own FullScreen().
+		// Skip recording anything while fullscreen (the Reader's F
+		// toggle) -- there's no visible close button in that state, but
+		// Alt+F4 (or similar) can still trigger this, and closing while
+		// genuinely fullscreen would otherwise persist full-monitor
+		// dimensions as the normal windowed size. This is a separate,
+		// unrelated window state from OS-level maximize, handled below.
 		if !win.FullScreen() {
-			size := win.Canvas().Size()
-			a.cfg.WindowWidth = int(size.Width)
-			a.cfg.WindowHeight = int(size.Height)
+			w, h, maximized := windowSizeAndMaximized(win)
+			a.cfg.WindowWidth = w
+			a.cfg.WindowHeight = h
+			a.cfg.WindowMaximized = maximized
 		}
 		config.Save(a.configPath, a.cfg)
 		a.worker.Close()
@@ -150,11 +151,70 @@ func main() {
 		}
 	})
 
+	// Show (and, if remembered, maximize) the window before loading any
+	// library content -- opening a folder with a lot of comics can keep
+	// the main thread busy for a second or more dispatching cover-image
+	// UI updates (fyne.Do calls from the worker's async grid load), and
+	// if the maximize hasn't been fully applied before that starts, its
+	// visual effect visibly lags behind: the window opens at its normal
+	// size, sits there while the grid populates, then jumps to maximized
+	// only once that backlog clears. Doing the maximize first, and
+	// synchronously on this goroutine rather than a spawned one, avoids
+	// both problems: restoreMaximized calls the native ShowWindow API
+	// against a window GLFW owns on this same OS thread (calling it
+	// cross-thread risks the OS deferring its effect regardless of
+	// timing), and finishes before openLibrary/pickLibrary ever submits
+	// the first bit of async content-loading work.
+	win.Show()
+	if cfg.WindowMaximized {
+		// win.Resize above already set the window to its remembered
+		// normal (non-maximized) size; maximizing it now, on top of
+		// that, is what makes the OS record that size as what the title
+		// bar's Restore button should return to.
+		restoreMaximized()
+	}
+
 	if cfg.LibraryDir != "" {
 		a.openLibrary(cfg.LibraryDir)
 	} else {
 		a.pickLibrary()
 	}
 
-	win.ShowAndRun()
+	fyneApp.Run()
+}
+
+// windowSizeAndMaximized returns the size to persist -- preferring the
+// OS's own remembered normal/restored size (via a native lookup, see
+// nativeWindowHandle in windowplacement.go) over win.Canvas().Size(),
+// since only the native lookup can tell the two apart from a window
+// that's currently OS-maximized -- and whether it's currently maximized.
+// Falls back to win.Canvas().Size() and maximized=false wherever no
+// native implementation exists (e.g. non-Windows).
+func windowSizeAndMaximized(win fyne.Window) (width, height int, maximized bool) {
+	if handle, ok := findOwnWindow(); ok {
+		if w, h, ok := normalSize(handle); ok {
+			return w, h, windowIsMaximized(handle)
+		}
+	}
+	size := win.Canvas().Size()
+	return int(size.Width), int(size.Height), false
+}
+
+// restoreMaximized polls briefly, synchronously on the calling
+// goroutine, for this process's native window handle to exist -- there's
+// a small race between win.Show() returning and the underlying OS
+// window actually being created -- then maximizes it. Deliberately not
+// spawned as its own goroutine: ShowWindow is a native call against a
+// window owned by this thread, and calling it cross-thread risks the OS
+// deferring its effect (see main's call site for the fuller reasoning).
+// Best-effort: if the handle never turns up, the window just stays at
+// whatever size win.Resize already set it to.
+func restoreMaximized() {
+	for i := 0; i < 20; i++ {
+		if handle, ok := findOwnWindow(); ok {
+			maximizeWindow(handle)
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 }
