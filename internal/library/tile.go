@@ -104,11 +104,20 @@ func newTile() *tile {
 	statusHeight := lineHeight + theme.InnerPadding()
 	titleBox := container.NewGridWrap(fyne.NewSize(tileImageWidth, titleHeight), label)
 	statusBox := container.NewGridWrap(fyne.NewSize(tileImageWidth, statusHeight), mutedStatus)
-	// 0 gap: each box already reserves its own InnerPadding inset (see
-	// titleHeight/statusHeight above), so a default VBox's extra
-	// theme.Padding() gap on top of that read as a lot of dead space
-	// between the title and status text.
-	labelBox := container.New(layout.NewCustomPaddedVBoxLayout(0), titleBox, statusBox)
+	// A negative gap, not 0: widget.Label's own RichText renderer insets
+	// its text by theme.InnerPadding() on every side regardless of the
+	// box size it's given (confirmed by inspecting rendered text
+	// position, not just MinSize) -- so even at 0 VBox gap, the title's
+	// own bottom inset plus the status label's own top inset still
+	// leaves 2*InnerPadding() of dead space between the title's last
+	// line and the status text, which reads as a much bigger gap than
+	// "0 gap" suggests. A 2-line title's last line never sits closer
+	// than exactly that 2*InnerPadding() to titleBox's bottom edge
+	// (also confirmed by measurement), so pulling statusBox up by
+	// slightly less than that closes most of the gap without the two
+	// ever touching, for a title of any length.
+	titleStatusGap := -(theme.InnerPadding() * 1.5)
+	labelBox := container.New(layout.NewCustomPaddedVBoxLayout(titleStatusGap), titleBox, statusBox)
 
 	border := container.NewBorder(nil, labelBox, nil, nil, img)
 	padded := container.New(layout.NewCustomPaddedLayout(tilePadding, tilePadding, tilePadding, tilePadding), border)
