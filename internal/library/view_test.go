@@ -41,9 +41,9 @@ func (f *fakeEngine) SetRead(c yacreader.Comic, read bool) error {
 // running the received closure on drainOne's caller (the test's own
 // goroutine, every time) keeps all Fyne widget work on a single goroutine
 // in tests, sidestepping that limitation entirely.
-func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func()) (*View, chan func()) {
+func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), initialFolderPath string, onFolderChanged func(string)) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, onSettings, func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, onSettings, initialFolderPath, onFolderChanged, func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -116,7 +116,7 @@ func TestView_RendersFoldersThenComics(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {})
+	v, pending := newTestView(win, worker, engine, func() {}, "", func(string) {})
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending) // 1/2: folder tree load, which kicks off the comics load
@@ -142,7 +142,7 @@ func TestView_ContextMenuMarksRead(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {})
+	v, pending := newTestView(win, worker, engine, func() {}, "", func(string) {})
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending) // 1/2: folder tree load, which kicks off the comics load
@@ -160,5 +160,86 @@ func TestView_ContextMenuMarksRead(t *testing.T) {
 	}
 	if !v.comics[0].Read {
 		t.Error("comics[0].Read = false, want true after setRead")
+	}
+}
+
+func TestView_InitialFolderPath_ResolvesToSavedFolder(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "Saga", Path: "/Saga"},
+		},
+		comics: map[int64][]yacreader.Comic{
+			1: {{ID: 1, FolderID: 1, Hash: "h1", Title: "Root Comic", FileName: "root.cbz"}},
+			2: {{ID: 2, FolderID: 2, Hash: "h2", Title: "Saga Comic", FileName: "saga.cbz"}},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, "/Saga", func(string) {})
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending) // 1/2: folder tree load, which resolves initialFolderPath and kicks off the comics load
+	drainOne(t, pending) // 2/2: comics load, which actually populates cachedItems
+
+	if len(v.path) != 2 || v.path[1].Name != "Saga" {
+		t.Fatalf("v.path = %+v, want [root Saga]", v.path)
+	}
+	if len(v.cachedItems) != 1 || v.cachedItems[0].comic == nil || v.cachedItems[0].comic.Title != "Saga Comic" {
+		t.Fatalf("cachedItems = %+v, want the Saga folder's one comic", v.cachedItems)
+	}
+}
+
+func TestView_InitialFolderPath_UnknownFolder_FallsBackToRoot(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {{ID: 1, FolderID: 1, Hash: "h1", Title: "Root Comic", FileName: "root.cbz"}},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, "/deleted-folder", func(string) {})
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	if len(v.path) != 1 || v.path[0].Name != "root" {
+		t.Fatalf("v.path = %+v, want just [root] (fallback)", v.path)
+	}
+}
+
+func TestView_OpenFolder_NotifiesFolderChanged(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "Saga", Path: "/Saga"},
+		},
+		comics: map[int64][]yacreader.Comic{},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	var notified []string
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, "", func(p string) { notified = append(notified, p) })
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending) // folder tree load -- also fires the initial notify (root, since initialFolderPath is "")
+	drainOne(t, pending) // comics load
+
+	v.openFolder(v.root.Children[0])
+	drainOne(t, pending) // the comics load kicked off by openFolder
+
+	if len(notified) != 2 || notified[0] != "/" || notified[1] != "/Saga" {
+		t.Fatalf("notified = %v, want [\"/\" \"/Saga\"] (initial root, then Saga)", notified)
 	}
 }
