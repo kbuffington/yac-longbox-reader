@@ -3,9 +3,11 @@
 package comic
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"longbox-reader/engine/archive"
 	"longbox-reader/engine/cache"
@@ -16,6 +18,9 @@ import (
 const (
 	lookahead  = 3
 	lookbehind = 2
+
+	checkpointRetries    = 2
+	checkpointRetryDelay = 250 * time.Millisecond
 )
 
 // Session represents one open comic: its pages, current position, and
@@ -91,6 +96,49 @@ func Open(path, hash string, yacCurrentPage int, yacRead bool, store *progress.S
 	return s, nil
 }
 
+// Checkpoint pushes hash's current local progress to library.ydb via
+// writer, and on success marks it synced. writer may be nil, meaning this
+// session has no library.ydb to sync with (e.g. Open's caller passed no
+// library path, or an archive-only enginecli invocation) -- Checkpoint is
+// then a silent no-op, not an error. Exported so a caller that already
+// wrote local progress without an open Session (e.g. a UI's grid
+// context-menu read/unread toggle, which writes via progress.Store.SetRead
+// directly to avoid opening the archive) can push the same way Close/
+// MarkRead/MarkUnread do internally. Retries a bounded number of times on
+// lock contention (errors.Is(err, yacreader.ErrLibraryBusy)) -- any other
+// failure (e.g. ErrComicNotFound) is not retried.
+func Checkpoint(store *progress.Store, writer *yacreader.Writer, hash string) error {
+	if writer == nil {
+		return nil
+	}
+	rec, ok, err := store.Get(hash)
+	if err != nil {
+		return fmt.Errorf("checkpoint %q: get local progress: %w", hash, err)
+	}
+	if !ok {
+		return nil
+	}
+
+	var writeErr error
+	for attempt := 0; attempt <= checkpointRetries; attempt++ {
+		if attempt > 0 {
+			time.Sleep(checkpointRetryDelay)
+		}
+		writeErr = writer.WriteProgress(hash, rec.CurrentPage, rec.Read)
+		if writeErr == nil || !errors.Is(writeErr, yacreader.ErrLibraryBusy) {
+			break
+		}
+	}
+	if writeErr != nil {
+		return fmt.Errorf("checkpoint %q: write progress: %w", hash, writeErr)
+	}
+
+	if err := store.SetSynced(hash, rec.CurrentPage, rec.Read); err != nil {
+		return fmt.Errorf("checkpoint %q: mark synced: %w", hash, err)
+	}
+	return nil
+}
+
 func openArchive(path string) (archive.Archive, error) {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".cbz":
@@ -164,6 +212,10 @@ func (s *Session) SetCurrentPage(i int) ([]byte, error) {
 			s.prefetchForward(i)
 			return data, fmt.Errorf("mark comic read: %w", err)
 		}
+		if err := Checkpoint(s.progress, s.writer, s.hash); err != nil {
+			s.prefetchForward(i)
+			return data, fmt.Errorf("checkpoint after auto mark read: %w", err)
+		}
 	}
 	s.prefetchForward(i)
 	return data, nil
@@ -173,16 +225,36 @@ func (s *Session) NextPage() ([]byte, error) { return s.SetCurrentPage(s.current
 func (s *Session) PrevPage() ([]byte, error) { return s.SetCurrentPage(s.current - 1) }
 
 // MarkRead/MarkUnread let the user override read status regardless of
-// current page position.
-func (s *Session) MarkRead() error   { return s.progress.SetRead(s.hash, true) }
-func (s *Session) MarkUnread() error { return s.progress.SetRead(s.hash, false) }
+// current page position, then attempt a checkpoint push to library.ydb
+// (unlike Close, a failed checkpoint here IS returned as an error -- but
+// the local state change is never rolled back).
+func (s *Session) MarkRead() error {
+	if err := s.progress.SetRead(s.hash, true); err != nil {
+		return err
+	}
+	return Checkpoint(s.progress, s.writer, s.hash)
+}
 
-// Close closes the underlying archive. Known limitation, accepted for
+func (s *Session) MarkUnread() error {
+	if err := s.progress.SetRead(s.hash, false); err != nil {
+		return err
+	}
+	return Checkpoint(s.progress, s.writer, s.hash)
+}
+
+// Close closes the underlying archive and attempts a checkpoint push of
+// this comic's progress to library.ydb (a no-op if writer is nil). A
+// failed checkpoint is never returned as Close's error -- Close's error
+// reflects only the archive close -- it just leaves the row pending, to be
+// retried at this comic's next checkpoint. Known limitation, accepted for
 // v1 (like the RAR solid-compression note above): in-flight prefetch
-// goroutines from Prefetcher.Ahead aren't cancelled or waited on here,
-// so a decode already in progress may still touch the archive briefly
-// after Close returns. Low real risk (Go's I/O surfaces this as an
-// error rather than corrupting anything, and prefetch errors are
-// silently dropped), so this is left as-is unless real usage shows
-// otherwise.
-func (s *Session) Close() error { return s.arc.Close() }
+// goroutines from Prefetcher.Ahead aren't cancelled or waited on here, so a
+// decode already in progress may still touch the archive briefly after
+// Close returns. Low real risk (Go's I/O surfaces this as an error rather
+// than corrupting anything, and prefetch errors are silently dropped), so
+// this is left as-is unless real usage shows otherwise.
+func (s *Session) Close() error {
+	err := s.arc.Close()
+	_ = Checkpoint(s.progress, s.writer, s.hash)
+	return err
+}

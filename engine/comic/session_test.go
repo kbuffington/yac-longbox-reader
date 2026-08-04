@@ -2,12 +2,16 @@ package comic
 
 import (
 	"archive/zip"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	_ "modernc.org/sqlite"
+
 	"longbox-reader/engine/progress"
+	"longbox-reader/engine/yacreader"
 )
 
 func newTestStore(t *testing.T) *progress.Store {
@@ -18,6 +22,48 @@ func newTestStore(t *testing.T) *progress.Store {
 	}
 	t.Cleanup(func() { s.Close() })
 	return s
+}
+
+// newTestWriter creates a temp library.ydb-shaped file with a single
+// comic_info row for hash, and returns a *yacreader.Writer opened against
+// it, plus the file's path (for tests that need to verify the written
+// values directly).
+func newTestWriter(t *testing.T, hash string, currentPage int, read bool) (*yacreader.Writer, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "library.ydb")
+	setupDB, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("sql.Open() (setup) error = %v", err)
+	}
+	if _, err := setupDB.Exec(`
+		CREATE TABLE comic_info (
+			id INTEGER PRIMARY KEY,
+			title TEXT,
+			numPages INTEGER,
+			hash TEXT UNIQUE NOT NULL,
+			currentPage INTEGER DEFAULT 1,
+			read BOOLEAN DEFAULT 0,
+			hasBeenOpened BOOLEAN DEFAULT 0,
+			lastTimeOpened INTEGER DEFAULT 0
+		);
+	`); err != nil {
+		setupDB.Close()
+		t.Fatalf("create schema: %v", err)
+	}
+	if _, err := setupDB.Exec(`INSERT INTO comic_info (hash, currentPage, read) VALUES (?, ?, ?)`, hash, currentPage, read); err != nil {
+		setupDB.Close()
+		t.Fatalf("seed comic_info: %v", err)
+	}
+	if err := setupDB.Close(); err != nil {
+		t.Fatalf("close setup db: %v", err)
+	}
+
+	w, err := yacreader.OpenWriter(path)
+	if err != nil {
+		t.Fatalf("yacreader.OpenWriter() error = %v", err)
+	}
+	t.Cleanup(func() { w.Close() })
+	return w, path
 }
 
 func TestSession_NavigationAndAutoRead(t *testing.T) {
@@ -282,5 +328,145 @@ func TestSession_MarkRead_Direct(t *testing.T) {
 	}
 	if !rec.Read {
 		t.Error("MarkRead() should mark the comic read even without navigating to the last page")
+	}
+}
+
+func TestSession_Close_ChecksPointsToWriter(t *testing.T) {
+	store := newTestStore(t)
+	writer, libPath := newTestWriter(t, "checkpoint-hash", 1, false)
+
+	s, err := Open("../archive/testdata/sample.cbz", "checkpoint-hash", 0, false, store, writer)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	if _, err := s.NextPage(); err != nil { // now at page 1 locally
+		t.Fatalf("NextPage() error = %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+
+	pending, err := store.IsPending("checkpoint-hash")
+	if err != nil {
+		t.Fatalf("IsPending() error = %v", err)
+	}
+	if pending {
+		t.Error("IsPending() = true after Close(), want false (checkpoint should have synced it)")
+	}
+
+	verifyDB, err := sql.Open("sqlite", libPath)
+	if err != nil {
+		t.Fatalf("sql.Open() (verify) error = %v", err)
+	}
+	defer verifyDB.Close()
+	var currentPage int
+	var hasBeenOpened bool
+	if err := verifyDB.QueryRow(`SELECT currentPage, hasBeenOpened FROM comic_info WHERE hash = ?`, "checkpoint-hash").
+		Scan(&currentPage, &hasBeenOpened); err != nil {
+		t.Fatalf("query comic_info: %v", err)
+	}
+	if currentPage != 2 { // 0-based page 1 -> 1-based 2
+		t.Errorf("comic_info.currentPage = %d, want 2 (1-based page 1)", currentPage)
+	}
+	if !hasBeenOpened {
+		t.Error("comic_info.hasBeenOpened = false, want true after checkpoint")
+	}
+}
+
+func TestSession_Close_NilWriter_NoCheckpoint(t *testing.T) {
+	store := newTestStore(t)
+	s, err := Open("../archive/testdata/sample.cbz", "nilwriter-hash", 0, false, store, nil)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	if _, err := s.NextPage(); err != nil {
+		t.Fatalf("NextPage() error = %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+	pending, err := store.IsPending("nilwriter-hash")
+	if err != nil {
+		t.Fatalf("IsPending() error = %v", err)
+	}
+	if !pending {
+		t.Error("IsPending() = false after Close() with nil writer, want true (nothing to push, still locally pending)")
+	}
+}
+
+func TestSession_MarkRead_ChecksPointsToWriter_PropagatesFailure(t *testing.T) {
+	store := newTestStore(t)
+	// A writer backed by a library.ydb with NO row for the hash this
+	// session will use, so the checkpoint push fails with ErrComicNotFound.
+	writer, _ := newTestWriter(t, "other-hash", 0, false)
+
+	s, err := Open("../archive/testdata/sample.cbz", "markread-checkpoint-hash", 0, false, store, writer)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	err = s.MarkRead()
+	if err == nil {
+		t.Fatal("MarkRead() error = nil, want non-nil (checkpoint push should fail: no matching comic_info row)")
+	}
+
+	rec, ok, getErr := store.Get("markread-checkpoint-hash")
+	if getErr != nil || !ok {
+		t.Fatalf("store.Get() = %+v, %v, %v", rec, ok, getErr)
+	}
+	if !rec.Read {
+		t.Error("local Read state should still be true even though the checkpoint push failed")
+	}
+}
+
+func TestCheckpoint_DirectCall_NoOpenSession(t *testing.T) {
+	store := newTestStore(t)
+	writer, libPath := newTestWriter(t, "direct-hash", 0, false)
+
+	if err := store.SetRead("direct-hash", true); err != nil {
+		t.Fatalf("store.SetRead() error = %v", err)
+	}
+
+	if err := Checkpoint(store, writer, "direct-hash"); err != nil {
+		t.Fatalf("Checkpoint() error = %v", err)
+	}
+
+	pending, err := store.IsPending("direct-hash")
+	if err != nil {
+		t.Fatalf("IsPending() error = %v", err)
+	}
+	if pending {
+		t.Error("IsPending() = true after Checkpoint(), want false")
+	}
+
+	verifyDB, err := sql.Open("sqlite", libPath)
+	if err != nil {
+		t.Fatalf("sql.Open() (verify) error = %v", err)
+	}
+	defer verifyDB.Close()
+	var read bool
+	if err := verifyDB.QueryRow(`SELECT read FROM comic_info WHERE hash = ?`, "direct-hash").Scan(&read); err != nil {
+		t.Fatalf("query comic_info: %v", err)
+	}
+	if !read {
+		t.Error("comic_info.read = false, want true")
+	}
+}
+
+func TestCheckpoint_NilWriter_ReturnsNil(t *testing.T) {
+	store := newTestStore(t)
+	if err := store.SetRead("nilcheckpoint-hash", true); err != nil {
+		t.Fatalf("store.SetRead() error = %v", err)
+	}
+	if err := Checkpoint(store, nil, "nilcheckpoint-hash"); err != nil {
+		t.Fatalf("Checkpoint() with nil writer error = %v, want nil", err)
+	}
+	pending, err := store.IsPending("nilcheckpoint-hash")
+	if err != nil {
+		t.Fatalf("IsPending() error = %v", err)
+	}
+	if !pending {
+		t.Error("IsPending() = false after Checkpoint() with nil writer, want true (no push happened)")
 	}
 }
