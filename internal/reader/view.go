@@ -1,10 +1,14 @@
 // Package reader implements the Fyne UI's comic-reading screen: a
 // full-window page image with left/right click zones, arrow-key/spacebar
-// navigation, and a title bar (back arrow, comic title, page count).
+// navigation, a title bar (back arrow, comic title -- always visible
+// except in fullscreen), and a page-count label that fades in on mouse
+// movement and auto-hides after pageLabelHideDelay, independent of
+// fullscreen/windowed mode.
 package reader
 
 import (
 	"fmt"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -16,6 +20,15 @@ import (
 	"longbox-reader/engine/yacreader"
 	"longbox-reader/internal/engineworker"
 )
+
+// pageLabelHideDelay is how long the page-count label ("Page N of M")
+// stays visible after the mouse last moved over the page area before it
+// auto-hides. A var, not a const, so tests can shrink it instead of
+// actually waiting 3 real seconds. Unlike the title bar (back arrow,
+// comic title -- visible except in fullscreen, see
+// toggleFullScreen/exitFullScreen), this fade/auto-hide behavior applies
+// regardless of fullscreen or windowed mode.
+var pageLabelHideDelay = 3 * time.Second
 
 // Engine is the subset of *enginestate.State the Reader view needs.
 // Opening the comic (enginestate.State.OpenComic) happens before a View
@@ -47,11 +60,12 @@ type View struct {
 
 	busy bool // true while a page-turn/close request is in flight
 
-	titleLabel *widget.Label
-	pageLabel  *widget.Label
-	pageImage  *canvas.Image
-	titleBar   *fyne.Container
-	container  *fyne.Container
+	titleLabel         *widget.Label
+	pageLabel          *widget.Label
+	pageLabelHideTimer *time.Timer
+	pageImage          *canvas.Image
+	titleBar           *fyne.Container
+	container          *fyne.Container
 }
 
 // New builds a Reader view already showing firstPage (the comic's
@@ -71,18 +85,21 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacre
 
 	backBtn := widget.NewButtonWithIcon("", theme.NavigateBackIcon(), v.back)
 	v.titleLabel = widget.NewLabel(comicTitle(c))
+	v.titleBar = container.NewBorder(nil, nil, backBtn, nil, v.titleLabel)
+
 	v.pageLabel = widget.NewLabel("")
-	v.titleBar = container.NewBorder(nil, nil, backBtn, v.pageLabel, v.titleLabel)
+	topRow := container.NewBorder(nil, nil, v.titleBar, v.pageLabel)
 
 	v.pageImage = canvas.NewImageFromResource(nil)
 	v.pageImage.FillMode = canvas.ImageFillContain
-	area := newPageArea(v.pageImage, v.prevPage, v.nextPage)
+	area := newPageArea(v.pageImage, v.prevPage, v.nextPage, v.mouseMoved)
 
-	v.container = container.NewBorder(v.titleBar, nil, nil, nil, area)
+	v.container = container.NewBorder(topRow, nil, nil, nil, area)
 
 	win.Canvas().SetOnTypedKey(v.typedKey)
 
 	v.showPage(firstPage)
+	v.resetPageLabelHideTimer()
 	return v
 }
 
@@ -142,6 +159,27 @@ func (v *View) showPage(data []byte) {
 	v.pageLabel.SetText(fmt.Sprintf("Page %d of %d", v.state.CurrentPage()+1, v.state.PageCount()))
 }
 
+// mouseMoved re-shows the page-count label and restarts its auto-hide
+// countdown. Called directly from pageArea's Hoverable handlers, which
+// Fyne already dispatches on the UI goroutine, so no v.dispatch needed
+// here -- only resetPageLabelHideTimer's own delayed callback (fired on
+// its own goroutine by time.AfterFunc) needs that.
+func (v *View) mouseMoved() {
+	v.pageLabel.Show()
+	v.resetPageLabelHideTimer()
+}
+
+func (v *View) resetPageLabelHideTimer() {
+	if v.pageLabelHideTimer != nil {
+		v.pageLabelHideTimer.Stop()
+	}
+	v.pageLabelHideTimer = time.AfterFunc(pageLabelHideDelay, func() {
+		v.dispatch(func() {
+			v.pageLabel.Hide()
+		})
+	})
+}
+
 func (v *View) nextPage() {
 	if v.busy {
 		return
@@ -187,6 +225,9 @@ func (v *View) prevPage() {
 // the worker goroutine.
 func (v *View) back() {
 	v.win.Canvas().SetOnTypedKey(nil)
+	if v.pageLabelHideTimer != nil {
+		v.pageLabelHideTimer.Stop()
+	}
 	v.worker.Submit(func() (any, error) {
 		return nil, v.state.CloseComic()
 	}, func(_ any, err error) {

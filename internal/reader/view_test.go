@@ -310,3 +310,57 @@ func TestView_Escape_WhileFullScreen_ExitsFullScreenNotBack(t *testing.T) {
 		t.Error("onBack was called on the Escape that should only have exited fullscreen")
 	}
 }
+
+// TestView_MouseMoved_ShowsPageLabel confirms mouse movement over the
+// page area re-shows the page-count label -- the title bar (back arrow,
+// comic title) is unaffected; only the page indicator fades/auto-hides.
+func TestView_MouseMoved_ShowsPageLabel(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+
+	v.pageLabel.Hide() // simulate it having already auto-hidden
+
+	v.mouseMoved()
+
+	if !v.pageLabel.Visible() {
+		t.Error("pageLabel.Visible() = false after mouseMoved(), want true")
+	}
+	if !v.titleBar.Visible() {
+		t.Error("titleBar.Visible() = false, want it unaffected by mouseMoved()")
+	}
+}
+
+// TestView_PageLabel_AutoHidesAfterDelay overrides the package-level
+// pageLabelHideDelay to a tiny duration so the test doesn't actually
+// wait 3 real seconds -- drainOne blocks until the timer's dispatched
+// hide arrives, so no explicit sleep is needed either.
+func TestView_PageLabel_AutoHidesAfterDelay(t *testing.T) {
+	original := pageLabelHideDelay
+	pageLabelHideDelay = 10 * time.Millisecond
+	defer func() { pageLabelHideDelay = original }()
+
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+
+	v.mouseMoved()
+	drainOne(t, pending)
+
+	if v.pageLabel.Visible() {
+		t.Error("pageLabel.Visible() = true after the hide delay elapsed, want false")
+	}
+	if !v.titleBar.Visible() {
+		t.Error("titleBar.Visible() = false, want it unaffected by the page label's auto-hide")
+	}
+}
