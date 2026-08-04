@@ -63,16 +63,9 @@ func Open(path, hash string, yacCurrentPage int, yacRead bool, store *progress.S
 		return nil, fmt.Errorf("no readable pages in archive: %s", path)
 	}
 
-	pending, err := store.IsPending(hash)
-	if err != nil {
+	if err := AdoptIfNotPending(store, hash, yacCurrentPage, yacRead); err != nil {
 		arc.Close()
-		return nil, fmt.Errorf("check pending progress for %q: %w", hash, err)
-	}
-	if !pending {
-		if err := store.SetSynced(hash, yacCurrentPage, yacRead); err != nil {
-			arc.Close()
-			return nil, fmt.Errorf("sync progress for %q: %w", hash, err)
-		}
+		return nil, err
 	}
 
 	current := 0
@@ -94,6 +87,27 @@ func Open(path, hash string, yacCurrentPage int, yacRead bool, store *progress.S
 	s := &Session{hash: hash, arc: arc, progress: store, writer: writer, cache: c, prefetch: pf, current: current}
 	s.prefetchForward(current)
 	return s, nil
+}
+
+// AdoptIfNotPending checks whether hash has a local change that hasn't yet
+// been pushed to library.ydb (see progress.Store.IsPending). If not, it
+// adopts yacCurrentPage/yacRead as hash's new local state via SetSynced --
+// this is the same "trust library.ydb's fresh value unless something local
+// is still pending" rule Open applies when opening a comic, extracted so a
+// caller that needs the identical guarantee without opening a Session (a
+// UI's grid read/unread toggle, which writes progress without opening the
+// archive) can reuse it instead of re-deriving the logic.
+func AdoptIfNotPending(store *progress.Store, hash string, yacCurrentPage int, yacRead bool) error {
+	pending, err := store.IsPending(hash)
+	if err != nil {
+		return fmt.Errorf("check pending progress for %q: %w", hash, err)
+	}
+	if !pending {
+		if err := store.SetSynced(hash, yacCurrentPage, yacRead); err != nil {
+			return fmt.Errorf("sync progress for %q: %w", hash, err)
+		}
+	}
+	return nil
 }
 
 // Checkpoint pushes hash's current local progress to library.ydb via

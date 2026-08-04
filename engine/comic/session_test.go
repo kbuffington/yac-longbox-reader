@@ -300,6 +300,41 @@ func TestSession_Open_Pending_KeepsLocalValue(t *testing.T) {
 	}
 }
 
+func TestAdoptIfNotPending_NotPending_AdoptsFreshValue(t *testing.T) {
+	store := newTestStore(t)
+	if err := AdoptIfNotPending(store, "adopt-direct-hash", 7, true); err != nil {
+		t.Fatalf("AdoptIfNotPending() error = %v", err)
+	}
+	rec, ok, err := store.Get("adopt-direct-hash")
+	if err != nil || !ok {
+		t.Fatalf("store.Get() = %+v, %v, %v", rec, ok, err)
+	}
+	if rec.CurrentPage != 7 || !rec.Read {
+		t.Errorf("Get() = %+v, want CurrentPage=7 Read=true", rec)
+	}
+	pending, err := store.IsPending("adopt-direct-hash")
+	if err != nil || pending {
+		t.Errorf("IsPending() = %v, %v; want false, nil", pending, err)
+	}
+}
+
+func TestAdoptIfNotPending_Pending_KeepsLocalValue(t *testing.T) {
+	store := newTestStore(t)
+	if err := store.SetCurrentPage("pending-direct-hash", 3); err != nil {
+		t.Fatalf("SetCurrentPage() error = %v", err)
+	}
+	if err := AdoptIfNotPending(store, "pending-direct-hash", 99, true); err != nil {
+		t.Fatalf("AdoptIfNotPending() error = %v", err)
+	}
+	rec, ok, err := store.Get("pending-direct-hash")
+	if err != nil || !ok {
+		t.Fatalf("store.Get() = %+v, %v, %v", rec, ok, err)
+	}
+	if rec.CurrentPage != 3 || rec.Read {
+		t.Errorf("Get() = %+v, want CurrentPage=3 Read=false (pending local value preserved, not overwritten)", rec)
+	}
+}
+
 func TestOpenArchive_UnsupportedExtension(t *testing.T) {
 	if _, err := openArchive("foo.txt"); err == nil {
 		t.Error("openArchive(\"foo.txt\") error = nil, want non-nil for unsupported extension")
