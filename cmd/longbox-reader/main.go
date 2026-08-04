@@ -98,7 +98,16 @@ func (a *application) backToLibrary() {
 }
 
 func main() {
-	fyneApp := app.New()
+	// A unique ID is required for Fyne's own Preferences API, which the
+	// folder-picker dialog (firstrun.PickLibrary) uses internally to
+	// remember its last-visited folder and view layout -- without one,
+	// Fyne logs "Preferences API requires a unique ID" the first time
+	// that dialog is shown and falls back to a fresh, non-persistent ID
+	// every run. "longbox-reader" matches the app-identity string
+	// internal/config already uses as this app's own config folder name;
+	// Fyne stores its preferences under a separate %AppData%/fyne/<ID>
+	// subtree, so there's no overlap with internal/config's own file.
+	fyneApp := app.NewWithID("longbox-reader")
 	win := fyneApp.NewWindow("Longbox Reader")
 
 	configPath, err := config.Path()
