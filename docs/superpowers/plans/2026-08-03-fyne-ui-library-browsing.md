@@ -1374,30 +1374,42 @@ git commit -m "Add cmd/longbox-reader: the application entry point"
 
 - [ ] **Step 1: Full build and static checks**
 
-`go build ./...` now needs `CGO_ENABLED=1` too, since it includes
-`cmd/longbox-reader` — the rest of this step doesn't:
+`go build ./...` and `go vet ./...` both need `CGO_ENABLED=1` now, since
+both have to compile `cmd/longbox-reader` (`go vet` type-checks packages
+the same way `go build` does, hitting the identical `github.com/go-gl/gl`
+build-constraint failure otherwise — confirmed directly, not assumed).
+`gofmt -l .` is unaffected, since it never compiles anything:
 
 ```bash
 export PATH="/c/ProgramData/mingw64/mingw64/bin:$PATH"
 export CGO_ENABLED=1
 go build ./...
+go vet ./...
 unset CGO_ENABLED
 export PATH=$(echo "$PATH" | sed 's|/c/ProgramData/mingw64/mingw64/bin:||')
 
-go vet ./...
 gofmt -l .
 ```
 Expected: all clean, `gofmt -l .` prints nothing.
 
 - [ ] **Step 2: Full test suite**
 
+Also needs `CGO_ENABLED=1`: `go test ./...` still tries to build every
+package matched by `./...`, including `cmd/longbox-reader`, even though it
+has no test files of its own — a package that fails to build reports as a
+test failure (`FAIL ... [setup failed]`), not a silent skip. (An earlier
+version of this plan claimed otherwise; that was wrong, caught by actually
+running this command without cgo.)
+
 ```bash
+export PATH="/c/ProgramData/mingw64/mingw64/bin:$PATH"
+export CGO_ENABLED=1
 go test ./...
+unset CGO_ENABLED
+export PATH=$(echo "$PATH" | sed 's|/c/ProgramData/mingw64/mingw64/bin:||')
 ```
-Expected: all packages PASS. (No `cmd/longbox-reader` test file exists, so
-this doesn't need `CGO_ENABLED=1` — `go test ./...` only needs to *build*
-packages that have tests or are imported by one, and nothing imports
-`cmd/longbox-reader`.)
+Expected: all packages PASS, `cmd/longbox-reader` and `cmd/enginecli` both
+reporting `[no test files]` rather than a build failure.
 
 - [ ] **Step 3: Update `CLAUDE.md`**
 
