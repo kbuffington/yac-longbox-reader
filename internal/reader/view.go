@@ -1,13 +1,13 @@
 // Package reader implements the Fyne UI's comic-reading screen: a
 // full-window page image with left/right click zones, arrow-key/spacebar
 // navigation, a title bar (back arrow, comic title -- always visible
-// except in fullscreen), and a page-count label that fades in on mouse
-// movement and auto-hides after pageLabelHideDelay, independent of
-// fullscreen/windowed mode.
+// except in fullscreen), and a bottom progress bar (current page, a
+// draggable slider, total pages) that fades in on mouse movement and
+// auto-hides after progressBarHideDelay, independent of fullscreen/
+// windowed mode.
 package reader
 
 import (
-	"fmt"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -21,14 +21,14 @@ import (
 	"longbox-reader/internal/engineworker"
 )
 
-// pageLabelHideDelay is how long the page-count label ("Page N of M")
-// stays visible after the mouse last moved over the page area before it
-// auto-hides. A var, not a const, so tests can shrink it instead of
-// actually waiting 3 real seconds. Unlike the title bar (back arrow,
-// comic title -- visible except in fullscreen, see
-// toggleFullScreen/exitFullScreen), this fade/auto-hide behavior applies
-// regardless of fullscreen or windowed mode.
-var pageLabelHideDelay = 3 * time.Second
+// progressBarHideDelay is how long the progress bar stays visible after
+// the mouse last moved over the page area before it auto-hides. A var,
+// not a const, so tests can shrink it instead of actually waiting 3 real
+// seconds. Unlike the title bar (back arrow, comic title -- visible
+// except in fullscreen, see toggleFullScreen/exitFullScreen), this
+// fade/auto-hide behavior applies regardless of fullscreen or windowed
+// mode.
+var progressBarHideDelay = 3 * time.Second
 
 // Engine is the subset of *enginestate.State the Reader view needs.
 // Opening the comic (enginestate.State.OpenComic) happens before a View
@@ -40,6 +40,7 @@ var pageLabelHideDelay = 3 * time.Second
 type Engine interface {
 	NextPage() ([]byte, error)
 	PrevPage() ([]byte, error)
+	SetCurrentPage(i int) ([]byte, error)
 	PageCount() int
 	CurrentPage() int
 	CloseComic() error
@@ -60,12 +61,12 @@ type View struct {
 
 	busy bool // true while a page-turn/close request is in flight
 
-	titleLabel         *widget.Label
-	pageLabel          *widget.Label
-	pageLabelHideTimer *time.Timer
-	pageImage          *canvas.Image
-	titleBar           *fyne.Container
-	container          *fyne.Container
+	titleLabel           *widget.Label
+	progressBar          *progressBar
+	progressBarHideTimer *time.Timer
+	pageImage            *canvas.Image
+	titleBar             *fyne.Container
+	container            *fyne.Container
 }
 
 // New builds a Reader view already showing firstPage (the comic's
@@ -87,19 +88,30 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacre
 	v.titleLabel = widget.NewLabel(comicTitle(c))
 	v.titleBar = container.NewBorder(nil, nil, backBtn, nil, v.titleLabel)
 
-	v.pageLabel = widget.NewLabel("")
-	topRow := container.NewBorder(nil, nil, v.titleBar, v.pageLabel)
+	v.progressBar = newProgressBar(state.PageCount(), v.seekPage)
 
 	v.pageImage = canvas.NewImageFromResource(nil)
 	v.pageImage.FillMode = canvas.ImageFillContain
 	area := newPageArea(v.pageImage, v.prevPage, v.nextPage, v.mouseMoved)
 
-	v.container = container.NewBorder(topRow, nil, nil, nil, area)
+	// The progress bar floats over the page image instead of sharing its
+	// Border with it: two full-size Stack layers, image below and a
+	// bar-only overlay on top (last in a Stack renders/hit-tests on top --
+	// see layout.NewStackLayout's doc comment and
+	// internal/driver/util.go's FindObjectAtPositionMatching, both
+	// confirmed directly). imageLayer alone controls the image's size
+	// (only the title bar, via fullscreen, ever changes it); the overlay's
+	// inner Border has only a bottom child, so it draws just the bar
+	// pinned to the true bottom edge and leaves the rest transparent,
+	// letting the image show through unaffected by the bar's visibility.
+	imageLayer := container.NewBorder(v.titleBar, nil, nil, nil, area)
+	progressOverlay := container.NewBorder(nil, v.progressBar, nil, nil)
+	v.container = container.NewStack(imageLayer, progressOverlay)
 
 	win.Canvas().SetOnTypedKey(v.typedKey)
 
 	v.showPage(firstPage)
-	v.resetPageLabelHideTimer()
+	v.resetProgressBarHideTimer()
 	return v
 }
 
@@ -135,10 +147,12 @@ func (v *View) typedKey(e *fyne.KeyEvent) {
 
 // toggleFullScreen/exitFullScreen are local window/UI state only (no
 // Engine call, no worker round trip needed) -- fullscreen also hides the
-// title bar (back arrow, comic title, page count), per the design spec's
-// "fullscreen ... hiding the title bar too". Border layout skips hidden
-// children entirely, so the page image takes the full window once the
-// title bar is hidden.
+// title bar (back arrow, comic title), per the design spec's "fullscreen
+// ... hiding the title bar too". The progress bar is unaffected -- it
+// has its own, separate fade/auto-hide behavior (see
+// resetProgressBarHideTimer) that applies regardless of fullscreen.
+// Border layout skips hidden children entirely, so the page image takes
+// the full window once the title bar is hidden.
 func (v *View) toggleFullScreen() {
 	if v.win.FullScreen() {
 		v.exitFullScreen()
@@ -156,37 +170,42 @@ func (v *View) exitFullScreen() {
 func (v *View) showPage(data []byte) {
 	v.pageImage.Resource = fyne.NewStaticResource("page", data)
 	v.pageImage.Refresh()
-	v.pageLabel.SetText(fmt.Sprintf("Page %d of %d", v.state.CurrentPage()+1, v.state.PageCount()))
+	v.progressBar.SetCurrentPage(v.state.CurrentPage())
 }
 
-// mouseMoved re-shows the page-count label and restarts its auto-hide
+// mouseMoved re-shows the progress bar and restarts its auto-hide
 // countdown. Called directly from pageArea's Hoverable handlers, which
 // Fyne already dispatches on the UI goroutine, so no v.dispatch needed
-// here -- only resetPageLabelHideTimer's own delayed callback (fired on
-// its own goroutine by time.AfterFunc) needs that.
+// here -- only resetProgressBarHideTimer's own delayed callback (fired
+// on its own goroutine by time.AfterFunc) needs that.
 func (v *View) mouseMoved() {
-	v.pageLabel.Show()
-	v.resetPageLabelHideTimer()
+	v.progressBar.Show()
+	v.resetProgressBarHideTimer()
 }
 
-func (v *View) resetPageLabelHideTimer() {
-	if v.pageLabelHideTimer != nil {
-		v.pageLabelHideTimer.Stop()
+func (v *View) resetProgressBarHideTimer() {
+	if v.progressBarHideTimer != nil {
+		v.progressBarHideTimer.Stop()
 	}
-	v.pageLabelHideTimer = time.AfterFunc(pageLabelHideDelay, func() {
+	v.progressBarHideTimer = time.AfterFunc(progressBarHideDelay, func() {
 		v.dispatch(func() {
-			v.pageLabel.Hide()
+			v.progressBar.Hide()
 		})
 	})
 }
 
-func (v *View) nextPage() {
+// turnPage runs fetch (a call that returns a new current page's bytes --
+// NextPage, PrevPage, or a specific SetCurrentPage target) on the worker
+// goroutine and shows its result, guarded by busy so a second call before
+// the first lands (e.g. a fast double-click, or a page turn racing a
+// slider seek) is ignored rather than queued on top of it.
+func (v *View) turnPage(fetch func() ([]byte, error)) {
 	if v.busy {
 		return
 	}
 	v.busy = true
 	v.worker.Submit(func() (any, error) {
-		return v.state.NextPage()
+		return fetch()
 	}, func(result any, err error) {
 		v.dispatch(func() {
 			v.busy = false
@@ -199,23 +218,14 @@ func (v *View) nextPage() {
 	})
 }
 
-func (v *View) prevPage() {
-	if v.busy {
-		return
-	}
-	v.busy = true
-	v.worker.Submit(func() (any, error) {
-		return v.state.PrevPage()
-	}, func(result any, err error) {
-		v.dispatch(func() {
-			v.busy = false
-			if err != nil {
-				dialog.ShowError(err, v.win)
-				return
-			}
-			v.showPage(result.([]byte))
-		})
-	})
+func (v *View) nextPage() { v.turnPage(v.state.NextPage) }
+func (v *View) prevPage() { v.turnPage(v.state.PrevPage) }
+
+// seekPage is progressBar's onSeek callback -- fired once a slider drag
+// or tap completes (see progressbar.go), not on every intermediate
+// position during a drag.
+func (v *View) seekPage(page int) {
+	v.turnPage(func() ([]byte, error) { return v.state.SetCurrentPage(page) })
 }
 
 // back closes the current comic and returns to the Library view.
@@ -225,8 +235,8 @@ func (v *View) prevPage() {
 // the worker goroutine.
 func (v *View) back() {
 	v.win.Canvas().SetOnTypedKey(nil)
-	if v.pageLabelHideTimer != nil {
-		v.pageLabelHideTimer.Stop()
+	if v.progressBarHideTimer != nil {
+		v.progressBarHideTimer.Stop()
 	}
 	v.worker.Submit(func() (any, error) {
 		return nil, v.state.CloseComic()

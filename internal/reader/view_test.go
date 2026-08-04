@@ -42,6 +42,7 @@ type fakeEngine struct {
 	current     int
 	nextErr     error
 	prevErr     error
+	seekErr     error
 	closeErr    error
 	closeCalled bool
 }
@@ -59,6 +60,14 @@ func (f *fakeEngine) PrevPage() ([]byte, error) {
 		return nil, f.prevErr
 	}
 	f.current--
+	return f.pages[f.current], nil
+}
+
+func (f *fakeEngine) SetCurrentPage(i int) ([]byte, error) {
+	if f.seekErr != nil {
+		return nil, f.seekErr
+	}
+	f.current = i
 	return f.pages[f.current], nil
 }
 
@@ -104,12 +113,15 @@ func TestView_ShowsFirstPageAndTitle(t *testing.T) {
 	if v.titleLabel.Text != "Saga 01" {
 		t.Errorf("titleLabel.Text = %q, want %q", v.titleLabel.Text, "Saga 01")
 	}
-	if v.pageLabel.Text != "Page 1 of 2" {
-		t.Errorf("pageLabel.Text = %q, want %q", v.pageLabel.Text, "Page 1 of 2")
+	if v.progressBar.currentLabel.Text != "1" {
+		t.Errorf("progressBar.currentLabel.Text = %q, want %q", v.progressBar.currentLabel.Text, "1")
+	}
+	if v.progressBar.totalLabel.Text != "2" {
+		t.Errorf("progressBar.totalLabel.Text = %q, want %q", v.progressBar.totalLabel.Text, "2")
 	}
 }
 
-func TestView_NextPage_UpdatesPageLabel(t *testing.T) {
+func TestView_NextPage_UpdatesProgressBar(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{pages: testPages(3), current: 0}
 	worker := engineworker.New()
@@ -122,12 +134,15 @@ func TestView_NextPage_UpdatesPageLabel(t *testing.T) {
 	v.nextPage()
 	drainOne(t, pending)
 
-	if v.pageLabel.Text != "Page 2 of 3" {
-		t.Errorf("pageLabel.Text = %q, want %q", v.pageLabel.Text, "Page 2 of 3")
+	if v.progressBar.currentLabel.Text != "2" {
+		t.Errorf("progressBar.currentLabel.Text = %q, want %q", v.progressBar.currentLabel.Text, "2")
+	}
+	if v.progressBar.slider.Value != 1 {
+		t.Errorf("progressBar.slider.Value = %v, want 1", v.progressBar.slider.Value)
 	}
 }
 
-func TestView_PrevPage_UpdatesPageLabel(t *testing.T) {
+func TestView_PrevPage_UpdatesProgressBar(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{pages: testPages(2), current: 1}
 	worker := engineworker.New()
@@ -140,8 +155,36 @@ func TestView_PrevPage_UpdatesPageLabel(t *testing.T) {
 	v.prevPage()
 	drainOne(t, pending)
 
-	if v.pageLabel.Text != "Page 1 of 2" {
-		t.Errorf("pageLabel.Text = %q, want %q", v.pageLabel.Text, "Page 1 of 2")
+	if v.progressBar.currentLabel.Text != "1" {
+		t.Errorf("progressBar.currentLabel.Text = %q, want %q", v.progressBar.currentLabel.Text, "1")
+	}
+}
+
+// TestView_DraggingSlider_SeeksAndUpdatesProgressBar is the end-to-end
+// integration test for the drag-to-seek path: invoking the slider's
+// OnSeek callback directly simulates a completed drag or tap (see
+// seekslider_test.go for the geometry that leads to OnSeek firing in a
+// real interaction), exercising progressBar's onSeek -> View.seekPage ->
+// the worker -> Engine.SetCurrentPage -> showPage round trip exactly as
+// a real drag would.
+func TestView_DraggingSlider_SeeksAndUpdatesProgressBar(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(5), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+
+	v.progressBar.slider.OnSeek(3)
+	drainOne(t, pending)
+
+	if engine.current != 3 {
+		t.Errorf("engine.current = %d, want 3 (seek should reach the Engine)", engine.current)
+	}
+	if v.progressBar.currentLabel.Text != "4" {
+		t.Errorf("progressBar.currentLabel.Text = %q, want %q", v.progressBar.currentLabel.Text, "4")
 	}
 }
 
@@ -223,20 +266,20 @@ func TestView_KeyBindings_NavigateAndBack(t *testing.T) {
 
 	handler(&fyne.KeyEvent{Name: fyne.KeyRight})
 	drainOne(t, pending)
-	if v.pageLabel.Text != "Page 2 of 3" {
-		t.Fatalf("after KeyRight, pageLabel.Text = %q, want %q", v.pageLabel.Text, "Page 2 of 3")
+	if v.progressBar.currentLabel.Text != "2" {
+		t.Fatalf("after KeyRight, progressBar.currentLabel.Text = %q, want %q", v.progressBar.currentLabel.Text, "2")
 	}
 
 	handler(&fyne.KeyEvent{Name: fyne.KeySpace})
 	drainOne(t, pending)
-	if v.pageLabel.Text != "Page 3 of 3" {
-		t.Fatalf("after KeySpace, pageLabel.Text = %q, want %q", v.pageLabel.Text, "Page 3 of 3")
+	if v.progressBar.currentLabel.Text != "3" {
+		t.Fatalf("after KeySpace, progressBar.currentLabel.Text = %q, want %q", v.progressBar.currentLabel.Text, "3")
 	}
 
 	handler(&fyne.KeyEvent{Name: fyne.KeyLeft})
 	drainOne(t, pending)
-	if v.pageLabel.Text != "Page 2 of 3" {
-		t.Fatalf("after KeyLeft, pageLabel.Text = %q, want %q", v.pageLabel.Text, "Page 2 of 3")
+	if v.progressBar.currentLabel.Text != "2" {
+		t.Fatalf("after KeyLeft, progressBar.currentLabel.Text = %q, want %q", v.progressBar.currentLabel.Text, "2")
 	}
 
 	handler(&fyne.KeyEvent{Name: fyne.KeyEscape})
@@ -311,10 +354,10 @@ func TestView_Escape_WhileFullScreen_ExitsFullScreenNotBack(t *testing.T) {
 	}
 }
 
-// TestView_MouseMoved_ShowsPageLabel confirms mouse movement over the
-// page area re-shows the page-count label -- the title bar (back arrow,
-// comic title) is unaffected; only the page indicator fades/auto-hides.
-func TestView_MouseMoved_ShowsPageLabel(t *testing.T) {
+// TestView_MouseMoved_ShowsProgressBar confirms mouse movement over the
+// page area re-shows the progress bar -- the title bar (back arrow,
+// comic title) is unaffected; only the progress bar fades/auto-hides.
+func TestView_MouseMoved_ShowsProgressBar(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{pages: testPages(1), current: 0}
 	worker := engineworker.New()
@@ -324,26 +367,26 @@ func TestView_MouseMoved_ShowsPageLabel(t *testing.T) {
 	v, _ := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
 	win.SetContent(v.CanvasObject())
 
-	v.pageLabel.Hide() // simulate it having already auto-hidden
+	v.progressBar.Hide() // simulate it having already auto-hidden
 
 	v.mouseMoved()
 
-	if !v.pageLabel.Visible() {
-		t.Error("pageLabel.Visible() = false after mouseMoved(), want true")
+	if !v.progressBar.Visible() {
+		t.Error("progressBar.Visible() = false after mouseMoved(), want true")
 	}
 	if !v.titleBar.Visible() {
 		t.Error("titleBar.Visible() = false, want it unaffected by mouseMoved()")
 	}
 }
 
-// TestView_PageLabel_AutoHidesAfterDelay overrides the package-level
-// pageLabelHideDelay to a tiny duration so the test doesn't actually
+// TestView_ProgressBar_AutoHidesAfterDelay overrides the package-level
+// progressBarHideDelay to a tiny duration so the test doesn't actually
 // wait 3 real seconds -- drainOne blocks until the timer's dispatched
 // hide arrives, so no explicit sleep is needed either.
-func TestView_PageLabel_AutoHidesAfterDelay(t *testing.T) {
-	original := pageLabelHideDelay
-	pageLabelHideDelay = 10 * time.Millisecond
-	defer func() { pageLabelHideDelay = original }()
+func TestView_ProgressBar_AutoHidesAfterDelay(t *testing.T) {
+	original := progressBarHideDelay
+	progressBarHideDelay = 10 * time.Millisecond
+	defer func() { progressBarHideDelay = original }()
 
 	_ = test.NewApp()
 	engine := &fakeEngine{pages: testPages(1), current: 0}
@@ -357,10 +400,42 @@ func TestView_PageLabel_AutoHidesAfterDelay(t *testing.T) {
 	v.mouseMoved()
 	drainOne(t, pending)
 
-	if v.pageLabel.Visible() {
-		t.Error("pageLabel.Visible() = true after the hide delay elapsed, want false")
+	if v.progressBar.Visible() {
+		t.Error("progressBar.Visible() = true after the hide delay elapsed, want false")
 	}
 	if !v.titleBar.Visible() {
-		t.Error("titleBar.Visible() = false, want it unaffected by the page label's auto-hide")
+		t.Error("titleBar.Visible() = false, want it unaffected by the progress bar's auto-hide")
+	}
+}
+
+// TestView_ProgressBar_OverlaysWithoutShrinkingPageImage is the
+// regression test for a real layout bug: the progress bar originally
+// shared the same container.NewBorder as the page image, so Border
+// layout reserved space for it whenever it was Visible(), shrinking the
+// image's height every time the bar faded in and growing it back when
+// it faded out. The bar must instead float over the image (its own
+// Stack layer, positioned by an inner Border with only a bottom child),
+// so the image's size never depends on the progress bar's visibility.
+func TestView_ProgressBar_OverlaysWithoutShrinkingPageImage(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+	win.Resize(fyne.NewSize(400, 400))
+
+	v.progressBar.Hide()
+	v.container.Refresh()
+	hiddenHeight := v.pageImage.Size().Height
+
+	v.progressBar.Show()
+	v.container.Refresh()
+	shownHeight := v.pageImage.Size().Height
+
+	if shownHeight != hiddenHeight {
+		t.Errorf("pageImage height = %v while progress bar shown, want %v (unchanged from hidden) -- the bar should overlay, not reserve layout space", shownHeight, hiddenHeight)
 	}
 }
