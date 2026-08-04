@@ -16,9 +16,10 @@ import (
 // desktop API doesn't expose a reliable cross-platform way to get/set
 // window position, only size, so persisting one wouldn't be usable.
 type Config struct {
-	LibraryDir   string `json:"libraryDir"`
-	WindowWidth  int    `json:"windowWidth,omitempty"`
-	WindowHeight int    `json:"windowHeight,omitempty"`
+	LibraryDir     string `json:"libraryDir"`
+	WindowWidth    int    `json:"windowWidth,omitempty"`
+	WindowHeight   int    `json:"windowHeight,omitempty"`
+	LastFolderPath string `json:"lastFolderPath,omitempty"`
 }
 
 // Path returns this app's config file path in the OS user-config

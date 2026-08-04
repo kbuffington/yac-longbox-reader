@@ -38,7 +38,7 @@ func TestLoad_EmptyLibraryDir_ReturnsNotOK(t *testing.T) {
 
 func TestSave_ThenLoad_RoundTrips(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "config.json")
-	want := Config{LibraryDir: `F:\Comics\Image\.yacreaderlibrary`, WindowWidth: 1280, WindowHeight: 800}
+	want := Config{LibraryDir: `F:\Comics\Image\.yacreaderlibrary`, WindowWidth: 1280, WindowHeight: 800, LastFolderPath: "/Image/Saga"}
 
 	if err := Save(path, want); err != nil {
 		t.Fatalf("Save() error = %v", err)
