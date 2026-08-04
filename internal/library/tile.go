@@ -4,20 +4,48 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 )
+
+// tilePadding is the space reserved around each tile's image+label, on
+// all four sides -- gives adjacent grid cells visual breathing room
+// instead of touching edge to edge.
+const tilePadding = 5
+
+// tileImageWidth/tileImageHeight set every grid cell's size (roughly a
+// comic-cover aspect ratio). widget.GridWrap measures its per-cell size
+// exactly once, from the MinSize() of the very first item CreateItem()
+// returns (see widget.GridWrap's source -- it caches that as itemMin and
+// reuses it for every cell, never re-measuring per item), so this has to
+// be set on the template tile itself, in newTile, not on however a
+// specific tile ends up populated later in updateItem. Without an
+// explicit size here, canvas.Image.MinSize() defaults to {1, 1}.
+const (
+	tileImageWidth  = 160
+	tileImageHeight = 230
+)
+
+// tileLabelLines caps how many lines of text a tile's title shows before
+// truncating with an ellipsis. Every cell in the grid shares one size
+// (see tileImageWidth's doc comment), so an uncapped label would grow
+// every cell in the grid to fit whatever the single longest title needs.
+const tileLabelLines = 2
 
 // tile is one grid cell: an image (folder icon or cover) plus a label
 // underneath, responding to primary taps (open) and secondary taps
 // (context menu). image/label are named fields set directly rather than
 // reached into via a generic content container's Objects slice, since
 // container layouts don't guarantee a stable Objects ordering to index
-// into blindly.
+// into blindly. content is built once in newTile (not per CreateRenderer
+// call) since it depends on a theme text-size measurement that only
+// needs computing once per tile.
 type tile struct {
 	widget.BaseWidget
 	image             *canvas.Image
 	label             *widget.Label
+	content           fyne.CanvasObject
 	onTapped          func()
 	onTappedSecondary func(*fyne.PointEvent)
 }
@@ -25,13 +53,26 @@ type tile struct {
 func newTile() *tile {
 	img := canvas.NewImageFromResource(theme.FolderIcon())
 	img.FillMode = canvas.ImageFillContain
-	t := &tile{image: img, label: widget.NewLabel("")}
+	img.SetMinSize(fyne.NewSize(tileImageWidth, tileImageHeight))
+
+	label := widget.NewLabel("")
+	label.Wrapping = fyne.TextWrapWord
+	label.Truncation = fyne.TextTruncateEllipsis
+	
+	lineHeight := fyne.MeasureText("Ag", theme.TextSize(), fyne.TextStyle{}).Height
+	labelHeight := lineHeight*tileLabelLines + theme.InnerPadding()*2
+	labelBox := container.NewGridWrap(fyne.NewSize(tileImageWidth, labelHeight), label)
+
+	border := container.NewBorder(nil, labelBox, nil, nil, img)
+	padded := container.New(layout.NewCustomPaddedLayout(tilePadding, tilePadding, tilePadding, tilePadding), border)
+
+	t := &tile{image: img, label: label, content: padded}
 	t.ExtendBaseWidget(t)
 	return t
 }
 
 func (t *tile) CreateRenderer() fyne.WidgetRenderer {
-	return widget.NewSimpleRenderer(container.NewBorder(nil, t.label, nil, nil, t.image))
+	return widget.NewSimpleRenderer(t.content)
 }
 
 func (t *tile) Tapped(*fyne.PointEvent) {
