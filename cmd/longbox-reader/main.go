@@ -35,12 +35,25 @@ func (a *application) openLibrary(dir string) {
 		a.state.Close()
 	}
 	a.state = state
+	if dir != a.cfg.LibraryDir {
+		// Switching to a different library: the saved folder path belongs
+		// to the previous one and is meaningless (or, worse, coincidentally
+		// valid but wrong) here.
+		a.cfg.LastFolderPath = ""
+	}
 	a.cfg.LibraryDir = dir
 	if err := config.Save(a.configPath, a.cfg); err != nil {
 		dialog.ShowError(err, a.win)
 	}
-	view := library.New(a.win, a.worker, a.state, a.pickLibrary)
+	view := library.New(a.win, a.worker, a.state, a.pickLibrary, a.cfg.LastFolderPath, a.onFolderChanged)
 	a.win.SetContent(view.CanvasObject())
+}
+
+func (a *application) onFolderChanged(path string) {
+	a.cfg.LastFolderPath = path
+	if err := config.Save(a.configPath, a.cfg); err != nil {
+		dialog.ShowError(err, a.win)
+	}
 }
 
 func (a *application) pickLibrary() {
