@@ -46,3 +46,21 @@ func BuildTree(folders []yacreader.Folder) (*Node, error) {
 	}
 	return root, nil
 }
+
+// FindPathChain returns the chain of nodes from root down to (and
+// including) the folder whose Path equals target, or nil if no folder in
+// the tree has that path -- the caller's cue to fall back to a default
+// (e.g. the root) rather than treat this as an error, since the target
+// folder having been deleted, moved, or renamed since it was last
+// recorded is an expected, non-exceptional case.
+func FindPathChain(root *Node, target string) []*Node {
+	if root.Path == target {
+		return []*Node{root}
+	}
+	for _, c := range root.Children {
+		if chain := FindPathChain(c, target); chain != nil {
+			return append([]*Node{root}, chain...)
+		}
+	}
+	return nil
+}
