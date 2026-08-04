@@ -9,6 +9,13 @@ view: displays pages, writes progress on a debounce." The Engine's public API
 stable. This doc fixes the concrete screens, navigation model, and UI-to-Engine
 threading needed to write an implementation plan against that settled API.
 
+**Updated since first written:** the Engine gained two-way progress sync with
+`library.ydb` (`docs/superpowers/specs/2026-08-03-progress-sync-design.md`,
+implemented). `comic.Open` now takes an extra `*yacreader.Writer` parameter,
+and `Session` pushes progress back to `library.ydb` at checkpoints. The
+sections below have been revised to match; see the "Opening a comic" and
+"Read/unread from the grid context menu" bullets under Data flow.
+
 ## Navigation model
 
 Single window. Opening a comic replaces the library view entirely with the
@@ -23,9 +30,9 @@ the full window rather than splitting it.
 packages directly:
 
 - An **engine worker** goroutine owns the active `comic.Session`, the
-  `yacreader.DB` handle, and the `progress.Store` handle for the app's
-  lifetime. It drains a request channel one item at a time — each request is a
-  closure plus a result callback.
+  `yacreader.DB` handle, the `yacreader.Writer` handle, and the
+  `progress.Store` handle for the app's lifetime. It drains a request channel
+  one item at a time — each request is a closure plus a result callback.
 - The UI posts a request (open comic, next page, mark read, list folder) and
   returns immediately; when the worker finishes, it marshals the result back
   onto the UI thread via `fyne.Do`.
@@ -101,8 +108,11 @@ applies underneath.
 
 - **Startup:** worker computes `dbPath := filepath.Join(configuredDir,
   "library.ydb")` (`configuredDir` is the persisted `.yacreaderlibrary`
-  directory) and opens it with `yacreader.Open(dbPath)`, plus opens
-  `progress.Store` → Library view requests `FolderTree()`, which returns
+  directory) and opens it with `yacreader.Open(dbPath)`, also opens a
+  `yacreader.Writer` with `yacreader.OpenWriter(dbPath)` (same path, second
+  connection — `Open`'s connection is read-only at the driver level and
+  can't write), plus opens `progress.Store` → Library view requests
+  `FolderTree()`, which returns
   every folder in the library as a flat list (each row's `ParentID`); the
   worker builds the folder hierarchy client-side from that, and identifies
   the root by the self-referential `parentId == id` convention (the Engine
@@ -119,10 +129,13 @@ applies underneath.
   `filepath.Join(libraryRoot, c.Path)`. This mirrors what `cmd/enginecli`
   does, but starting from the directory the picker already stores rather than
   re-deriving it from a `library.ydb` file path. It then calls
-  `comic.Open(resolvedPath, hash, yacCurrentPage, yacRead, store)` using the
-  hash/currentPage/read fields already present on the `yacreader.Comic` the
-  grid fetched → immediately follows with `CurrentPageImage()` → bytes go to
-  the UI, which switches to the Reader view.
+  `comic.Open(resolvedPath, hash, yacCurrentPage, yacRead, store, writer)`
+  using the hash/currentPage/read fields already present on the
+  `yacreader.Comic` the grid fetched, and the worker's own `yacreader.Writer`
+  from startup (so `Close`/`MarkRead`/`MarkUnread`/auto-mark-read all push
+  checkpoints for this session automatically) → immediately follows with
+  `CurrentPageImage()` → bytes go to the UI, which switches to the Reader
+  view.
 - **Page turns:** `NextPage()`/`PrevPage()` run on the worker goroutine. Cache
   hits return near-instantly; a cache-miss decode blocks only the worker,
   never the UI thread, so input stays responsive even on a slow page. The UI
@@ -130,19 +143,32 @@ applies underneath.
   responses — never computed client-side — and disables next/prev input while
   a request is in flight, so a double-click before the first turn lands can't
   compute "next" from stale state.
-- **Read/unread from the grid context menu:** `progress.Store.SetRead(hash,
-  bool)` is already public and doesn't require an open `Session`, so this
-  action writes directly through the worker without opening the archive.
-  Because `SetRead` inserts a fresh row with `current_page` hardcoded to `0`
-  when none exists yet, the worker must first call
-  `store.ImportIfMissing(hash, comic.CurrentPage, comic.Read)` — using the
-  fields already present on the `yacreader.Comic` the grid holds, no archive
-  open required — immediately before `SetRead`. Without this, marking a
-  never-opened comic read/unread from the grid would permanently discard
-  YACReader's imported `currentPage` for it (`ImportIfMissing` is a
-  no-op once any row exists), silently resetting it to page 0 the first time
-  it's actually opened — directly undermining the "import YACReader's
-  existing state on first encounter" requirement from the parent design doc.
+- **Read/unread from the grid context menu:** this needs the same
+  pending-aware logic `Session.Open` uses, not the old "seed once" behavior —
+  and it needs it without an open `Session`, since the whole point of this
+  action is toggling read status without opening the archive.
+  `progress.Store.SetRead(hash, bool)` is already public and doesn't require
+  a `Session`, but calling it alone would stomp `current_page`: a never-
+  before-seen hash gets a fresh row with `current_page` hardcoded to `0`,
+  and even an existing row's `current_page` would go stale if `library.ydb`
+  has since moved ahead (the same problem `Session.Open`'s `IsPending`/
+  `SetSynced` check solves for the open-a-comic path).
+  **This needs one small addition to the Engine:** export the
+  adopt-if-not-pending logic already inline in `Session.Open` (see
+  `docs/superpowers/specs/2026-08-03-progress-sync-design.md`) as its own
+  function — `comic.AdoptIfNotPending(store *progress.Store, hash string,
+  yacCurrentPage int, yacRead bool) error` — so `Session.Open` and this
+  Session-less caller share one implementation instead of two copies that
+  can drift. The grid toggle flow (`c` here is the `yacreader.Comic` the
+  grid already holds for this tile, matching the "Opening a comic" bullet's
+  naming above): `comic.AdoptIfNotPending(store, hash, c.CurrentPage,
+  c.Read)` (adopts `library.ydb`'s fresh value if
+  nothing local is pending, otherwise leaves an already-pending local
+  `current_page` untouched) → `store.SetRead(hash, newValue)` (applies the
+  toggle, marks the row pending) → `comic.Checkpoint(store, writer, hash)`
+  (pushes to `library.ydb`; a failure here is best-effort, same as any other
+  checkpoint — reported as a toast per Error Handling, local toggle never
+  rolled back).
 - **Back navigation:** worker calls `Session.Close()` and drops its reference.
 - **Sort/unread-first:** both are client-side re-orderings of what
   `ComicsInFolder` already returns — no Engine change needed.
@@ -165,6 +191,12 @@ applies underneath.
   `SetRead` errors surface as a brief toast, but per `Session`'s existing
   contract the already-decoded page is still shown regardless — reading is
   never blocked by a progress-write hiccup.
+- **Checkpoint push to `library.ydb` fails** (e.g. still busy past
+  `Checkpoint`'s own bounded retries, or the comic was removed from
+  `library.ydb` since — `ErrComicNotFound`) — surfaces as the same brief
+  toast, never blocks reading or reverts the local toggle/page state; the
+  row stays pending and is retried at that comic's next checkpoint,
+  per the progress-sync design's retry semantics.
 - **A queued closure panics** — the engine worker runs each request under
   `recover()`, converting a panic into a normal error result for that
   request's callback. Without this, a single unexpected edge case (e.g. a
