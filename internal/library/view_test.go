@@ -41,9 +41,9 @@ func (f *fakeEngine) SetRead(c yacreader.Comic, read bool) error {
 // running the received closure on drainOne's caller (the test's own
 // goroutine, every time) keeps all Fyne widget work on a single goroutine
 // in tests, sidestepping that limitation entirely.
-func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), initialFolderPath string, onFolderChanged func(string)) (*View, chan func()) {
+func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string)) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, onSettings, initialFolderPath, onFolderChanged, func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, onSettings, onOpenComic, initialFolderPath, onFolderChanged, func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -116,7 +116,7 @@ func TestView_RendersFoldersThenComics(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, "", func(string) {})
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {})
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending) // 1/2: folder tree load, which kicks off the comics load
@@ -142,7 +142,7 @@ func TestView_ContextMenuMarksRead(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, "", func(string) {})
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {})
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending) // 1/2: folder tree load, which kicks off the comics load
@@ -179,7 +179,7 @@ func TestView_InitialFolderPath_ResolvesToSavedFolder(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, "/Saga", func(string) {})
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "/Saga", func(string) {})
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending) // 1/2: folder tree load, which resolves initialFolderPath and kicks off the comics load
@@ -205,7 +205,7 @@ func TestView_InitialFolderPath_UnknownFolder_FallsBackToRoot(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, "/deleted-folder", func(string) {})
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "/deleted-folder", func(string) {})
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -230,7 +230,7 @@ func TestView_OpenFolder_NotifiesFolderChanged(t *testing.T) {
 
 	var notified []string
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, "", func(p string) { notified = append(notified, p) })
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(p string) { notified = append(notified, p) })
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending) // folder tree load -- also fires the initial notify (root, since initialFolderPath is "")
@@ -241,5 +241,37 @@ func TestView_OpenFolder_NotifiesFolderChanged(t *testing.T) {
 
 	if len(notified) != 2 || notified[0] != "/" || notified[1] != "/Saga" {
 		t.Fatalf("notified = %v, want [\"/\" \"/Saga\"] (initial root, then Saga)", notified)
+	}
+}
+
+func TestView_TappingComicTile_InvokesOnOpenComic(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {{ID: 1, FolderID: 1, Hash: "h1", Title: "A Comic", FileName: "a.cbz"}},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	var opened *yacreader.Comic
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(c yacreader.Comic) { opened = &c }, "", func(string) {})
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	if len(v.cachedItems) != 1 {
+		t.Fatalf("len(cachedItems) = %d, want 1", len(v.cachedItems))
+	}
+
+	tl := v.createItem().(*tile)
+	v.updateItem(0, tl)
+	tl.onTapped()
+
+	if opened == nil || opened.Hash != "h1" {
+		t.Fatalf("opened = %+v, want the tapped comic (hash h1)", opened)
 	}
 }

@@ -108,6 +108,8 @@ type View struct {
 	// test races against the test's own goroutine.
 	dispatch func(func())
 
+	onOpenComic func(yacreader.Comic)
+
 	initialFolderPath string
 	onFolderChanged   func(string)
 
@@ -126,13 +128,13 @@ type View struct {
 // New builds a Library view and immediately starts loading the folder
 // tree (see refreshTree) -- the grid is empty until that async load
 // completes. onSettings is called when the settings gear is tapped (the
-// caller wires this to firstrun.PickLibrary). initialFolderPath, if it
-// matches a folder in the loaded tree, is opened instead of the root;
-// onFolderChanged is called with the current folder's Path after that
-// initial resolution and on every subsequent navigation, so the caller
-// can persist it.
-func New(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), initialFolderPath string, onFolderChanged func(string)) *View {
-	return newView(win, worker, state, onSettings, initialFolderPath, onFolderChanged, fyne.Do)
+// caller wires this to firstrun.PickLibrary). onOpenComic is called when
+// a comic tile is tapped. initialFolderPath, if it matches a folder in
+// the loaded tree, is opened instead of the root; onFolderChanged is
+// called with the current folder's Path after that initial resolution
+// and on every subsequent navigation, so the caller can persist it.
+func New(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string)) *View {
+	return newView(win, worker, state, onSettings, onOpenComic, initialFolderPath, onFolderChanged, fyne.Do)
 }
 
 // newView is New's real constructor, taking dispatch explicitly so tests
@@ -143,8 +145,8 @@ func New(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings 
 // caller's next line overwrites it (confirmed directly: go test -race
 // flagged exactly this when the field was mutated post-construction
 // instead).
-func newView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), initialFolderPath string, onFolderChanged func(string), dispatch func(func())) *View {
-	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, initialFolderPath: initialFolderPath, onFolderChanged: onFolderChanged}
+func newView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), dispatch func(func())) *View {
+	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, onOpenComic: onOpenComic, initialFolderPath: initialFolderPath, onFolderChanged: onFolderChanged}
 
 	unreadCheck := widget.NewCheck("Unread first", func(checked bool) {
 		v.unreadFirst = checked
@@ -210,7 +212,7 @@ func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
 			title = "✓ " + title
 		}
 		t.label.SetText(title)
-		t.onTapped = nil // opening a comic is plan 3's scope, not this one
+		t.onTapped = func() { v.onOpenComic(c) }
 		t.onTappedSecondary = func(e *fyne.PointEvent) { v.showComicMenu(c, e) }
 	}
 	t.image.Refresh()
