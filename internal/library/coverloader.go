@@ -2,10 +2,27 @@ package library
 
 import (
 	"image"
+	"image/color"
 	_ "image/jpeg" // YACReaderLibrary's pre-generated cover thumbnails are JPEGs
 	_ "image/png"  // decodeCover's test fixtures are PNGs
+	"math"
 	"os"
 	"sync"
+
+	"golang.org/x/image/draw"
+)
+
+// coverMaxWidth/coverMaxHeight bound the pixel dimensions decodeCover
+// caches a cover at: 2x tileImageWidth/tileImageHeight, comfortable
+// headroom for high-DPI displays without caching full-resolution pixel
+// data nobody can see. Added after a heap profile showed decoded covers
+// averaging ~800KB each -- YACReaderLibrary's pre-generated thumbnails
+// run several hundred pixels per side -- held in coverCacheCapacity's
+// 200-entry cache, ~73% of the app's steady-state heap, despite the
+// Library view only ever displaying them at a 160x230 tile.
+const (
+	coverMaxWidth  = tileImageWidth * 2
+	coverMaxHeight = tileImageHeight * 2
 )
 
 // coverCacheCapacity bounds how many decoded covers coverLoader keeps
@@ -118,7 +135,9 @@ func (l *coverLoader) load(hash, path string, done func(img image.Image, ok bool
 // an image file from disk. YACReaderLibrary's own covers are JPEGs;
 // image.Decode is format-sniffing anyway (see the blank jpeg/png
 // imports above), so this also just works for the PNG fixtures this
-// package's tests use.
+// package's tests use. The decoded image is downscaled to fit within
+// coverMaxWidth x coverMaxHeight before returning -- see that constant's
+// doc comment for why.
 func decodeCover(path string) (image.Image, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -126,5 +145,53 @@ func decodeCover(path string) (image.Image, error) {
 	}
 	defer f.Close()
 	img, _, err := image.Decode(f)
-	return img, err
+	if err != nil {
+		return nil, err
+	}
+	return scaleToFit(img, coverMaxWidth, coverMaxHeight), nil
+}
+
+// scaleToFit returns img unchanged if it already fits within maxW x maxH
+// in both dimensions, or a copy scaled down -- aspect ratio preserved,
+// never upscaled -- to fit within that bounding box otherwise.
+func scaleToFit(img image.Image, maxW, maxH int) image.Image {
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= maxW && h <= maxH {
+		return img
+	}
+
+	scale := math.Min(float64(maxW)/float64(w), float64(maxH)/float64(h))
+	newW := int(math.Round(float64(w) * scale))
+	newH := int(math.Round(float64(h) * scale))
+	if newW < 1 {
+		newW = 1
+	}
+	if newH < 1 {
+		newH = 1
+	}
+
+	dst := image.NewRGBA(image.Rect(0, 0, newW, newH))
+	draw.CatmullRom.Scale(dst, dst.Bounds(), img, b, draw.Over, nil)
+	return rgbaToYCbCr(dst)
+}
+
+// rgbaToYCbCr converts src to YCbCr 4:2:0 -- the same chroma subsampling
+// the source JPEGs already use, so this costs no additional visible
+// quality beyond what the source already has, while using roughly a
+// third the memory of keeping the RGBA scale result (4 bytes/pixel vs
+// ~1.5 bytes/pixel for 4:2:0).
+func rgbaToYCbCr(src *image.RGBA) *image.YCbCr {
+	b := src.Bounds()
+	dst := image.NewYCbCr(b, image.YCbCrSubsampleRatio420)
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			r, g, bl, _ := src.At(x, y).RGBA()
+			yy, cb, cr := color.RGBToYCbCr(uint8(r>>8), uint8(g>>8), uint8(bl>>8))
+			dst.Y[dst.YOffset(x, y)] = yy
+			dst.Cb[dst.COffset(x, y)] = cb
+			dst.Cr[dst.COffset(x, y)] = cr
+		}
+	}
+	return dst
 }

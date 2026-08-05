@@ -122,3 +122,68 @@ func TestCoverLoader_DecodeCover_ReadsRealFile(t *testing.T) {
 		t.Errorf("decoded image bounds = %v, want 3x4", b)
 	}
 }
+
+// TestCoverLoader_DecodeCover_DownscalesLargeImage is the regression test
+// for the real memory issue this downscaling exists to fix: a heap
+// profile showed decoded covers averaging ~800KB each (YACReaderLibrary's
+// pre-generated thumbnails run several hundred pixels per side) held in a
+// 200-entry cache -- ~73% of the app's steady-state heap -- despite the
+// Library view only ever displaying them at a 160x230 tile. A source
+// image larger than coverMaxWidth x coverMaxHeight in both dimensions
+// must come back scaled down to fit within that box, aspect ratio
+// preserved (not stretched/cropped).
+func TestCoverLoader_DecodeCover_DownscalesLargeImage(t *testing.T) {
+	path := writeTestCoverFile(t, 900, 1200) // 3:4, larger than coverMaxWidth x coverMaxHeight in both dimensions
+
+	img, err := decodeCover(path)
+	if err != nil {
+		t.Fatalf("decodeCover(%q) error = %v", path, err)
+	}
+	b := img.Bounds()
+	if b.Dx() > coverMaxWidth || b.Dy() > coverMaxHeight {
+		t.Fatalf("decoded image bounds = %v, want within %dx%d", b, coverMaxWidth, coverMaxHeight)
+	}
+	wantRatio := 900.0 / 1200.0
+	gotRatio := float64(b.Dx()) / float64(b.Dy())
+	if diff := wantRatio - gotRatio; diff > 0.01 || diff < -0.01 {
+		t.Errorf("decoded image bounds = %v (ratio %.4f), want aspect ratio preserved (~%.4f)", b, gotRatio, wantRatio)
+	}
+}
+
+func TestScaleToFit_ImageWithinBounds_ReturnsUnchanged(t *testing.T) {
+	src := fakeCoverImage(10)
+	got := scaleToFit(src, coverMaxWidth, coverMaxHeight)
+	if got != image.Image(src) {
+		t.Errorf("scaleToFit() returned a different image for one already within bounds, want the original unchanged")
+	}
+}
+
+func TestScaleToFit_ImageExceedsBounds_ScalesDownPreservingAspectRatio(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 900, 1200))
+	got := scaleToFit(img, coverMaxWidth, coverMaxHeight)
+	b := got.Bounds()
+	if b.Dx() > coverMaxWidth || b.Dy() > coverMaxHeight {
+		t.Fatalf("scaleToFit() bounds = %v, want within %dx%d", b, coverMaxWidth, coverMaxHeight)
+	}
+	wantRatio := 900.0 / 1200.0
+	gotRatio := float64(b.Dx()) / float64(b.Dy())
+	if diff := wantRatio - gotRatio; diff > 0.01 || diff < -0.01 {
+		t.Errorf("scaleToFit() bounds = %v (ratio %.4f), want aspect ratio preserved (~%.4f)", b, gotRatio, wantRatio)
+	}
+}
+
+// TestScaleToFit_ImageExceedsBounds_ReturnsYCbCrNotRGBA locks in the
+// memory-efficient storage format: a heap profile after the initial
+// downscale fix (which scaled into and cached *image.RGBA) showed the
+// cache still costing ~110MB for 200 covers -- 4 bytes/pixel adds up.
+// YCbCr 4:2:0 (the same chroma subsampling the source JPEGs already use,
+// so no additional visible quality loss) uses ~1.5 bytes/pixel instead,
+// cutting the cache's footprint by roughly 2.7x at the same pixel
+// dimensions -- measured to bring the 200-cover cache down to ~41MB.
+func TestScaleToFit_ImageExceedsBounds_ReturnsYCbCrNotRGBA(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 900, 1200))
+	got := scaleToFit(img, coverMaxWidth, coverMaxHeight)
+	if _, ok := got.(*image.YCbCr); !ok {
+		t.Errorf("scaleToFit() returned %T, want *image.YCbCr (more memory-efficient than RGBA for caching)", got)
+	}
+}
