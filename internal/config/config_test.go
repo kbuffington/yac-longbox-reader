@@ -74,6 +74,7 @@ func TestSave_ThenLoad_RoundTrips(t *testing.T) {
 		LastFolderPath:           "/Image/Saga",
 		HideDuplicateSeriesNames: true,
 		HideFileExtensions:       true,
+		ReaderBackgroundWhite:    true,
 	}
 
 	if err := Save(path, want); err != nil {

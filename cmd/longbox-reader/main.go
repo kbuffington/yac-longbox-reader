@@ -131,10 +131,21 @@ func (a *application) onOpenComic(c yacreader.Comic) {
 				dialog.ShowError(err, a.win)
 				return
 			}
-			view := reader.New(a.win, a.worker, a.state, c, result.([]byte), a.backToLibrary)
+			view := reader.New(a.win, a.worker, a.state, c, result.([]byte), a.backToLibrary, a.cfg.ReaderBackgroundWhite, a.onReaderBackgroundColorChanged)
 			a.win.SetContent(view.CanvasObject())
 		})
 	})
+}
+
+// onReaderBackgroundColorChanged persists a Reading Settings background-
+// color change (see internal/reader.View's onBackgroundColorChanged
+// param) -- called immediately as the toggle is flipped, matching that
+// dialog's apply-immediately behavior.
+func (a *application) onReaderBackgroundColorChanged(white bool) {
+	a.cfg.ReaderBackgroundWhite = white
+	if err := config.Save(a.configPath, a.cfg); err != nil {
+		dialog.ShowError(err, a.win)
+	}
 }
 
 // backToLibrary swaps window content back to the retained *library.View

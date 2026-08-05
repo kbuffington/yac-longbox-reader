@@ -8,9 +8,9 @@ import (
 	"fyne.io/fyne/v2/theme"
 )
 
-func TestProgressBarColors_RedirectsForegroundToWhite(t *testing.T) {
+func TestOverlayBarColors_RedirectsForegroundToWhite(t *testing.T) {
 	base := theme.DefaultTheme()
-	pc := progressBarColors{base}
+	pc := overlayBarColors{base}
 
 	for _, variant := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark} {
 		got := pc.Color(theme.ColorNameForeground, variant)
@@ -20,9 +20,9 @@ func TestProgressBarColors_RedirectsForegroundToWhite(t *testing.T) {
 	}
 }
 
-func TestProgressBarColors_PassesThroughOtherNames(t *testing.T) {
+func TestOverlayBarColors_PassesThroughOtherNames(t *testing.T) {
 	base := theme.DefaultTheme()
-	pc := progressBarColors{base}
+	pc := overlayBarColors{base}
 
 	got := pc.Color(theme.ColorNamePrimary, theme.VariantLight)
 	want := base.Color(theme.ColorNamePrimary, theme.VariantLight)

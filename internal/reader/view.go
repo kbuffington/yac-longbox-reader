@@ -1,33 +1,35 @@
 // Package reader implements the Fyne UI's comic-reading screen: a
 // full-window page image with left/right click zones, arrow-key/spacebar
 // navigation (plus Home/End to jump straight to the first/last page), a
-// title bar (back arrow, comic title -- always visible except in
-// fullscreen), and a bottom progress bar (current page, a draggable
-// slider, total pages) that fades in when Up is pressed and auto-hides
-// after progressBarHideDelay, independent of fullscreen/windowed mode.
+// top overlay bar (comic title, settings cog) and a bottom overlay
+// progress bar (current page, a draggable slider, total pages) that both
+// fade in together when Up is pressed and auto-hide together after
+// progressBarHideDelay, independent of fullscreen/windowed mode. An
+// always-visible back button floats above both, in its own layer outside
+// that fade cycle, so there's always a way back to the Library view (see
+// backbutton.go). The settings cog opens the Reading Settings dialog
+// (readingsettings.go) for the "Background color" (white/black)
+// preference applied to the page area's letterbox background.
 package reader
 
 import (
+	"image/color"
 	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
-	"fyne.io/fyne/v2/theme"
-	"fyne.io/fyne/v2/widget"
+	"fyne.io/fyne/v2/layout"
 
 	"longbox-reader/engine/yacreader"
 	"longbox-reader/internal/engineworker"
 )
 
-// progressBarHideDelay is how long the progress bar stays visible after
-// the mouse last moved over the page area before it auto-hides. A var,
-// not a const, so tests can shrink it instead of actually waiting 3 real
-// seconds. Unlike the title bar (back arrow, comic title -- visible
-// except in fullscreen, see toggleFullScreen/exitFullScreen), this
-// fade/auto-hide behavior applies regardless of fullscreen or windowed
-// mode.
+// progressBarHideDelay is how long the top bar and progress bar stay
+// visible after Up was last pressed before they auto-hide together. A
+// var, not a const, so tests can shrink it instead of actually waiting 3
+// real seconds. Applies regardless of fullscreen or windowed mode.
 var progressBarHideDelay = 3 * time.Second
 
 // Engine is the subset of *enginestate.State the Reader view needs.
@@ -59,59 +61,86 @@ type View struct {
 	dispatch func(func())
 	onBack   func()
 
+	// onBackgroundColorChanged reports a Reading Settings background-color
+	// change to the caller (cmd/longbox-reader persists it to config.json)
+	// -- see setBackgroundWhite.
+	onBackgroundColorChanged func(white bool)
+
 	busy bool // true while a page-turn/close request is in flight
 
-	titleLabel           *widget.Label
-	progressBar          *progressBar
-	progressBarHideTimer *time.Timer
-	pageImage            *canvas.Image
-	titleBar             *fyne.Container
-	container            *fyne.Container
+	topBar        *topBar
+	progressBar   *progressBar
+	backButton    *backButton
+	barsLayer     *fyne.Container
+	barsHideTimer *time.Timer
+	pageImage     *canvas.Image
+	pageArea      *pageArea
+	container     *fyne.Container
+
+	backgroundWhite bool
 }
 
 // New builds a Reader view already showing firstPage (the comic's
 // current page, already fetched by the caller via
 // enginestate.State.OpenComic) for comic c. onBack is called once the
 // comic has been closed (see back), so the caller can swap window
-// content back to the Library view.
-func New(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage []byte, onBack func()) *View {
-	return newView(win, worker, state, c, firstPage, onBack, fyne.Do)
+// content back to the Library view. backgroundWhite seeds the page
+// area's letterbox background (see internal/config.Config's
+// ReaderBackgroundWhite, whose zero value is false/black);
+// onBackgroundColorChanged is called with the new value whenever the
+// Reading Settings dialog's toggle changes it, so the caller can persist
+// it.
+func New(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage []byte, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool)) *View {
+	return newView(win, worker, state, c, firstPage, onBack, backgroundWhite, onBackgroundColorChanged, fyne.Do)
 }
 
 // newView is New's real constructor, taking dispatch explicitly so tests
 // can install their channel-based dispatch -- same reasoning as
 // internal/library's newView.
-func newView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage []byte, onBack func(), dispatch func(func())) *View {
-	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, onBack: onBack}
+func newView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage []byte, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), dispatch func(func())) *View {
+	v := &View{
+		worker:                   worker,
+		state:                    state,
+		win:                      win,
+		dispatch:                 dispatch,
+		onBack:                   onBack,
+		onBackgroundColorChanged: onBackgroundColorChanged,
+		backgroundWhite:          backgroundWhite,
+	}
 
-	backBtn := widget.NewButtonWithIcon("", theme.NavigateBackIcon(), v.back)
-	v.titleLabel = widget.NewLabel(comicTitle(c))
-	v.titleBar = container.NewBorder(nil, nil, backBtn, nil, v.titleLabel)
-
+	v.topBar = newTopBar(comicTitle(c), v.openReadingSettings)
 	v.progressBar = newProgressBar(state.PageCount(), v.seekPage)
+	v.backButton = newBackButton(backgroundWhite, v.back)
 
 	v.pageImage = canvas.NewImageFromResource(nil)
 	v.pageImage.FillMode = canvas.ImageFillContain
-	area := newPageArea(v.pageImage, v.prevPage, v.nextPage)
+	v.pageArea = newPageArea(v.pageImage, backgroundColor(backgroundWhite), v.prevPage, v.nextPage)
 
-	// The progress bar floats over the page image instead of sharing its
-	// Border with it: two full-size Stack layers, image below and a
-	// bar-only overlay on top (last in a Stack renders/hit-tests on top --
+	// pageArea is the sole layer that determines the window's content
+	// size: both fading bars float over it as a single Border with no
+	// center object (top=topBar, bottom=progressBar) stacked on top, so
+	// showing/hiding either bar -- via Up-press/auto-hide or fullscreen --
+	// never resizes the image (last in a Stack renders/hit-tests on top --
 	// see layout.NewStackLayout's doc comment and
 	// internal/driver/util.go's FindObjectAtPositionMatching, both
-	// confirmed directly). imageLayer alone controls the image's size
-	// (only the title bar, via fullscreen, ever changes it); the overlay's
-	// inner Border has only a bottom child, so it draws just the bar
-	// pinned to the true bottom edge and leaves the rest transparent,
-	// letting the image show through unaffected by the bar's visibility.
-	imageLayer := container.NewBorder(v.titleBar, nil, nil, nil, area)
-	progressOverlay := container.NewBorder(nil, v.progressBar, nil, nil)
-	v.container = container.NewStack(imageLayer, progressOverlay)
+	// confirmed directly). backLayer positions backButton in that same
+	// top-left corner but as a further, separate overlay on top of
+	// everything else -- it's not part of overlayBars, and so isn't
+	// touched by topBar/progressBar's Show()/Hide() at all, keeping it
+	// visible regardless of the other bars' fade state. Padded to match
+	// topBar's own inner padding so the button lines up with where it
+	// used to sit when it was still part of topBar.
+	v.barsLayer = container.NewBorder(v.topBar, v.progressBar, nil, nil)
+	backLayer := container.NewBorder(
+		container.New(layout.NewCustomPaddedLayout(progressBarPadding, progressBarPadding, progressBarPadding, progressBarPadding), container.NewHBox(v.backButton)),
+		nil, nil, nil,
+	)
+	v.container = container.NewStack(v.pageArea, v.barsLayer, backLayer)
 
 	win.Canvas().SetOnTypedKey(v.typedKey)
 
 	v.showPage(firstPage)
-	v.resetProgressBarHideTimer()
+	v.resetBarsHideTimer()
 	return v
 }
 
@@ -120,6 +149,16 @@ func comicTitle(c yacreader.Comic) string {
 		return c.Title
 	}
 	return c.FileName
+}
+
+// backgroundColor maps the Reading Settings "Background color" toggle's
+// boolean state to the actual fixed color pageArea should paint --
+// white/black are the only two choices, per the design.
+func backgroundColor(white bool) color.Color {
+	if white {
+		return color.White
+	}
+	return color.Black
 }
 
 // CanvasObject returns the view's root canvas object, ready to set as a
@@ -139,7 +178,7 @@ func (v *View) typedKey(e *fyne.KeyEvent) {
 	case fyne.KeyEnd:
 		v.seekPage(v.state.PageCount() - 1)
 	case fyne.KeyUp:
-		v.showProgressBar()
+		v.showBars()
 	case fyne.KeyF:
 		v.toggleFullScreen()
 	case fyne.KeyEscape:
@@ -151,26 +190,21 @@ func (v *View) typedKey(e *fyne.KeyEvent) {
 	}
 }
 
-// toggleFullScreen/exitFullScreen are local window/UI state only (no
-// Engine call, no worker round trip needed) -- fullscreen also hides the
-// title bar (back arrow, comic title), per the design spec's "fullscreen
-// ... hiding the title bar too". The progress bar is unaffected -- it
-// has its own, separate fade/auto-hide behavior (see
-// resetProgressBarHideTimer) that applies regardless of fullscreen.
-// Border layout skips hidden children entirely, so the page image takes
-// the full window once the title bar is hidden.
+// toggleFullScreen/exitFullScreen are local window state only (no Engine
+// call, no worker round trip needed). Neither touches topBar/progressBar
+// visibility -- both bars are governed solely by the shared Up-press/
+// auto-hide timer (see showBars/resetBarsHideTimer), the same in
+// fullscreen or windowed mode.
 func (v *View) toggleFullScreen() {
 	if v.win.FullScreen() {
 		v.exitFullScreen()
 		return
 	}
 	v.win.SetFullScreen(true)
-	v.titleBar.Hide()
 }
 
 func (v *View) exitFullScreen() {
 	v.win.SetFullScreen(false)
-	v.titleBar.Show()
 }
 
 func (v *View) showPage(data []byte) {
@@ -179,25 +213,59 @@ func (v *View) showPage(data []byte) {
 	v.progressBar.SetCurrentPage(v.state.CurrentPage())
 }
 
-// showProgressBar shows the progress bar and restarts its auto-hide
-// countdown. Called directly from typedKey (KeyUp), which Fyne already
-// dispatches on the UI goroutine, so no v.dispatch needed here -- only
-// resetProgressBarHideTimer's own delayed callback (fired on its own
-// goroutine by time.AfterFunc) needs that.
-func (v *View) showProgressBar() {
+// showBars shows both the top bar and the progress bar and restarts
+// their shared auto-hide countdown. Called directly from typedKey
+// (KeyUp), which Fyne already dispatches on the UI goroutine, so no
+// v.dispatch needed here -- only resetBarsHideTimer's own delayed
+// callback (fired on its own goroutine by time.AfterFunc) needs that.
+func (v *View) showBars() {
+	v.topBar.Show()
 	v.progressBar.Show()
-	v.resetProgressBarHideTimer()
+	// container.NewBorder's layout skips resizing top/bottom children
+	// while they're Hidden, so if the window was resized (e.g. an F
+	// fullscreen toggle) while topBar/progressBar were auto-hidden,
+	// they're still carrying whatever width they had before that resize.
+	// Refresh forces barsLayer to recompute their size for the window's
+	// current dimensions -- Resize() alone would no-op here since
+	// barsLayer's own size didn't just change, only its children's
+	// Hidden state did.
+	v.barsLayer.Refresh()
+	v.backButton.SetBarVisible(true)
+	v.resetBarsHideTimer()
 }
 
-func (v *View) resetProgressBarHideTimer() {
-	if v.progressBarHideTimer != nil {
-		v.progressBarHideTimer.Stop()
+func (v *View) resetBarsHideTimer() {
+	if v.barsHideTimer != nil {
+		v.barsHideTimer.Stop()
 	}
-	v.progressBarHideTimer = time.AfterFunc(progressBarHideDelay, func() {
+	v.barsHideTimer = time.AfterFunc(progressBarHideDelay, func() {
 		v.dispatch(func() {
+			v.topBar.Hide()
 			v.progressBar.Hide()
+			v.backButton.SetBarVisible(false)
 		})
 	})
+}
+
+// openReadingSettings shows the Reading Settings dialog (the settings
+// cog's only action -- see topbar.go), seeded with the current
+// background-color state and wired to apply changes immediately via
+// setBackgroundWhite.
+func (v *View) openReadingSettings() {
+	showReadingSettings(v.win, v.backgroundWhite, v.setBackgroundWhite)
+}
+
+// setBackgroundWhite applies a Reading Settings background-color change
+// immediately (no Save/Cancel staging) to the live page area, then
+// reports it to the caller via onBackgroundColorChanged so it can be
+// persisted.
+func (v *View) setBackgroundWhite(white bool) {
+	v.backgroundWhite = white
+	v.pageArea.SetBackgroundColor(backgroundColor(white))
+	v.backButton.SetPageBackgroundWhite(white)
+	if v.onBackgroundColorChanged != nil {
+		v.onBackgroundColorChanged(white)
+	}
 }
 
 // turnPage runs fetch (a call that returns a new current page's bytes --
@@ -242,8 +310,8 @@ func (v *View) seekPage(page int) {
 // the worker goroutine.
 func (v *View) back() {
 	v.win.Canvas().SetOnTypedKey(nil)
-	if v.progressBarHideTimer != nil {
-		v.progressBarHideTimer.Stop()
+	if v.barsHideTimer != nil {
+		v.barsHideTimer.Stop()
 	}
 	v.worker.Submit(func() (any, error) {
 		return nil, v.state.CloseComic()

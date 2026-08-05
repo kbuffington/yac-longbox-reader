@@ -3,6 +3,7 @@ package reader
 import (
 	"bytes"
 	"image"
+	"image/color"
 	"image/png"
 	"testing"
 	"time"
@@ -82,10 +83,21 @@ func (f *fakeEngine) CloseComic() error {
 // reasoning as internal/library's identically-named helper: Fyne's test
 // driver doesn't marshal fyne.Do the way the real desktop driver does, so
 // tests route dispatch through a channel drained on the test's own
-// goroutine instead.
+// goroutine instead. backgroundWhite defaults to false (black) and
+// onBackgroundColorChanged to nil -- see newTestViewWithBackground for
+// tests that need to control or observe those.
 func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage []byte, onBack func()) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, c, firstPage, onBack, func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, c, firstPage, onBack, false, nil, func(fn func()) { pending <- fn })
+	return v, pending
+}
+
+// newTestViewWithBackground is newTestView plus explicit control over the
+// background-color constructor param and its change callback, for tests
+// that exercise the Reading Settings background-color feature.
+func newTestViewWithBackground(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage []byte, backgroundWhite bool, onBackgroundColorChanged func(bool)) (*View, chan func()) {
+	pending := make(chan func(), 8)
+	v := newView(win, worker, state, c, firstPage, func() {}, backgroundWhite, onBackgroundColorChanged, func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -110,8 +122,8 @@ func TestView_ShowsFirstPageAndTitle(t *testing.T) {
 	v, _ := newTestView(win, worker, engine, comic, testPage(), func() {})
 	win.SetContent(v.CanvasObject())
 
-	if v.titleLabel.Text != "Saga 01" {
-		t.Errorf("titleLabel.Text = %q, want %q", v.titleLabel.Text, "Saga 01")
+	if v.topBar.titleLabel.Text != "Saga 01" {
+		t.Errorf("topBar.titleLabel.Text = %q, want %q", v.topBar.titleLabel.Text, "Saga 01")
 	}
 	if v.progressBar.currentLabel.Text != "1" {
 		t.Errorf("progressBar.currentLabel.Text = %q, want %q", v.progressBar.currentLabel.Text, "1")
@@ -323,12 +335,13 @@ func TestView_KeyHomeEnd_JumpsToFirstAndLastPage(t *testing.T) {
 	}
 }
 
-// TestView_KeyF_TogglesFullScreenAndTitleBar covers the fullscreen
-// toggle: F both flips the window's fullscreen state and hides/shows the
-// title bar (back arrow, comic title, page count), matching the design
-// spec's "fullscreen ... hiding the title bar too". Both are local
-// window/UI state, no worker round trip needed.
-func TestView_KeyF_TogglesFullScreenAndTitleBar(t *testing.T) {
+// TestView_KeyF_TogglesFullScreen covers the fullscreen toggle. Unlike
+// before this package's overlay-bar restructuring, F no longer touches
+// topBar/progressBar visibility at all -- both bars are now governed
+// solely by the shared Up-press/auto-hide timer (see
+// TestView_KeyUp_ShowsBothBars, TestView_Bars_AutoHideAfterDelay), the
+// same in fullscreen or windowed mode.
+func TestView_KeyF_TogglesFullScreen(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{pages: testPages(1), current: 0}
 	worker := engineworker.New()
@@ -344,16 +357,10 @@ func TestView_KeyF_TogglesFullScreenAndTitleBar(t *testing.T) {
 	if !win.FullScreen() {
 		t.Fatal("FullScreen() = false after F, want true")
 	}
-	if v.titleBar.Visible() {
-		t.Error("titleBar.Visible() = true while fullscreen, want hidden")
-	}
 
 	handler(&fyne.KeyEvent{Name: fyne.KeyF})
 	if win.FullScreen() {
 		t.Fatal("FullScreen() = true after second F, want false")
-	}
-	if !v.titleBar.Visible() {
-		t.Error("titleBar.Visible() = false after exiting fullscreen, want visible")
 	}
 }
 
@@ -388,10 +395,11 @@ func TestView_Escape_WhileFullScreen_ExitsFullScreenNotBack(t *testing.T) {
 	}
 }
 
-// TestView_KeyUp_ShowsProgressBar confirms pressing Up re-shows the
-// progress bar -- the title bar (back arrow, comic title) is unaffected;
-// only the progress bar fades/auto-hides.
-func TestView_KeyUp_ShowsProgressBar(t *testing.T) {
+// TestView_KeyUp_ShowsBothBars confirms pressing Up re-shows both the
+// top bar (back arrow, comic title, settings cog) and the bottom
+// progress bar together -- they share a single show/hide timer (see
+// View.showBars).
+func TestView_KeyUp_ShowsBothBars(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{pages: testPages(1), current: 0}
 	worker := engineworker.New()
@@ -401,23 +409,25 @@ func TestView_KeyUp_ShowsProgressBar(t *testing.T) {
 	v, _ := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
 	win.SetContent(v.CanvasObject())
 
-	v.progressBar.Hide() // simulate it having already auto-hidden
+	v.progressBar.Hide() // simulate both having already auto-hidden
+	v.topBar.Hide()
 
 	win.Canvas().OnTypedKey()(&fyne.KeyEvent{Name: fyne.KeyUp})
 
 	if !v.progressBar.Visible() {
 		t.Error("progressBar.Visible() = false after KeyUp, want true")
 	}
-	if !v.titleBar.Visible() {
-		t.Error("titleBar.Visible() = false, want it unaffected by KeyUp")
+	if !v.topBar.Visible() {
+		t.Error("topBar.Visible() = false after KeyUp, want true")
 	}
 }
 
-// TestView_ProgressBar_AutoHidesAfterDelay overrides the package-level
+// TestView_Bars_AutoHideAfterDelay overrides the package-level
 // progressBarHideDelay to a tiny duration so the test doesn't actually
 // wait 3 real seconds -- drainOne blocks until the timer's dispatched
-// hide arrives, so no explicit sleep is needed either.
-func TestView_ProgressBar_AutoHidesAfterDelay(t *testing.T) {
+// hide arrives, so no explicit sleep is needed either. Both bars share
+// the same timer, so both must hide together.
+func TestView_Bars_AutoHideAfterDelay(t *testing.T) {
 	original := progressBarHideDelay
 	progressBarHideDelay = 10 * time.Millisecond
 	defer func() { progressBarHideDelay = original }()
@@ -431,14 +441,56 @@ func TestView_ProgressBar_AutoHidesAfterDelay(t *testing.T) {
 	v, pending := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
 	win.SetContent(v.CanvasObject())
 
-	v.showProgressBar()
+	v.showBars()
 	drainOne(t, pending)
 
 	if v.progressBar.Visible() {
 		t.Error("progressBar.Visible() = true after the hide delay elapsed, want false")
 	}
-	if !v.titleBar.Visible() {
-		t.Error("titleBar.Visible() = false, want it unaffected by the progress bar's auto-hide")
+	if v.topBar.Visible() {
+		t.Error("topBar.Visible() = true after the hide delay elapsed, want false")
+	}
+}
+
+// TestView_ShowBars_ResizesToCurrentWindowSize_AfterHiddenDuringResize is
+// the regression test for a real layout bug: container.NewBorder skips
+// resizing its top/bottom/left/right children while they're Hidden (see
+// layout.NewBorderLayout's Layout implementation) -- so if topBar/
+// progressBar were hidden at the moment the window resized (e.g. an F
+// fullscreen toggle after they'd already auto-hidden), they kept
+// whatever stale width they'd last been resized to. Showing them again
+// afterward would then draw them either short of the window's new right
+// edge (window grew) or overflowing past it (window shrank), because
+// nothing had ever told the Border to recompute their size for the
+// window's current dimensions. showBars must force that recomputation
+// itself.
+func TestView_ShowBars_ResizesToCurrentWindowSize_AfterHiddenDuringResize(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+	win.Resize(fyne.NewSize(400, 400))
+	v.container.Refresh()
+
+	v.topBar.Hide()
+	v.progressBar.Hide()
+
+	// Simulate an F fullscreen toggle: the window resizes while both
+	// bars are hidden.
+	win.Resize(fyne.NewSize(800, 600))
+
+	v.showBars()
+
+	wantWidth := v.container.Size().Width
+	if w := v.topBar.Size().Width; w != wantWidth {
+		t.Errorf("topBar.Size().Width = %v after showBars() following a resize while hidden, want %v (the window's current width)", w, wantWidth)
+	}
+	if w := v.progressBar.Size().Width; w != wantWidth {
+		t.Errorf("progressBar.Size().Width = %v after showBars() following a resize while hidden, want %v (the window's current width)", w, wantWidth)
 	}
 }
 
@@ -471,5 +523,164 @@ func TestView_ProgressBar_OverlaysWithoutShrinkingPageImage(t *testing.T) {
 
 	if shownHeight != hiddenHeight {
 		t.Errorf("pageImage height = %v while progress bar shown, want %v (unchanged from hidden) -- the bar should overlay, not reserve layout space", shownHeight, hiddenHeight)
+	}
+}
+
+// TestView_TopBar_OverlaysWithoutShrinkingPageImage is topBar's
+// counterpart to TestView_ProgressBar_OverlaysWithoutShrinkingPageImage:
+// before this package's overlay-bar restructuring, the title bar shared
+// a container.NewBorder with the page image directly, so toggling its
+// visibility (originally only via fullscreen) resized the image. Now
+// that the top bar fades in/out on the same Up-press timer as the
+// progress bar, that old bug would otherwise resurface on every
+// KeyUp/auto-hide cycle instead of just on fullscreen toggle.
+func TestView_TopBar_OverlaysWithoutShrinkingPageImage(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+	win.Resize(fyne.NewSize(400, 400))
+
+	v.topBar.Hide()
+	v.container.Refresh()
+	hiddenHeight := v.pageImage.Size().Height
+
+	v.topBar.Show()
+	v.container.Refresh()
+	shownHeight := v.pageImage.Size().Height
+
+	if shownHeight != hiddenHeight {
+		t.Errorf("pageImage height = %v while top bar shown, want %v (unchanged from hidden) -- the bar should overlay, not reserve layout space", shownHeight, hiddenHeight)
+	}
+}
+
+// TestView_InitialBackgroundColor_FromConstructorParam confirms New's
+// backgroundWhite param seeds pageArea's letterbox background --
+// defaulting to black is enforced by the caller (cmd/longbox-reader's
+// Config.ReaderBackgroundWhite zero value), not by View itself.
+func TestView_InitialBackgroundColor_FromConstructorParam(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithBackground(win, worker, engine, yacreader.Comic{}, testPage(), true, nil)
+
+	if v.pageArea.bg.FillColor != color.White {
+		t.Errorf("pageArea.bg.FillColor = %v, want white (backgroundWhite=true passed to New)", v.pageArea.bg.FillColor)
+	}
+}
+
+// TestView_SetBackgroundWhite_UpdatesPageAreaAndCallsCallback covers the
+// Reading Settings toggle's effect (see readingsettings.go/topbar.go's
+// settings cog): applying immediately means the page area's letterbox
+// color must change right away, and the change must be reported back to
+// the caller (main.go persists it to config.json) via
+// onBackgroundColorChanged.
+func TestView_SetBackgroundWhite_UpdatesPageAreaAndCallsCallback(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	var called bool
+	var gotWhite bool
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithBackground(win, worker, engine, yacreader.Comic{}, testPage(), false, func(white bool) {
+		called = true
+		gotWhite = white
+	})
+
+	v.setBackgroundWhite(true)
+
+	if v.pageArea.bg.FillColor != color.White {
+		t.Errorf("pageArea.bg.FillColor = %v after setBackgroundWhite(true), want white", v.pageArea.bg.FillColor)
+	}
+	if !called || !gotWhite {
+		t.Errorf("onBackgroundColorChanged called = %v with %v, want true with true", called, gotWhite)
+	}
+}
+
+// TestView_BackButton_Tapped_TriggersBack confirms the always-visible
+// back button (see backbutton.go) is wired to the same back() path as
+// the old in-bar button was -- closing the comic and calling onBack.
+func TestView_BackButton_Tapped_TriggersBack(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	backCalled := false
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() { backCalled = true })
+	win.SetContent(v.CanvasObject())
+
+	v.backButton.Tapped(&fyne.PointEvent{})
+	drainOne(t, pending)
+
+	if !engine.closeCalled || !backCalled {
+		t.Errorf("closeCalled = %v, backCalled = %v, want both true", engine.closeCalled, backCalled)
+	}
+}
+
+// TestView_BackButton_TracksBarVisibility_AcrossShowAndAutoHide is the
+// integration test for the sync between View's shared bars timer and
+// backButton's color scheme: while topBar/progressBar are visible, the
+// back button matches them (black/white) regardless of the page
+// background; once they auto-hide, it switches to blending with the
+// page's own background color. Also confirms the button itself never
+// hides, unlike the two fading bars.
+func TestView_BackButton_TracksBarVisibility_AcrossShowAndAutoHide(t *testing.T) {
+	original := progressBarHideDelay
+	progressBarHideDelay = 10 * time.Millisecond
+	defer func() { progressBarHideDelay = original }()
+
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithBackground(win, worker, engine, yacreader.Comic{}, testPage(), true, nil)
+	win.SetContent(v.CanvasObject())
+
+	if v.backButton.bg.FillColor != color.Black {
+		t.Errorf("backButton.bg.FillColor = %v while bars visible, want black (page background is white, but the bars being visible takes priority)", v.backButton.bg.FillColor)
+	}
+
+	v.showBars()
+	drainOne(t, pending) // the auto-hide timer fires and hides both bars
+
+	if v.backButton.bg.FillColor != color.White {
+		t.Errorf("backButton.bg.FillColor = %v after bars auto-hid, want white (matches the page's white background)", v.backButton.bg.FillColor)
+	}
+	if !v.backButton.Visible() {
+		t.Error("backButton.Visible() = false after bars auto-hid, want true -- it never hides")
+	}
+}
+
+// TestView_SetBackgroundWhite_SyncsBackButtonPageColor confirms a
+// Reading Settings background-color change also updates backButton's
+// own page-matching scheme, not just pageArea's letterbox color.
+func TestView_SetBackgroundWhite_SyncsBackButtonPageColor(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithBackground(win, worker, engine, yacreader.Comic{}, testPage(), false, nil)
+	win.SetContent(v.CanvasObject())
+
+	v.setBackgroundWhite(true)
+	v.backButton.SetBarVisible(false) // simulate the bars having already faded
+
+	if v.backButton.bg.FillColor != color.White {
+		t.Errorf("backButton.bg.FillColor = %v, want white after setBackgroundWhite(true) while bars hidden", v.backButton.bg.FillColor)
 	}
 }

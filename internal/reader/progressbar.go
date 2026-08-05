@@ -21,23 +21,25 @@ import (
 // coincidence.
 var progressBarRed = color.NRGBA{R: 0xc6, G: 0x28, B: 0x28, A: 0xff}
 
-// progressBarPadding is the space between the red background's edges and
-// the labels/slider inside it.
+// progressBarPadding is the space between an overlay bar's fixed-color
+// background and the content inside it -- shared with topBar, whose
+// fixed black background gets the same padding.
 const progressBarPadding = 8
 
-// progressBarColors redirects ColorNameForeground to white, which is
-// widget.Label's default text color -- so the bar's two page-number
-// labels read clearly against progressBarRed instead of whatever the
-// active theme's ordinary (dark-on-light or light-on-dark) text color
-// is. seekSlider itself doesn't consult theme colors at all (it paints
-// fixed white/red shapes directly), so this override only ever affects
-// the labels in practice. Delegates every other lookup unchanged, same
-// pattern as noShadowTheme/mutedTheme.
-type progressBarColors struct {
+// overlayBarColors redirects ColorNameForeground to white, which is
+// widget.Label's default text color -- so a bar's text/icon content
+// reads clearly against its own fixed-color background (progressBarRed
+// for progressBar, black for topBar) instead of whatever the active
+// theme's ordinary (dark-on-light or light-on-dark) foreground color is.
+// seekSlider itself doesn't consult theme colors at all (it paints fixed
+// white/red shapes directly), so this override only ever affects label/
+// icon-tinting lookups in practice. Delegates every other lookup
+// unchanged, same pattern as noShadowTheme/mutedTheme.
+type overlayBarColors struct {
 	fyne.Theme
 }
 
-func (p progressBarColors) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) color.Color {
+func (p overlayBarColors) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) color.Color {
 	if name == theme.ColorNameForeground {
 		return color.White
 	}
@@ -74,7 +76,7 @@ func newProgressBar(total int, onSeek func(page int)) *progressBar {
 	p.totalLabel = widget.NewLabel(fmt.Sprintf("%d", total))
 
 	bar := container.NewBorder(nil, nil, p.currentLabel, p.totalLabel, p.slider)
-	mutedBar := container.NewThemeOverride(bar, progressBarColors{theme.DefaultTheme()})
+	mutedBar := container.NewThemeOverride(bar, overlayBarColors{theme.DefaultTheme()})
 	padded := container.New(layout.NewCustomPaddedLayout(progressBarPadding, progressBarPadding, progressBarPadding, progressBarPadding), mutedBar)
 
 	bg := canvas.NewRectangle(progressBarRed)

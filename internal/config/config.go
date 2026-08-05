@@ -42,7 +42,12 @@ type LibraryConfig struct {
 // issues" setting; unlike every other field here, cmd/longbox-reader's
 // main() seeds this one to true (not Go's bool zero value) the first
 // time Settings is ever shown for a brand new install -- see main's
-// comment at that call site.
+// comment at that call site. ReaderBackgroundWhite is the Reader view's
+// Reading Settings "Background color" toggle: false (the zero value, so
+// also whatever an existing config.json without this key reads as)
+// means black, true means white -- chosen specifically so the "default
+// to black" requirement falls out of Go's ordinary zero value, unlike
+// HideFileExtensions above, with no first-run special-casing needed.
 type Config struct {
 	Libraries                []LibraryConfig `json:"libraries"`
 	WindowWidth              int             `json:"windowWidth,omitempty"`
@@ -51,6 +56,7 @@ type Config struct {
 	LastFolderPath           string          `json:"lastFolderPath,omitempty"`
 	HideDuplicateSeriesNames bool            `json:"hideDuplicateSeriesNames,omitempty"`
 	HideFileExtensions       bool            `json:"hideFileExtensions,omitempty"`
+	ReaderBackgroundWhite    bool            `json:"readerBackgroundWhite,omitempty"`
 }
 
 // Path returns this app's config file path in the OS user-config
