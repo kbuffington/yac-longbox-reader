@@ -11,10 +11,12 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/dialog"
-	nativedialog "github.com/sqweek/dialog"
+	"github.com/ncruces/zenity"
 )
 
-// PickLibrary opens the OS's native folder-browse dialog, expecting the
+// PickLibrary opens the OS's native folder-browse dialog (on Windows, the
+// modern IFileOpenDialog with FOS_PICKFOLDERS -- a real "Select Folder"
+// dialog, not the older SHBrowseForFolder tree-view style), expecting the
 // user to choose a .yacreaderlibrary directory (validated by checking
 // library.ydb exists inside it). startDir, if non-empty, is where the
 // dialog starts browsing (e.g. the currently active library's directory,
@@ -24,19 +26,18 @@ import (
 // onCancelled is called if the user dismisses the dialog without
 // choosing, or chooses an invalid folder (after an error dialog explains
 // why). win is used only for that error dialog -- the native picker
-// itself has no parent-window concept in the underlying library
-// (github.com/sqweek/dialog), so unlike a typical modal it doesn't block
-// input to win while open.
+// itself isn't attached to a parent window here, so unlike a typical
+// modal it doesn't block input to win while open.
 //
-// nativedialog.Directory().Browse() blocks the calling goroutine until the
-// user responds; called here directly from a button's OnTapped handler
-// (Fyne's single UI goroutine), which is fine -- same as any native modal,
-// this is expected to block until the dialog closes, and nothing else
-// needs to run on that goroutine in the meantime.
+// zenity.SelectFile blocks the calling goroutine until the user responds;
+// called here directly from a button's OnTapped handler (Fyne's single UI
+// goroutine), which is fine -- same as any native modal, this is expected
+// to block until the dialog closes, and nothing else needs to run on that
+// goroutine in the meantime.
 func PickLibrary(win fyne.Window, startDir string, onChosen func(dir string), onCancelled func()) {
-	dir, err := nativedialog.Directory().Title("Select your .yacreaderlibrary folder").SetStartDir(startDir).Browse()
+	dir, err := zenity.SelectFile(zenity.Title("Select your .yacreaderlibrary folder"), zenity.Directory(), zenity.Filename(startDir))
 	if err != nil {
-		if !errors.Is(err, nativedialog.ErrCancelled) {
+		if !errors.Is(err, zenity.ErrCanceled) {
 			dialog.ShowError(err, win)
 		}
 		onCancelled()
