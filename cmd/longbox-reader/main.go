@@ -64,7 +64,7 @@ func (a *application) openLibrary(dir, name string) {
 	if err := config.Save(a.configPath, a.cfg); err != nil {
 		dialog.ShowError(err, a.win)
 	}
-	a.libraryView = library.New(a.win, a.worker, a.state, a.openSettings, a.onOpenComic, a.cfg.LastFolderPath, a.onFolderChanged)
+	a.libraryView = library.New(a.win, a.worker, a.state, a.openSettings, a.onOpenComic, a.cfg.LastFolderPath, a.onFolderChanged, a.cfg.HideDuplicateSeriesNames)
 	a.win.SetContent(a.libraryView.CanvasObject())
 }
 
@@ -96,13 +96,17 @@ func (a *application) openSettings() {
 	if hasExisting {
 		current = a.cfg.Libraries[0]
 	}
-	settings.Show(a.win, current, hasExisting, firstrun.PickLibrary,
-		func(name, dir string) {
+	settings.Show(a.win, current, hasExisting, a.cfg.HideDuplicateSeriesNames, firstrun.PickLibrary,
+		func(name, dir string, hideDuplicateSeriesNames bool) {
+			a.cfg.HideDuplicateSeriesNames = hideDuplicateSeriesNames
 			if hasExisting && dir == current.Dir {
 				a.renameLibrary(name)
-				return
+			} else {
+				a.openLibrary(dir, name)
 			}
-			a.openLibrary(dir, name)
+			if a.libraryView != nil {
+				a.libraryView.SetHideDuplicateSeriesNames(hideDuplicateSeriesNames)
+			}
 		},
 		func() {
 			if !hasExisting {
