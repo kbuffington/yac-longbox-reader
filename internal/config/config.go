@@ -38,6 +38,11 @@ type LibraryConfig struct {
 // correct size to return to. HideDuplicateSeriesNames is the Library
 // view's "Hide duplicate series names on issues" setting -- see
 // internal/seriesname for the stripping algorithm it controls.
+// HideFileExtensions is the Library view's "Hide file extensions on
+// issues" setting; unlike every other field here, cmd/longbox-reader's
+// main() seeds this one to true (not Go's bool zero value) the first
+// time Settings is ever shown for a brand new install -- see main's
+// comment at that call site.
 type Config struct {
 	Libraries                []LibraryConfig `json:"libraries"`
 	WindowWidth              int             `json:"windowWidth,omitempty"`
@@ -45,6 +50,7 @@ type Config struct {
 	WindowMaximized          bool            `json:"windowMaximized,omitempty"`
 	LastFolderPath           string          `json:"lastFolderPath,omitempty"`
 	HideDuplicateSeriesNames bool            `json:"hideDuplicateSeriesNames,omitempty"`
+	HideFileExtensions       bool            `json:"hideFileExtensions,omitempty"`
 }
 
 // Path returns this app's config file path in the OS user-config

@@ -73,6 +73,7 @@ func TestSave_ThenLoad_RoundTrips(t *testing.T) {
 		WindowMaximized:          true,
 		LastFolderPath:           "/Image/Saga",
 		HideDuplicateSeriesNames: true,
+		HideFileExtensions:       true,
 	}
 
 	if err := Save(path, want); err != nil {
