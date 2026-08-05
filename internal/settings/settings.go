@@ -81,11 +81,11 @@ func Show(
 	d.nameEntry = widget.NewEntry()
 	d.nameEntry.SetText(nameText)
 
-	d.hideDuplicateCheck = widget.NewCheck("Hide duplicate series names on issues", nil)
-	d.hideDuplicateCheck.SetChecked(currentHideDuplicateSeriesNames)
-
 	d.hideExtensionsCheck = widget.NewCheck("Hide file extensions on issues", nil)
 	d.hideExtensionsCheck.SetChecked(currentHideFileExtensions)
+
+	d.hideDuplicateCheck = widget.NewCheck("Hide duplicate series names on issues", nil)
+	d.hideDuplicateCheck.SetChecked(currentHideDuplicateSeriesNames)
 
 	d.saveBtn = widget.NewButton("Save", func() {
 		d.dialog.Hide()
@@ -108,8 +108,8 @@ func Show(
 		widget.NewFormItem("Path", d.pathLabel),
 		widget.NewFormItem("Name", d.nameEntry),
 		widget.NewFormItem("", d.openLibBtn),
-		widget.NewFormItem("", d.hideDuplicateCheck),
 		widget.NewFormItem("", d.hideExtensionsCheck),
+		widget.NewFormItem("", d.hideDuplicateCheck),
 	)
 
 	d.dialog = dialog.NewCustomWithoutButtons("Settings", content, win)
