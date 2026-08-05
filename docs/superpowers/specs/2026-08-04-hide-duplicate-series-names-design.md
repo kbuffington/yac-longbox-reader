@@ -40,9 +40,19 @@ For each name, independently:
 
 1. Split into whitespace-delimited tokens, keeping each token's byte offset
    into the original string (`regexp.MustCompile(`\S+`).FindAllStringIndex`).
-2. Find the **last** token matching `^#?\d+(\.\d+)?$` — plain digits,
-   optionally prefixed with `#`, optionally with a decimal component (for
-   half/annual issues like `001.5`).
+2. Find the **last** token matching `(?i)^#?\d+(\.\d+)?(\.(cbz|cbr))?$` —
+   plain digits, optionally prefixed with `#`, optionally with a decimal
+   component (for half/annual issues like `001.5`), optionally followed by a
+   recognized comic-archive extension (`.cbz`/`.cbr`, case-insensitive). The
+   extension case matters: the Library view falls back to a comic's raw
+   `FileName` (extension included) whenever it has no scraped `Title` — a
+   filename with no other release-tag suffix, e.g. `"Saga 01.cbz"`, would
+   otherwise tokenize to `"01.cbz"`, fail a plain-digits-only pattern, and
+   never be recognized as containing an issue number at all. This is common
+   enough (any comic without scraped metadata) that it can't be left
+   unhandled; the extension stays part of the matched token and therefore
+   part of the displayed suffix, consistent with how it's already shown
+   today for Title-less comics.
 3. If no token matches, the name has no identifiable issue-number boundary:
    it's left unchanged and takes no part in step 4 below.
 4. Otherwise, `prefix` is `name` up to that token's start offset, trimmed of
@@ -81,6 +91,13 @@ Across all names that produced a `prefix` in step 4:
 |---|---|---|
 | `Batman (1942) 001` | `001` | `(1942)` isn't a bare numeric token (parens fail the regex), so it stays part of the prefix and is stripped along with `Batman`; as the only name in the folder, its prefix trivially wins (count 1, no competing group) |
 | `X-Men 2019 001` | `001` | the last numeric token is `001`, not the `2019` year token, so prefix is `X-Men 2019`; trivially wins as the sole entry |
+
+**Example C — Title-less comics (raw `FileName`, extension included), each its own independent folder:**
+
+| Input | Output | Why |
+|---|---|---|
+| `Saga 01.cbz` | `01.cbz` | `"01.cbz"` matches the issue-number pattern (digits + recognized extension), so it's the split token; prefix `"Saga"` is stripped, extension stays in the suffix |
+| `Saga 01 (digital).cbz` | `01 (digital).cbz` | `"01 (digital).cbz"` tokenizes to `["Saga", "01", "(digital).cbz"]`; `"(digital).cbz"` doesn't match (parens), so the last matching token is plain `"01"` — prefix `"Saga"` is stripped, everything from `"01"` onward is kept as-is |
 
 ## Integration into `internal/library`
 
@@ -296,10 +313,12 @@ doesn't; there's no invalid input to reject. No new I/O, no new dialogs.
 ## Testing
 
 - **`internal/seriesname/seriesname_test.go`** (new): table-driven, covering
-  the algorithm section's worked examples plus: case-insensitive grouping
-  (`"Spider-Man"` / `"spider-man"` grouped together), a tie between two
-  equally-common prefixes (nothing strips), a winning prefix that occurs only
-  once, and both `#001`-style and `001.5`-style numeric tokens.
+  the algorithm section's worked examples (A, B, and C) plus: case-insensitive
+  grouping (`"Spider-Man"` / `"spider-man"` grouped together), a tie between
+  two equally-common prefixes (nothing strips), a winning prefix that occurs
+  only once, `#001`-style and `001.5`-style numeric tokens, and
+  `.cbz`/`.cbr`-suffixed tokens both with and without a release-tag suffix
+  after the number (Example C's two cases) and with `.CBZ`/`.CBR` casing.
 - **`internal/library/view_test.go`** (extend): add `buildItems` cases with
   `hideDuplicateSeriesNames` true/false, asserting `displayLabel` changes but
   item order (folders-then-comics, comic ordering within that) does not.
