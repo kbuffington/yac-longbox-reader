@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"sort"
+	"strings"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
@@ -58,10 +59,13 @@ const gridPadding = 15
 // folders followed by its comics, folders alphabetical by name, comics
 // either alphabetical by title (falling back to file name if title is
 // empty) or, if unreadFirst is set, unread comics first and alphabetical
-// within each group. hideDuplicateSeriesNames only affects each comic
-// item's displayLabel (via seriesname.StripCommonPrefixes) -- it never
-// changes sort order.
-func buildItems(path []*Node, comics []yacreader.Comic, unreadFirst bool, hideDuplicateSeriesNames bool) []gridItem {
+// within each group. hideDuplicateSeriesNames and hideFileExtensions only
+// affect each comic item's displayLabel -- they never change sort order.
+// hideFileExtensions is applied after hideDuplicateSeriesNames, so the
+// two compose independently regardless of which are set (e.g. a
+// Title-less "Saga 01.cbr" becomes "01.cbr", "Saga 01", or "01"
+// depending on which of the two are on).
+func buildItems(path []*Node, comics []yacreader.Comic, unreadFirst bool, hideDuplicateSeriesNames bool, hideFileExtensions bool) []gridItem {
 	if len(path) == 0 {
 		return nil
 	}
@@ -86,6 +90,13 @@ func buildItems(path []*Node, comics []yacreader.Comic, unreadFirst bool, hideDu
 	if hideDuplicateSeriesNames {
 		labels = seriesname.StripCommonPrefixes(names)
 	}
+	if hideFileExtensions {
+		stripped := make([]string, len(labels))
+		for i, l := range labels {
+			stripped[i] = stripKnownExtension(l)
+		}
+		labels = stripped
+	}
 
 	items := make([]gridItem, 0, len(children)+len(sorted))
 	for _, c := range children {
@@ -102,6 +113,19 @@ func comicSortKey(c yacreader.Comic) string {
 		return c.Title
 	}
 	return c.FileName
+}
+
+// stripKnownExtension removes a trailing ".cbz"/".cbr" (case-insensitive)
+// from name, if present -- the archive extensions this app's Engine
+// recognizes (see engine/archive). A no-op for names with any other or
+// no extension, e.g. Title-sourced names, which rarely carry one at all.
+func stripKnownExtension(name string) string {
+	for _, ext := range []string{".cbz", ".cbr"} {
+		if len(name) > len(ext) && strings.EqualFold(name[len(name)-len(ext):], ext) {
+			return name[:len(name)-len(ext)]
+		}
+	}
+	return name
 }
 
 // statusText is a comic tile's status line: "Read" once marked read
@@ -153,6 +177,7 @@ type View struct {
 	comics                   []yacreader.Comic
 	unreadFirst              bool
 	hideDuplicateSeriesNames bool
+	hideFileExtensions       bool
 	cachedItems              []gridItem
 
 	breadcrumbRow *fyne.Container
@@ -170,10 +195,11 @@ type View struct {
 // the loaded tree, is opened instead of the root; onFolderChanged is
 // called with the current folder's Path after that initial resolution
 // and on every subsequent navigation, so the caller can persist it.
-// hideDuplicateSeriesNames is this setting's initial value (from config);
-// see SetHideDuplicateSeriesNames to change it after construction.
-func New(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), hideDuplicateSeriesNames bool) *View {
-	return newView(win, worker, state, onSettings, onOpenComic, initialFolderPath, onFolderChanged, fyne.Do, hideDuplicateSeriesNames)
+// hideDuplicateSeriesNames and hideFileExtensions are those settings'
+// initial values (from config); see SetHideDuplicateSeriesNames and
+// SetHideFileExtensions to change them after construction.
+func New(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), hideDuplicateSeriesNames bool, hideFileExtensions bool) *View {
+	return newView(win, worker, state, onSettings, onOpenComic, initialFolderPath, onFolderChanged, fyne.Do, hideDuplicateSeriesNames, hideFileExtensions)
 }
 
 // newView is New's real constructor, taking dispatch explicitly so tests
@@ -184,8 +210,8 @@ func New(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings 
 // caller's next line overwrites it (confirmed directly: go test -race
 // flagged exactly this when the field was mutated post-construction
 // instead).
-func newView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), dispatch func(func()), hideDuplicateSeriesNames bool) *View {
-	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, covers: newCoverLoader(coverCacheCapacity, coverWorkers), onOpenComic: onOpenComic, initialFolderPath: initialFolderPath, onFolderChanged: onFolderChanged, hideDuplicateSeriesNames: hideDuplicateSeriesNames}
+func newView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), dispatch func(func()), hideDuplicateSeriesNames bool, hideFileExtensions bool) *View {
+	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, covers: newCoverLoader(coverCacheCapacity, coverWorkers), onOpenComic: onOpenComic, initialFolderPath: initialFolderPath, onFolderChanged: onFolderChanged, hideDuplicateSeriesNames: hideDuplicateSeriesNames, hideFileExtensions: hideFileExtensions}
 
 	unreadCheck := widget.NewCheck("Unread first", func(checked bool) {
 		v.unreadFirst = checked
@@ -235,6 +261,14 @@ func (v *View) Refresh() {
 // Engine, unlike refreshComicsAndGrid.
 func (v *View) SetHideDuplicateSeriesNames(hide bool) {
 	v.hideDuplicateSeriesNames = hide
+	v.refreshGrid()
+}
+
+// SetHideFileExtensions updates the flag and redraws the currently loaded
+// folder's labels. Same cheap, no-refetch shape as
+// SetHideDuplicateSeriesNames.
+func (v *View) SetHideFileExtensions(hide bool) {
+	v.hideFileExtensions = hide
 	v.refreshGrid()
 }
 
@@ -362,7 +396,7 @@ func (v *View) refreshComicsAndGrid() {
 }
 
 func (v *View) refreshGrid() {
-	v.cachedItems = buildItems(v.path, v.comics, v.unreadFirst, v.hideDuplicateSeriesNames)
+	v.cachedItems = buildItems(v.path, v.comics, v.unreadFirst, v.hideDuplicateSeriesNames, v.hideFileExtensions)
 	v.grid.Refresh()
 }
 

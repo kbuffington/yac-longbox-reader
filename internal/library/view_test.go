@@ -45,9 +45,9 @@ func (f *fakeEngine) SetRead(c yacreader.Comic, read bool) error {
 // running the received closure on drainOne's caller (the test's own
 // goroutine, every time) keeps all Fyne widget work on a single goroutine
 // in tests, sidestepping that limitation entirely.
-func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), hideDuplicateSeriesNames bool) (*View, chan func()) {
+func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), hideDuplicateSeriesNames bool, hideFileExtensions bool) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, onSettings, onOpenComic, initialFolderPath, onFolderChanged, func(fn func()) { pending <- fn }, hideDuplicateSeriesNames)
+	v := newView(win, worker, state, onSettings, onOpenComic, initialFolderPath, onFolderChanged, func(fn func()) { pending <- fn }, hideDuplicateSeriesNames, hideFileExtensions)
 	return v, pending
 }
 
@@ -99,7 +99,7 @@ func TestBuildItems_FoldersFirstThenAlphabeticalComics(t *testing.T) {
 		{Hash: "h1", Title: "B Comic"},
 		{Hash: "h2", Title: "A Comic"},
 	}
-	items := buildItems(path, comics, false, false)
+	items := buildItems(path, comics, false, false, false)
 	if len(items) != 3 {
 		t.Fatalf("len(items) = %d, want 3", len(items))
 	}
@@ -120,7 +120,7 @@ func TestBuildItems_UnreadFirst(t *testing.T) {
 		{Hash: "h1", Title: "A Comic", Read: true},
 		{Hash: "h2", Title: "Z Comic", Read: false},
 	}
-	items := buildItems(path, comics, true, false)
+	items := buildItems(path, comics, true, false, false)
 	if len(items) != 2 {
 		t.Fatalf("len(items) = %d, want 2", len(items))
 	}
@@ -136,12 +136,12 @@ func TestBuildItems_HideDuplicateSeriesNames_StripsPrefixInDisplayLabelOnly(t *t
 		{Hash: "h2", Title: "Spider-Man 002 (digital)"},
 	}
 
-	off := buildItems(path, comics, false, false)
+	off := buildItems(path, comics, false, false, false)
 	if off[0].displayLabel != "Spider-Man 001 (digital)" || off[1].displayLabel != "Spider-Man 002 (digital)" {
 		t.Fatalf("displayLabel with the flag off = %+v, want full titles unchanged", off)
 	}
 
-	on := buildItems(path, comics, false, true)
+	on := buildItems(path, comics, false, true, false)
 	if on[0].displayLabel != "001 (digital)" || on[1].displayLabel != "002 (digital)" {
 		t.Fatalf("displayLabel with the flag on = %+v, want stripped prefixes", on)
 	}
@@ -165,7 +165,7 @@ func TestView_SetHideDuplicateSeriesNames_UpdatesDisplayedLabels(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -179,6 +179,87 @@ func TestView_SetHideDuplicateSeriesNames_UpdatesDisplayedLabels(t *testing.T) {
 
 	if v.cachedItems[0].displayLabel != "001 (digital)" || v.cachedItems[1].displayLabel != "002 (digital)" {
 		t.Fatalf("cachedItems after SetHideDuplicateSeriesNames(true) = %+v, want stripped labels", v.cachedItems)
+	}
+}
+
+func TestStripKnownExtension(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "cbz stripped", in: "Saga 01.cbz", want: "Saga 01"},
+		{name: "cbr stripped, case-insensitive", in: "Saga 01.CBR", want: "Saga 01"},
+		{name: "extension after a release-tag suffix", in: "Saga 01 (digital).cbz", want: "Saga 01 (digital)"},
+		{name: "unrecognized extension left unchanged", in: "Saga 01.txt", want: "Saga 01.txt"},
+		{name: "no extension left unchanged", in: "Saga 01", want: "Saga 01"},
+		{name: "bare extension with no base name left unchanged", in: ".cbz", want: ".cbz"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := stripKnownExtension(tt.in); got != tt.want {
+				t.Errorf("stripKnownExtension(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestBuildItems_HideFileExtensions_ComposesAfterHideDuplicateSeriesNames
+// confirms the two toggles compose independently, matching the four
+// combinations a user can actually select: both off leaves the raw
+// filename untouched, either alone removes just its own part, and both
+// together remove the series-name prefix and the extension.
+func TestBuildItems_HideFileExtensions_ComposesAfterHideDuplicateSeriesNames(t *testing.T) {
+	path := []*Node{{Folder: yacreader.Folder{ID: 1, Name: "root"}}}
+	comics := []yacreader.Comic{{Hash: "h1", FileName: "Saga 01.cbr"}} // no Title -- falls back to FileName
+
+	neither := buildItems(path, comics, false, false, false)
+	if neither[0].displayLabel != "Saga 01.cbr" {
+		t.Errorf("neither flag set: displayLabel = %q, want %q", neither[0].displayLabel, "Saga 01.cbr")
+	}
+
+	extensionOnly := buildItems(path, comics, false, false, true)
+	if extensionOnly[0].displayLabel != "Saga 01" {
+		t.Errorf("hideFileExtensions only: displayLabel = %q, want %q", extensionOnly[0].displayLabel, "Saga 01")
+	}
+
+	seriesNameOnly := buildItems(path, comics, false, true, false)
+	if seriesNameOnly[0].displayLabel != "01.cbr" {
+		t.Errorf("hideDuplicateSeriesNames only: displayLabel = %q, want %q", seriesNameOnly[0].displayLabel, "01.cbr")
+	}
+
+	both := buildItems(path, comics, false, true, true)
+	if both[0].displayLabel != "01" {
+		t.Errorf("both flags set: displayLabel = %q, want %q", both[0].displayLabel, "01")
+	}
+}
+
+func TestView_SetHideFileExtensions_UpdatesDisplayedLabels(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {{ID: 1, FolderID: 1, Hash: "h1", FileName: "Saga 01.cbz"}},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	if v.cachedItems[0].displayLabel != "Saga 01.cbz" {
+		t.Fatalf("displayLabel before toggling = %q, want the full file name", v.cachedItems[0].displayLabel)
+	}
+
+	v.SetHideFileExtensions(true) // synchronous -- v.comics is already loaded, no worker round trip needed
+
+	if v.cachedItems[0].displayLabel != "Saga 01" {
+		t.Fatalf("displayLabel after SetHideFileExtensions(true) = %q, want %q", v.cachedItems[0].displayLabel, "Saga 01")
 	}
 }
 
@@ -200,7 +281,7 @@ func TestView_RendersFoldersThenComics(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending) // 1/2: folder tree load, which kicks off the comics load
@@ -226,7 +307,7 @@ func TestView_ContextMenuMarksRead(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending) // 1/2: folder tree load, which kicks off the comics load
@@ -265,7 +346,7 @@ func TestView_InitialFolderPath_ResolvesToSavedFolder(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "/Saga", func(string) {}, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "/Saga", func(string) {}, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending) // 1/2: folder tree load, which resolves initialFolderPath and kicks off the comics load
@@ -291,7 +372,7 @@ func TestView_InitialFolderPath_UnknownFolder_FallsBackToRoot(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "/deleted-folder", func(string) {}, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "/deleted-folder", func(string) {}, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -316,7 +397,7 @@ func TestView_OpenFolder_NotifiesFolderChanged(t *testing.T) {
 
 	var notified []string
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(p string) { notified = append(notified, p) }, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(p string) { notified = append(notified, p) }, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending) // folder tree load -- also fires the initial notify (root, since initialFolderPath is "")
@@ -343,7 +424,7 @@ func TestView_TappingComicTile_InvokesOnOpenComic(t *testing.T) {
 
 	var opened *yacreader.Comic
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(c yacreader.Comic) { opened = &c }, "", func(string) {}, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(c yacreader.Comic) { opened = &c }, "", func(string) {}, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -378,7 +459,7 @@ func TestView_UpdateItem_SetsStatusLabelText(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -429,7 +510,7 @@ func TestView_Refresh_RefetchesComicsInCurrentFolder(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -494,7 +575,7 @@ func TestView_UpdateItem_ComicCover_ShowsPlaceholderThenLoadsAsync(t *testing.T)
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -537,7 +618,7 @@ func TestView_UpdateItem_ComicCover_CacheHitSkipsPlaceholder(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -573,7 +654,7 @@ func TestView_UpdateItem_ComicCover_MissingFileShowsBrokenImageAsync(t *testing.
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -609,7 +690,7 @@ func TestView_UpdateItem_StaleCoverResult_DoesNotOverwriteRecycledTile(t *testin
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
