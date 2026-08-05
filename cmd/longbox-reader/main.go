@@ -17,6 +17,7 @@ import (
 	"longbox-reader/internal/firstrun"
 	"longbox-reader/internal/library"
 	"longbox-reader/internal/reader"
+	"longbox-reader/internal/settings"
 )
 
 type application struct {
@@ -26,9 +27,19 @@ type application struct {
 	cfg         config.Config
 	state       *enginestate.State
 	libraryView *library.View
+	quit        func()
 }
 
-func (a *application) openLibrary(dir string) {
+// openLibrary opens dir as the active library: a new enginestate.State (a
+// new set of SQLite connections against dir's library.ydb/progress.db),
+// closing the old one only once the new one has succeeded. Called only
+// when dir is actually new (a fresh pick, or the very first library ever
+// configured) -- openSettings' branch below is what keeps a rename-only
+// Save from reaching this path, since briefly holding two sets of
+// connections open against the *same* files, or rebuilding libraryView
+// (discarding its unreadFirst/scroll state), would both be pointless for
+// a change that never touched the actual library content.
+func (a *application) openLibrary(dir, name string) {
 	progressPath := filepath.Join(filepath.Dir(a.configPath), "progress.db")
 	state, err := enginestate.Open(dir, progressPath)
 	if err != nil {
@@ -39,18 +50,32 @@ func (a *application) openLibrary(dir string) {
 		a.state.Close()
 	}
 	a.state = state
-	if dir != a.cfg.LibraryDir {
+	var currentDir string
+	if len(a.cfg.Libraries) > 0 {
+		currentDir = a.cfg.Libraries[0].Dir
+	}
+	if dir != currentDir {
 		// Switching to a different library: the saved folder path belongs
 		// to the previous one and is meaningless (or, worse, coincidentally
 		// valid but wrong) here.
 		a.cfg.LastFolderPath = ""
 	}
-	a.cfg.LibraryDir = dir
+	a.cfg.Libraries = []config.LibraryConfig{{Name: name, Dir: dir}}
 	if err := config.Save(a.configPath, a.cfg); err != nil {
 		dialog.ShowError(err, a.win)
 	}
-	a.libraryView = library.New(a.win, a.worker, a.state, a.pickLibrary, a.onOpenComic, a.cfg.LastFolderPath, a.onFolderChanged)
+	a.libraryView = library.New(a.win, a.worker, a.state, a.openSettings, a.onOpenComic, a.cfg.LastFolderPath, a.onFolderChanged)
 	a.win.SetContent(a.libraryView.CanvasObject())
+}
+
+// renameLibrary updates just the active library's friendly name, without
+// touching a.state or rebuilding a.libraryView -- see openLibrary's doc
+// comment for why that matters.
+func (a *application) renameLibrary(name string) {
+	a.cfg.Libraries[0].Name = name
+	if err := config.Save(a.configPath, a.cfg); err != nil {
+		dialog.ShowError(err, a.win)
+	}
 }
 
 func (a *application) onFolderChanged(path string) {
@@ -60,8 +85,31 @@ func (a *application) onFolderChanged(path string) {
 	}
 }
 
-func (a *application) pickLibrary() {
-	firstrun.PickLibrary(a.win, a.openLibrary, func() {})
+// openSettings shows the Settings dialog (see internal/settings), wired
+// as library.View's onSettings callback -- the gear icon's only action --
+// and also called directly from main() in place of a direct picker call
+// when no library is configured yet, so first run and later changes go
+// through the same dialog.
+func (a *application) openSettings() {
+	current := config.LibraryConfig{}
+	hasExisting := len(a.cfg.Libraries) > 0
+	if hasExisting {
+		current = a.cfg.Libraries[0]
+	}
+	settings.Show(a.win, current, hasExisting, firstrun.PickLibrary,
+		func(name, dir string) {
+			if hasExisting && dir == current.Dir {
+				a.renameLibrary(name)
+				return
+			}
+			a.openLibrary(dir, name)
+		},
+		func() {
+			if !hasExisting {
+				a.quit()
+			}
+		},
+	)
 }
 
 // onOpenComic opens c on the worker goroutine (archive I/O, potentially
@@ -123,6 +171,7 @@ func main() {
 		worker:     engineworker.New(),
 		configPath: configPath,
 		cfg:        cfg,
+		quit:       fyneApp.Quit,
 	}
 
 	if cfg.WindowWidth > 0 && cfg.WindowHeight > 0 {
@@ -163,7 +212,7 @@ func main() {
 	// both problems: restoreMaximized calls the native ShowWindow API
 	// against a window GLFW owns on this same OS thread (calling it
 	// cross-thread risks the OS deferring its effect regardless of
-	// timing), and finishes before openLibrary/pickLibrary ever submits
+	// timing), and finishes before openLibrary/openSettings ever submits
 	// the first bit of async content-loading work.
 	win.Show()
 	if cfg.WindowMaximized {
@@ -174,10 +223,11 @@ func main() {
 		restoreMaximized()
 	}
 
-	if cfg.LibraryDir != "" {
-		a.openLibrary(cfg.LibraryDir)
+	if len(cfg.Libraries) > 0 {
+		lib := cfg.Libraries[0]
+		a.openLibrary(lib.Dir, lib.Name)
 	} else {
-		a.pickLibrary()
+		a.openSettings()
 	}
 
 	fyneApp.Run()

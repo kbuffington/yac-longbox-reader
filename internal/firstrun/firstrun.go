@@ -1,6 +1,6 @@
-// Package firstrun implements the folder-picker flow used both on first
-// launch (no valid library configured yet) and from the Library view's
-// settings gear (switching libraries).
+// Package firstrun implements the folder-picker flow used by
+// internal/settings' Settings dialog, both on first launch (no valid
+// library configured yet) and later, via its "Open Library" button.
 package firstrun
 
 import (
@@ -37,6 +37,15 @@ func PickLibrary(win fyne.Window, onChosen func(dir string), onCancelled func())
 		}
 		onChosen(dir)
 	}, win).Show()
+}
+
+// DisplayPath returns dir's parent -- the actual library folder a user set
+// up in YACReaderLibrary, as opposed to dir itself (the .yacreaderlibrary
+// metadata folder inside it, which is what's actually persisted and passed
+// to the Engine everywhere else). Used for display, and for deriving a
+// library's default friendly name (filepath.Base of this).
+func DisplayPath(dir string) string {
+	return filepath.Dir(dir)
 }
 
 // validate reports an error if dir doesn't look like a .yacreaderlibrary

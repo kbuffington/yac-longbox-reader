@@ -22,3 +22,11 @@ func TestValidate_MissingLibraryYdb(t *testing.T) {
 		t.Error("validate() error = nil, want non-nil (no library.ydb in dir)")
 	}
 }
+
+func TestDisplayPath_ReturnsParentOfYacreaderlibraryFolder(t *testing.T) {
+	got := DisplayPath(filepath.Join("F:", "Comics", "Image", ".yacreaderlibrary"))
+	want := filepath.Join("F:", "Comics", "Image")
+	if got != want {
+		t.Errorf("DisplayPath() = %q, want %q", got, want)
+	}
+}

@@ -150,7 +150,8 @@ type View struct {
 // New builds a Library view and immediately starts loading the folder
 // tree (see refreshTree) -- the grid is empty until that async load
 // completes. onSettings is called when the settings gear is tapped (the
-// caller wires this to firstrun.PickLibrary). onOpenComic is called when
+// caller wires this to the Settings dialog, internal/settings.Show).
+// onOpenComic is called when
 // a comic tile is tapped. initialFolderPath, if it matches a folder in
 // the loaded tree, is opened instead of the root; onFolderChanged is
 // called with the current folder's Path after that initial resolution

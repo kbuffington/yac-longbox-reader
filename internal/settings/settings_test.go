@@ -1,0 +1,163 @@
+package settings
+
+import (
+	"testing"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/widget"
+
+	"longbox-reader/internal/config"
+)
+
+func noopPick(win fyne.Window, onChosen func(dir string), onCancelled func()) {}
+
+func TestShow_HasExisting_PrepopulatesFromCurrent(t *testing.T) {
+	_ = test.NewApp()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	current := config.LibraryConfig{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}
+
+	d := Show(win, current, true, noopPick, func(name, dir string) {}, func() {})
+
+	if d.nameEntry.Text != "Image" {
+		t.Errorf("nameEntry.Text = %q, want %q", d.nameEntry.Text, "Image")
+	}
+	wantPath := `F:\Comics\Image`
+	if d.pathLabel.Text != wantPath {
+		t.Errorf("pathLabel.Text = %q, want %q", d.pathLabel.Text, wantPath)
+	}
+	if d.dir != current.Dir {
+		t.Errorf("d.dir = %q, want %q", d.dir, current.Dir)
+	}
+	if d.saveBtn.Disabled() {
+		t.Error("saveBtn.Disabled() = true, want false (hasExisting is true)")
+	}
+}
+
+func TestShow_NoExisting_ShowsPlaceholderAndDisabledSave(t *testing.T) {
+	_ = test.NewApp()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+
+	d := Show(win, config.LibraryConfig{}, false, noopPick, func(name, dir string) {}, func() {})
+
+	if d.pathLabel.Text != "No library selected" {
+		t.Errorf("pathLabel.Text = %q, want %q", d.pathLabel.Text, "No library selected")
+	}
+	if d.nameEntry.Text != "" {
+		t.Errorf("nameEntry.Text = %q, want empty", d.nameEntry.Text)
+	}
+	if !d.saveBtn.Disabled() {
+		t.Error("saveBtn.Disabled() = false, want true (hasExisting is false, nothing staged yet)")
+	}
+}
+
+func TestOpenLibrary_ValidPick_UpdatesStagedStateAndEnablesSave(t *testing.T) {
+	_ = test.NewApp()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+
+	var capturedOnChosen func(dir string)
+	fakePick := func(win fyne.Window, onChosen func(dir string), onCancelled func()) {
+		capturedOnChosen = onChosen
+	}
+
+	d := Show(win, config.LibraryConfig{}, false, fakePick, func(name, dir string) {}, func() {})
+	test.Tap(d.openLibBtn)
+
+	if capturedOnChosen == nil {
+		t.Fatal("tapping Open Library did not call pickLibrary")
+	}
+	capturedOnChosen(`F:\Comics\Saga\.yacreaderlibrary`)
+
+	if d.dir != `F:\Comics\Saga\.yacreaderlibrary` {
+		t.Errorf("d.dir = %q, want the picked dir", d.dir)
+	}
+	if want := `F:\Comics\Saga`; d.pathLabel.Text != want {
+		t.Errorf("pathLabel.Text = %q, want %q", d.pathLabel.Text, want)
+	}
+	if want := "Saga"; d.nameEntry.Text != want {
+		t.Errorf("nameEntry.Text = %q, want %q (derived from the picked folder)", d.nameEntry.Text, want)
+	}
+	if d.saveBtn.Disabled() {
+		t.Error("saveBtn.Disabled() = true after a valid pick, want false")
+	}
+}
+
+// TestOpenLibrary_ValidPick_AlwaysResetsCustomName is the regression test
+// for a deliberate behavior: even if the name field already holds a
+// user-customized value, re-picking a folder always overwrites it with
+// the newly-picked folder's derived name -- there's no tracking of
+// whether a name was "customized" to preserve it selectively.
+func TestOpenLibrary_ValidPick_AlwaysResetsCustomName(t *testing.T) {
+	_ = test.NewApp()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	current := config.LibraryConfig{Name: "My Custom Name", Dir: `F:\Comics\Image\.yacreaderlibrary`}
+
+	var capturedOnChosen func(dir string)
+	fakePick := func(win fyne.Window, onChosen func(dir string), onCancelled func()) {
+		capturedOnChosen = onChosen
+	}
+
+	d := Show(win, current, true, fakePick, func(name, dir string) {}, func() {})
+	test.Tap(d.openLibBtn)
+	capturedOnChosen(`F:\Comics\Saga\.yacreaderlibrary`)
+
+	if want := "Saga"; d.nameEntry.Text != want {
+		t.Errorf("nameEntry.Text = %q after re-pick, want %q (always reset, not kept)", d.nameEntry.Text, want)
+	}
+}
+
+func TestSave_InvokesOnSaveWithStagedValues(t *testing.T) {
+	_ = test.NewApp()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	current := config.LibraryConfig{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}
+
+	var gotName, gotDir string
+	var called bool
+	onSave := func(name, dir string) {
+		called = true
+		gotName, gotDir = name, dir
+	}
+
+	d := Show(win, current, true, noopPick, onSave, func() {})
+	test.Tap(d.saveBtn)
+
+	if !called {
+		t.Fatal("tapping Save did not invoke onSave")
+	}
+	if gotName != "Image" || gotDir != current.Dir {
+		t.Errorf("onSave(%q, %q), want (%q, %q)", gotName, gotDir, "Image", current.Dir)
+	}
+}
+
+// TestSave_RenameOnly_InvokesOnSaveWithUnchangedDir is the regression
+// test for the rename-only path: editing just the name field, without
+// ever tapping "Open Library", must still pass the already-active dir
+// through to onSave (relies on Show seeding d.dir from current.Dir at
+// construction).
+func TestSave_RenameOnly_InvokesOnSaveWithUnchangedDir(t *testing.T) {
+	_ = test.NewApp()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	current := config.LibraryConfig{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}
+
+	var gotName, gotDir string
+	d := Show(win, current, true, noopPick, func(name, dir string) { gotName, gotDir = name, dir }, func() {})
+	d.nameEntry.SetText("My Comics")
+	test.Tap(d.saveBtn)
+
+	if gotName != "My Comics" || gotDir != current.Dir {
+		t.Errorf("onSave(%q, %q), want (%q, %q)", gotName, gotDir, "My Comics", current.Dir)
+	}
+}
+
+func TestCancel_InvokesOnCancel(t *testing.T) {
+	_ = test.NewApp()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+
+	var called bool
+	d := Show(win, config.LibraryConfig{}, false, noopPick, func(name, dir string) {}, func() { called = true })
+	test.Tap(d.cancelBtn)
+
+	if !called {
+		t.Error("tapping Cancel did not invoke onCancel")
+	}
+}

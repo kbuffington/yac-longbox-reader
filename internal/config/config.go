@@ -10,24 +10,38 @@ import (
 	"path/filepath"
 )
 
-// Config is this app's local settings: the configured .yacreaderlibrary
-// directory path (not the library.ydb file path, and not its parent) and
-// the last window size/maximize state. No window *position* field --
-// Fyne's standard desktop API doesn't expose a reliable cross-platform
-// way to get/set window position, only size, so persisting one wouldn't
-// be usable. WindowMaximized is set only where a native implementation
-// exists to detect/restore real OS-level maximize (currently Windows
-// only -- see cmd/longbox-reader/windowplacement_windows.go); elsewhere
-// it just stays false, which is a harmless no-op on startup.
-// WindowWidth/WindowHeight always store the *normal* (non-maximized)
-// size regardless of WindowMaximized, so the OS's own "Restore" title
-// bar button has a real, correct size to return to.
+// LibraryConfig is one configured library: its .yacreaderlibrary directory
+// path (not the library.ydb file path, and not its parent -- same meaning
+// as this package's old, now-removed, flat LibraryDir field) and a
+// user-editable friendly name (may be empty; callers displaying it fall
+// back to the path).
+type LibraryConfig struct {
+	Name string `json:"name"`
+	Dir  string `json:"dir"`
+}
+
+// Config is this app's local settings: the configured libraries and the
+// last window size/maximize state. Libraries currently only ever holds
+// zero or one entry -- there is no "add library"/switcher UI yet, so
+// Libraries[0] (when present) is simply the active library. A future
+// multi-library feature would add an explicit "which one is active"
+// field; that isn't modeled yet since nothing can exercise it. No window
+// *position* field -- Fyne's standard desktop API doesn't expose a
+// reliable cross-platform way to get/set window position, only size, so
+// persisting one wouldn't be usable. WindowMaximized is set only where a
+// native implementation exists to detect/restore real OS-level maximize
+// (currently Windows only -- see
+// cmd/longbox-reader/windowplacement_windows.go); elsewhere it just stays
+// false, which is a harmless no-op on startup. WindowWidth/WindowHeight
+// always store the *normal* (non-maximized) size regardless of
+// WindowMaximized, so the OS's own "Restore" title bar button has a real,
+// correct size to return to.
 type Config struct {
-	LibraryDir      string `json:"libraryDir"`
-	WindowWidth     int    `json:"windowWidth,omitempty"`
-	WindowHeight    int    `json:"windowHeight,omitempty"`
-	WindowMaximized bool   `json:"windowMaximized,omitempty"`
-	LastFolderPath  string `json:"lastFolderPath,omitempty"`
+	Libraries       []LibraryConfig `json:"libraries"`
+	WindowWidth     int             `json:"windowWidth,omitempty"`
+	WindowHeight    int             `json:"windowHeight,omitempty"`
+	WindowMaximized bool            `json:"windowMaximized,omitempty"`
+	LastFolderPath  string          `json:"lastFolderPath,omitempty"`
 }
 
 // Path returns this app's config file path in the OS user-config
@@ -42,10 +56,14 @@ func Path() (string, error) {
 }
 
 // Load reads and parses the config file at path. Any failure -- the file
-// doesn't exist yet (first run), its contents are corrupt, or LibraryDir
-// is empty -- collapses to ok=false: per the design spec, "if missing or
-// invalid, the first-run picker runs." There is no case where this
-// function should be treated as a fatal error by its caller.
+// doesn't exist yet (first run), its contents are corrupt, the libraries
+// list is empty, or its first entry has an empty Dir -- collapses to
+// ok=false: per the design spec, "if missing or invalid, the first-run
+// picker runs." There is no case where this function should be treated as
+// a fatal error by its caller. Deliberately no migration from an older
+// build's flat "libraryDir" field: that shape has no "libraries" key at
+// all, so it falls straight into the empty-list case below and reads as
+// unconfigured, same as first run.
 func Load(path string) (cfg Config, ok bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -54,7 +72,7 @@ func Load(path string) (cfg Config, ok bool) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return Config{}, false
 	}
-	if cfg.LibraryDir == "" {
+	if len(cfg.Libraries) == 0 || cfg.Libraries[0].Dir == "" {
 		return Config{}, false
 	}
 	return cfg, true
