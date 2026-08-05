@@ -17,7 +17,7 @@ func TestShow_HasExisting_PrepopulatesFromCurrent(t *testing.T) {
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 	current := config.LibraryConfig{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}
 
-	d := Show(win, current, true, noopPick, func(name, dir string) {}, func() {})
+	d := Show(win, current, true, false, noopPick, func(name, dir string, hideDuplicateSeriesNames bool) {}, func() {})
 
 	if d.nameEntry.Text != "Image" {
 		t.Errorf("nameEntry.Text = %q, want %q", d.nameEntry.Text, "Image")
@@ -38,7 +38,7 @@ func TestShow_NoExisting_ShowsPlaceholderAndDisabledSave(t *testing.T) {
 	_ = test.NewApp()
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 
-	d := Show(win, config.LibraryConfig{}, false, noopPick, func(name, dir string) {}, func() {})
+	d := Show(win, config.LibraryConfig{}, false, false, noopPick, func(name, dir string, hideDuplicateSeriesNames bool) {}, func() {})
 
 	if d.pathLabel.Text != "No library selected" {
 		t.Errorf("pathLabel.Text = %q, want %q", d.pathLabel.Text, "No library selected")
@@ -60,7 +60,7 @@ func TestOpenLibrary_ValidPick_UpdatesStagedStateAndEnablesSave(t *testing.T) {
 		capturedOnChosen = onChosen
 	}
 
-	d := Show(win, config.LibraryConfig{}, false, fakePick, func(name, dir string) {}, func() {})
+	d := Show(win, config.LibraryConfig{}, false, false, fakePick, func(name, dir string, hideDuplicateSeriesNames bool) {}, func() {})
 	test.Tap(d.openLibBtn)
 
 	if capturedOnChosen == nil {
@@ -97,7 +97,7 @@ func TestOpenLibrary_ValidPick_AlwaysResetsCustomName(t *testing.T) {
 		capturedOnChosen = onChosen
 	}
 
-	d := Show(win, current, true, fakePick, func(name, dir string) {}, func() {})
+	d := Show(win, current, true, false, fakePick, func(name, dir string, hideDuplicateSeriesNames bool) {}, func() {})
 	test.Tap(d.openLibBtn)
 	capturedOnChosen(`F:\Comics\Saga\.yacreaderlibrary`)
 
@@ -121,7 +121,7 @@ func TestOpenLibrary_PassesCurrentDirAsStartDir(t *testing.T) {
 		gotStartDir = startDir
 	}
 
-	d := Show(win, current, true, fakePick, func(name, dir string) {}, func() {})
+	d := Show(win, current, true, false, fakePick, func(name, dir string, hideDuplicateSeriesNames bool) {}, func() {})
 	test.Tap(d.openLibBtn)
 
 	if gotStartDir != current.Dir {
@@ -142,7 +142,7 @@ func TestOpenLibrary_NoExisting_StartDirIsEmpty(t *testing.T) {
 		gotStartDir, sawCall = startDir, true
 	}
 
-	d := Show(win, config.LibraryConfig{}, false, fakePick, func(name, dir string) {}, func() {})
+	d := Show(win, config.LibraryConfig{}, false, false, fakePick, func(name, dir string, hideDuplicateSeriesNames bool) {}, func() {})
 	test.Tap(d.openLibBtn)
 
 	if !sawCall {
@@ -160,12 +160,12 @@ func TestSave_InvokesOnSaveWithStagedValues(t *testing.T) {
 
 	var gotName, gotDir string
 	var called bool
-	onSave := func(name, dir string) {
+	onSave := func(name, dir string, hideDuplicateSeriesNames bool) {
 		called = true
 		gotName, gotDir = name, dir
 	}
 
-	d := Show(win, current, true, noopPick, onSave, func() {})
+	d := Show(win, current, true, false, noopPick, onSave, func() {})
 	test.Tap(d.saveBtn)
 
 	if !called {
@@ -187,7 +187,7 @@ func TestSave_RenameOnly_InvokesOnSaveWithUnchangedDir(t *testing.T) {
 	current := config.LibraryConfig{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}
 
 	var gotName, gotDir string
-	d := Show(win, current, true, noopPick, func(name, dir string) { gotName, gotDir = name, dir }, func() {})
+	d := Show(win, current, true, false, noopPick, func(name, dir string, hideDuplicateSeriesNames bool) { gotName, gotDir = name, dir }, func() {})
 	d.nameEntry.SetText("My Comics")
 	test.Tap(d.saveBtn)
 
@@ -196,12 +196,39 @@ func TestSave_RenameOnly_InvokesOnSaveWithUnchangedDir(t *testing.T) {
 	}
 }
 
+func TestShow_SeedsHideDuplicateCheckFromCurrentValue(t *testing.T) {
+	_ = test.NewApp()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	current := config.LibraryConfig{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}
+
+	d := Show(win, current, true, true, noopPick, func(name, dir string, hideDuplicateSeriesNames bool) {}, func() {})
+
+	if !d.hideDuplicateCheck.Checked {
+		t.Error("hideDuplicateCheck.Checked = false, want true (seeded from currentHideDuplicateSeriesNames)")
+	}
+}
+
+func TestSave_InvokesOnSaveWithHideDuplicateCheckedValue(t *testing.T) {
+	_ = test.NewApp()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	current := config.LibraryConfig{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}
+
+	var gotHide bool
+	d := Show(win, current, true, false, noopPick, func(name, dir string, hideDuplicateSeriesNames bool) { gotHide = hideDuplicateSeriesNames }, func() {})
+	d.hideDuplicateCheck.SetChecked(true)
+	test.Tap(d.saveBtn)
+
+	if !gotHide {
+		t.Error("onSave's hideDuplicateSeriesNames = false, want true after checking the box before Save")
+	}
+}
+
 func TestCancel_InvokesOnCancel(t *testing.T) {
 	_ = test.NewApp()
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 
 	var called bool
-	d := Show(win, config.LibraryConfig{}, false, noopPick, func(name, dir string) {}, func() { called = true })
+	d := Show(win, config.LibraryConfig{}, false, false, noopPick, func(name, dir string, hideDuplicateSeriesNames bool) {}, func() { called = true })
 	test.Tap(d.cancelBtn)
 
 	if !called {
