@@ -35,13 +35,16 @@ type LibraryConfig struct {
 // false, which is a harmless no-op on startup. WindowWidth/WindowHeight
 // always store the *normal* (non-maximized) size regardless of
 // WindowMaximized, so the OS's own "Restore" title bar button has a real,
-// correct size to return to.
+// correct size to return to. HideDuplicateSeriesNames is the Library
+// view's "Hide duplicate series names on issues" setting -- see
+// internal/seriesname for the stripping algorithm it controls.
 type Config struct {
-	Libraries       []LibraryConfig `json:"libraries"`
-	WindowWidth     int             `json:"windowWidth,omitempty"`
-	WindowHeight    int             `json:"windowHeight,omitempty"`
-	WindowMaximized bool            `json:"windowMaximized,omitempty"`
-	LastFolderPath  string          `json:"lastFolderPath,omitempty"`
+	Libraries                []LibraryConfig `json:"libraries"`
+	WindowWidth              int             `json:"windowWidth,omitempty"`
+	WindowHeight             int             `json:"windowHeight,omitempty"`
+	WindowMaximized          bool            `json:"windowMaximized,omitempty"`
+	LastFolderPath           string          `json:"lastFolderPath,omitempty"`
+	HideDuplicateSeriesNames bool            `json:"hideDuplicateSeriesNames,omitempty"`
 }
 
 // Path returns this app's config file path in the OS user-config
