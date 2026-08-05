@@ -278,7 +278,7 @@ Expected: FAIL — compile error, `unknown field HideDuplicateSeriesNames in str
 
 - [ ] **Step 3: Add the field**
 
-In `internal/config/config.go`, add `HideDuplicateSeriesNames` to `Config`:
+In `internal/config/config.go`, add `HideDuplicateSeriesNames` to `Config`, and a clause to its doc comment (the comment block currently ends with "...so the OS's own 'Restore' title bar button has a real, correct size to return to."):
 
 ```go
 type Config struct {
@@ -290,6 +290,8 @@ type Config struct {
 	HideDuplicateSeriesNames bool            `json:"hideDuplicateSeriesNames,omitempty"`
 }
 ```
+
+Append one sentence to the doc comment above `Config`: `HideDuplicateSeriesNames is the Library view's "Hide duplicate series names on issues" setting -- see internal/seriesname for the stripping algorithm it controls.`
 
 - [ ] **Step 4: Run the test to verify it passes**
 
