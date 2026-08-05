@@ -176,6 +176,16 @@ func main() {
 	fyneApp := app.NewWithID("longbox-reader")
 	win := fyneApp.NewWindow("Longbox Reader")
 
+	// Fyne windows reserve theme.Padding() around their content by
+	// default, showing the canvas's own background color (light grey/
+	// white in the default theme) in that margin regardless of what the
+	// content itself draws -- invisible against ordinary light-themed
+	// content, but a stark, distracting frame around the Reader's
+	// full-bleed black/white page background. Disabling it here (rather
+	// than toggling per view) applies to both the Library and Reader
+	// views, since they share this one window across SetContent calls.
+	win.SetPadded(false)
+
 	configPath, err := config.Path()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
