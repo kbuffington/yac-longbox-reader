@@ -64,7 +64,7 @@ func (a *application) openLibrary(dir, name string) {
 	if err := config.Save(a.configPath, a.cfg); err != nil {
 		dialog.ShowError(err, a.win)
 	}
-	a.libraryView = library.New(a.win, a.worker, a.state, a.openSettings, a.onOpenComic, a.cfg.LastFolderPath, a.onFolderChanged, a.cfg.HideDuplicateSeriesNames)
+	a.libraryView = library.New(a.win, a.worker, a.state, a.openSettings, a.onOpenComic, a.cfg.LastFolderPath, a.onFolderChanged, a.cfg.HideDuplicateSeriesNames, a.cfg.HideFileExtensions)
 	a.win.SetContent(a.libraryView.CanvasObject())
 }
 
@@ -96,9 +96,10 @@ func (a *application) openSettings() {
 	if hasExisting {
 		current = a.cfg.Libraries[0]
 	}
-	settings.Show(a.win, current, hasExisting, a.cfg.HideDuplicateSeriesNames, firstrun.PickLibrary,
-		func(name, dir string, hideDuplicateSeriesNames bool) {
+	settings.Show(a.win, current, hasExisting, a.cfg.HideDuplicateSeriesNames, a.cfg.HideFileExtensions, firstrun.PickLibrary,
+		func(name, dir string, hideDuplicateSeriesNames bool, hideFileExtensions bool) {
 			a.cfg.HideDuplicateSeriesNames = hideDuplicateSeriesNames
+			a.cfg.HideFileExtensions = hideFileExtensions
 			if hasExisting && dir == current.Dir {
 				a.renameLibrary(name)
 			} else {
@@ -106,6 +107,7 @@ func (a *application) openSettings() {
 			}
 			if a.libraryView != nil {
 				a.libraryView.SetHideDuplicateSeriesNames(hideDuplicateSeriesNames)
+				a.libraryView.SetHideFileExtensions(hideFileExtensions)
 			}
 		},
 		func() {
@@ -231,6 +233,14 @@ func main() {
 		lib := cfg.Libraries[0]
 		a.openLibrary(lib.Dir, lib.Name)
 	} else {
+		// New install, never configured before: default "Hide file
+		// extensions" to on, unlike every other setting here (which
+		// defaults to Go's bool zero value, false). An existing user
+		// upgrading from a version without this field keeps whatever
+		// their config.json already has (its absence there also reads as
+		// false) -- len(cfg.Libraries) > 0 for them skips this branch
+		// entirely, going straight to openLibrary above instead.
+		a.cfg.HideFileExtensions = true
 		a.openSettings()
 	}
 
