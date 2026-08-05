@@ -289,6 +289,40 @@ func TestView_KeyBindings_NavigateAndBack(t *testing.T) {
 	}
 }
 
+// TestView_KeyHomeEnd_JumpsToFirstAndLastPage covers the Home/End
+// bindings: jump straight to the first/last page rather than stepping
+// one page at a time.
+func TestView_KeyHomeEnd_JumpsToFirstAndLastPage(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(5), current: 2}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+
+	handler := win.Canvas().OnTypedKey()
+
+	handler(&fyne.KeyEvent{Name: fyne.KeyEnd})
+	drainOne(t, pending)
+	if engine.current != 4 {
+		t.Fatalf("after KeyEnd, engine.current = %d, want 4 (last page index)", engine.current)
+	}
+	if v.progressBar.currentLabel.Text != "5" {
+		t.Fatalf("after KeyEnd, progressBar.currentLabel.Text = %q, want %q", v.progressBar.currentLabel.Text, "5")
+	}
+
+	handler(&fyne.KeyEvent{Name: fyne.KeyHome})
+	drainOne(t, pending)
+	if engine.current != 0 {
+		t.Fatalf("after KeyHome, engine.current = %d, want 0 (first page index)", engine.current)
+	}
+	if v.progressBar.currentLabel.Text != "1" {
+		t.Fatalf("after KeyHome, progressBar.currentLabel.Text = %q, want %q", v.progressBar.currentLabel.Text, "1")
+	}
+}
+
 // TestView_KeyF_TogglesFullScreenAndTitleBar covers the fullscreen
 // toggle: F both flips the window's fullscreen state and hides/shows the
 // title bar (back arrow, comic title, page count), matching the design
@@ -354,10 +388,10 @@ func TestView_Escape_WhileFullScreen_ExitsFullScreenNotBack(t *testing.T) {
 	}
 }
 
-// TestView_MouseMoved_ShowsProgressBar confirms mouse movement over the
-// page area re-shows the progress bar -- the title bar (back arrow,
-// comic title) is unaffected; only the progress bar fades/auto-hides.
-func TestView_MouseMoved_ShowsProgressBar(t *testing.T) {
+// TestView_KeyUp_ShowsProgressBar confirms pressing Up re-shows the
+// progress bar -- the title bar (back arrow, comic title) is unaffected;
+// only the progress bar fades/auto-hides.
+func TestView_KeyUp_ShowsProgressBar(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{pages: testPages(1), current: 0}
 	worker := engineworker.New()
@@ -369,13 +403,13 @@ func TestView_MouseMoved_ShowsProgressBar(t *testing.T) {
 
 	v.progressBar.Hide() // simulate it having already auto-hidden
 
-	v.mouseMoved()
+	win.Canvas().OnTypedKey()(&fyne.KeyEvent{Name: fyne.KeyUp})
 
 	if !v.progressBar.Visible() {
-		t.Error("progressBar.Visible() = false after mouseMoved(), want true")
+		t.Error("progressBar.Visible() = false after KeyUp, want true")
 	}
 	if !v.titleBar.Visible() {
-		t.Error("titleBar.Visible() = false, want it unaffected by mouseMoved()")
+		t.Error("titleBar.Visible() = false, want it unaffected by KeyUp")
 	}
 }
 
@@ -397,7 +431,7 @@ func TestView_ProgressBar_AutoHidesAfterDelay(t *testing.T) {
 	v, pending := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
 	win.SetContent(v.CanvasObject())
 
-	v.mouseMoved()
+	v.showProgressBar()
 	drainOne(t, pending)
 
 	if v.progressBar.Visible() {

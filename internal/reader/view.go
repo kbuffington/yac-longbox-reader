@@ -1,10 +1,10 @@
 // Package reader implements the Fyne UI's comic-reading screen: a
 // full-window page image with left/right click zones, arrow-key/spacebar
-// navigation, a title bar (back arrow, comic title -- always visible
-// except in fullscreen), and a bottom progress bar (current page, a
-// draggable slider, total pages) that fades in on mouse movement and
-// auto-hides after progressBarHideDelay, independent of fullscreen/
-// windowed mode.
+// navigation (plus Home/End to jump straight to the first/last page), a
+// title bar (back arrow, comic title -- always visible except in
+// fullscreen), and a bottom progress bar (current page, a draggable
+// slider, total pages) that fades in when Up is pressed and auto-hides
+// after progressBarHideDelay, independent of fullscreen/windowed mode.
 package reader
 
 import (
@@ -92,7 +92,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacre
 
 	v.pageImage = canvas.NewImageFromResource(nil)
 	v.pageImage.FillMode = canvas.ImageFillContain
-	area := newPageArea(v.pageImage, v.prevPage, v.nextPage, v.mouseMoved)
+	area := newPageArea(v.pageImage, v.prevPage, v.nextPage)
 
 	// The progress bar floats over the page image instead of sharing its
 	// Border with it: two full-size Stack layers, image below and a
@@ -134,6 +134,12 @@ func (v *View) typedKey(e *fyne.KeyEvent) {
 		v.nextPage()
 	case fyne.KeyLeft:
 		v.prevPage()
+	case fyne.KeyHome:
+		v.seekPage(0)
+	case fyne.KeyEnd:
+		v.seekPage(v.state.PageCount() - 1)
+	case fyne.KeyUp:
+		v.showProgressBar()
 	case fyne.KeyF:
 		v.toggleFullScreen()
 	case fyne.KeyEscape:
@@ -173,12 +179,12 @@ func (v *View) showPage(data []byte) {
 	v.progressBar.SetCurrentPage(v.state.CurrentPage())
 }
 
-// mouseMoved re-shows the progress bar and restarts its auto-hide
-// countdown. Called directly from pageArea's Hoverable handlers, which
-// Fyne already dispatches on the UI goroutine, so no v.dispatch needed
-// here -- only resetProgressBarHideTimer's own delayed callback (fired
-// on its own goroutine by time.AfterFunc) needs that.
-func (v *View) mouseMoved() {
+// showProgressBar shows the progress bar and restarts its auto-hide
+// countdown. Called directly from typedKey (KeyUp), which Fyne already
+// dispatches on the UI goroutine, so no v.dispatch needed here -- only
+// resetProgressBarHideTimer's own delayed callback (fired on its own
+// goroutine by time.AfterFunc) needs that.
+func (v *View) showProgressBar() {
 	v.progressBar.Show()
 	v.resetProgressBarHideTimer()
 }
@@ -221,9 +227,10 @@ func (v *View) turnPage(fetch func() ([]byte, error)) {
 func (v *View) nextPage() { v.turnPage(v.state.NextPage) }
 func (v *View) prevPage() { v.turnPage(v.state.PrevPage) }
 
-// seekPage is progressBar's onSeek callback -- fired once a slider drag
-// or tap completes (see progressbar.go), not on every intermediate
-// position during a drag.
+// seekPage jumps straight to page (0-based): progressBar's onSeek
+// callback, fired once a slider drag or tap completes (see
+// progressbar.go), not on every intermediate position during a drag; also
+// typedKey's Home/End handler (page 0 / v.state.PageCount()-1).
 func (v *View) seekPage(page int) {
 	v.turnPage(func() ([]byte, error) { return v.state.SetCurrentPage(page) })
 }
