@@ -1,0 +1,300 @@
+# Hide Duplicate Series Names on Issues — Design
+
+## Goal
+
+Comic filenames within a folder are usually `<series name> <issue #>[, suffix]`
+— e.g. `Spider-Man 001 (digital)`, `Spider-Man 002 (digital)`. Repeating the
+series name on every tile in a folder is redundant once the user is already
+browsing that folder. This adds a Settings toggle, "Hide duplicate series
+names on issues": when on, the Library view's per-folder issue tiles have
+their common series-name prefix stripped from the *displayed* label (sort
+order is untouched), leaving just the issue number and whatever comes after
+it — `Spider-Man 001 (digital)` becomes `001 (digital)`. An issue whose name
+doesn't share that folder's common prefix (e.g. a crossover one-shot filed in
+the same folder) is left unchanged.
+
+This is purely a display transform in `internal/library`; no engine, database,
+or file-system changes.
+
+## Algorithm (`internal/seriesname`)
+
+A new, standalone, pure-logic package — no Fyne or engine dependency, so it's
+unit-testable in isolation the same way `engine/archive`'s `naturalLess` is
+(that comparator is unexported and page-sorting-specific, so it isn't reused
+here; this is new, independent logic).
+
+```go
+package seriesname
+
+// StripCommonPrefixes returns, for each name in names, the name with its
+// folder's most common series-name prefix removed -- or the name unchanged
+// if it doesn't share that prefix, or if no prefix in the set is strictly
+// more common than every other. names is expected to be one folder's worth
+// of comic display names (title, or file name when title is empty); order is
+// irrelevant to the result, and the returned slice is the same length and
+// order as names.
+func StripCommonPrefixes(names []string) []string
+```
+
+For each name, independently:
+
+1. Split into whitespace-delimited tokens, keeping each token's byte offset
+   into the original string (`regexp.MustCompile(`\S+`).FindAllStringIndex`).
+2. Find the **last** token matching `^#?\d+(\.\d+)?$` — plain digits,
+   optionally prefixed with `#`, optionally with a decimal component (for
+   half/annual issues like `001.5`).
+3. If no token matches, the name has no identifiable issue-number boundary:
+   it's left unchanged and takes no part in step 4 below.
+4. Otherwise, `prefix` is `name` up to that token's start offset, trimmed of
+   trailing whitespace; `suffix` is `name` from that offset onward (the
+   numeric token through the end of the string, e.g. `"001 (digital)"`).
+
+Across all names that produced a `prefix` in step 4:
+
+5. Group by `strings.ToLower(prefix)` (case-insensitive — `"Spider-Man"` and
+   `"spider-man"` count as the same series name).
+6. The group with the strictly highest membership count wins. A tie for the
+   top spot means no group wins — every name in the slice is returned
+   unchanged. A winning group of size 1 (a folder with only one issue, or one
+   issue with a prefix nothing else shares) still wins — no minimum-count
+   floor.
+7. Every name belonging to the winning group is replaced with its own
+   `suffix` (computed per-name in step 4, so original casing/spacing of
+   anything *after* the prefix is preserved exactly). Every other name is
+   returned unchanged.
+
+### Worked examples
+
+| Input (one folder) | Output |
+|---|---|
+| `Spider-Man 001 (digital)` | `001 (digital)` |
+| `Spider-Man 002 (digital)` | `002 (digital)` |
+| `Spiderman One More Day 001` | `Spiderman One More Day 001` (different prefix, not the winner) |
+| `Batman (1942) 001` | `001` — `(1942)` isn't a bare numeric token (parens fail the regex), so it stays part of the prefix and is stripped along with `Batman` |
+| `X-Men 2019 001` | `001` — the last numeric token is `001`, not the `2019` year token, so prefix is `X-Men 2019` |
+| `Free Comic Book Day Special` | unchanged — no numeric token found |
+
+## Integration into `internal/library`
+
+`view.go`'s `gridItem` gets a `displayLabel string` field. Folders continue
+using `folder.Name` directly in `updateItem`; only comic items use
+`displayLabel`.
+
+```go
+type gridItem struct {
+	folder       *Node
+	comic        *yacreader.Comic
+	displayLabel string // comics only; folders use folder.Name directly
+}
+```
+
+`buildItems` gains a `hideDuplicateSeriesNames bool` parameter. Sorting is
+**unchanged** — still by full `comicSortKey`, regardless of the flag, so
+toggling the setting never reorders tiles:
+
+```go
+func buildItems(path []*Node, comics []yacreader.Comic, unreadFirst bool, hideDuplicateSeriesNames bool) []gridItem {
+	// ... existing children/sorted construction and sort.Slice, unchanged ...
+
+	names := make([]string, len(sorted))
+	for i, c := range sorted {
+		names[i] = comicSortKey(c)
+	}
+	labels := names
+	if hideDuplicateSeriesNames {
+		labels = seriesname.StripCommonPrefixes(names)
+	}
+
+	items := make([]gridItem, 0, len(children)+len(sorted))
+	for _, c := range children {
+		items = append(items, gridItem{folder: c})
+	}
+	for i := range sorted {
+		items = append(items, gridItem{comic: &sorted[i], displayLabel: labels[i]})
+	}
+	return items
+}
+```
+
+`updateItem` uses `item.displayLabel` instead of calling `comicSortKey(c)`
+directly:
+
+```go
+t.label.SetText(item.displayLabel)
+```
+
+`View` gets a `hideDuplicateSeriesNames bool` field, set at construction and
+updatable afterward:
+
+```go
+type View struct {
+	// ... existing fields ...
+	hideDuplicateSeriesNames bool
+}
+
+// New's and newView's signatures each gain a hideDuplicateSeriesNames bool
+// parameter, threaded into the new field the same way unreadFirst's initial
+// false is today (unreadFirst has no persisted initial value; this one does,
+// sourced from config -- see main.go wiring below).
+
+// SetHideDuplicateSeriesNames updates the flag and redraws the currently
+// loaded folder's labels. Cheap: v.comics is already loaded, so this only
+// recomputes buildItems and refreshes the grid -- no re-fetch from the
+// Engine, unlike refreshComicsAndGrid.
+func (v *View) SetHideDuplicateSeriesNames(hide bool) {
+	v.hideDuplicateSeriesNames = hide
+	v.refreshGrid()
+}
+```
+
+`refreshGrid` passes `v.hideDuplicateSeriesNames` into `buildItems` alongside
+the existing `v.unreadFirst`.
+
+## Config (`internal/config`)
+
+One new global field (not per-`LibraryConfig` — this setting applies the same
+way regardless of which library is active):
+
+```go
+type Config struct {
+	Libraries                []LibraryConfig `json:"libraries"`
+	WindowWidth              int             `json:"windowWidth,omitempty"`
+	WindowHeight             int             `json:"windowHeight,omitempty"`
+	WindowMaximized          bool            `json:"windowMaximized,omitempty"`
+	LastFolderPath           string          `json:"lastFolderPath,omitempty"`
+	HideDuplicateSeriesNames bool            `json:"hideDuplicateSeriesNames,omitempty"`
+}
+```
+
+Zero value (`false`) for any existing `config.json` on disk — no migration
+needed, matches today's behavior (full names shown) until a user opts in.
+
+## `internal/settings` dialog
+
+A new checkbox added as another form row, and `Show`/`onSave` both gain a
+bool:
+
+```go
+func Show(
+	win fyne.Window,
+	current config.LibraryConfig,
+	hasExisting bool,
+	currentHideDuplicateSeriesNames bool,
+	pickLibrary func(win fyne.Window, startDir string, onChosen func(dir string), onCancelled func()),
+	onSave func(name, dir string, hideDuplicateSeriesNames bool),
+	onCancel func(),
+) *Dialog
+```
+
+```go
+d.hideDuplicateCheck = widget.NewCheck("Hide duplicate series names on issues", nil)
+d.hideDuplicateCheck.SetChecked(currentHideDuplicateSeriesNames)
+
+content := widget.NewForm(
+	widget.NewFormItem("Path", d.pathLabel),
+	widget.NewFormItem("Name", d.nameEntry),
+	widget.NewFormItem("", d.openLibBtn),
+	widget.NewFormItem("", d.hideDuplicateCheck),
+)
+```
+
+`saveBtn`'s handler reads `d.hideDuplicateCheck.Checked` alongside the
+existing name/dir:
+
+```go
+d.saveBtn = widget.NewButton("Save", func() {
+	d.dialog.Hide()
+	d.onSave(d.nameEntry.Text, d.dir, d.hideDuplicateCheck.Checked)
+})
+```
+
+This checkbox is independent of the "Open Library"/staged-`dir` flow — it has
+its own current value from construction and its own live `Checked` state;
+nothing about picking a new library folder touches it.
+
+## `cmd/longbox-reader/main.go` wiring
+
+`openSettings` passes the current config value in, and applies the new value
+on save *before* delegating to `renameLibrary`/`openLibrary` (so it's
+persisted as part of whichever `config.Save` call those already make), then
+applies it live to whichever `*library.View` is now current:
+
+```go
+func (a *application) openSettings() {
+	current := config.LibraryConfig{}
+	hasExisting := len(a.cfg.Libraries) > 0
+	if hasExisting {
+		current = a.cfg.Libraries[0]
+	}
+	settings.Show(a.win, current, hasExisting, a.cfg.HideDuplicateSeriesNames, firstrun.PickLibrary,
+		func(name, dir string, hideDuplicateSeriesNames bool) {
+			a.cfg.HideDuplicateSeriesNames = hideDuplicateSeriesNames
+			if hasExisting && dir == current.Dir {
+				a.renameLibrary(name)
+			} else {
+				a.openLibrary(dir, name)
+			}
+			a.libraryView.SetHideDuplicateSeriesNames(hideDuplicateSeriesNames)
+		},
+		func() {
+			if !hasExisting {
+				a.quit()
+			}
+		},
+	)
+}
+```
+
+`a.libraryView.SetHideDuplicateSeriesNames(...)` is safe to call
+unconditionally here: the `renameLibrary` branch leaves the existing
+`a.libraryView` in place (this call is what applies the flag for that path,
+since `renameLibrary` itself doesn't touch the view), and the `openLibrary`
+branch has already assigned a freshly built `a.libraryView` by the time this
+line runs (synchronous call chain, no goroutine hop in between) — which
+itself receives `a.cfg.HideDuplicateSeriesNames` at construction, so this
+call is a harmless no-op redundant re-application on that path, not a race.
+
+`openLibrary`'s `library.New(...)` call gains the new argument, sourced from
+config the same way `a.cfg.LastFolderPath` already is:
+
+```go
+a.libraryView = library.New(a.win, a.worker, a.state, a.openSettings, a.onOpenComic, a.cfg.LastFolderPath, a.onFolderChanged, a.cfg.HideDuplicateSeriesNames)
+```
+
+## Error handling
+
+None needed beyond what already exists. `StripCommonPrefixes` has no failure
+mode — every input string either matches the numeric-token pattern or
+doesn't; there's no invalid input to reject. No new I/O, no new dialogs.
+
+## Testing
+
+- **`internal/seriesname/seriesname_test.go`** (new): table-driven, covering
+  the algorithm section's worked examples plus: case-insensitive grouping
+  (`"Spider-Man"` / `"spider-man"` grouped together), a tie between two
+  equally-common prefixes (nothing strips), a winning prefix that occurs only
+  once, and both `#001`-style and `001.5`-style numeric tokens.
+- **`internal/library/view_test.go`** (extend): add `buildItems` cases with
+  `hideDuplicateSeriesNames` true/false, asserting `displayLabel` changes but
+  item order (folders-then-comics, comic ordering within that) does not.
+- **`internal/settings`** (extend existing dialog tests): `currentHideDuplicateSeriesNames`
+  seeds the checkbox's initial `Checked` state; tapping Save invokes `onSave`
+  with the checkbox's current `Checked` value.
+- **`internal/config`** (extend existing round-trip test): `HideDuplicateSeriesNames`
+  survives `Save`/`Load`.
+- No `-race` concerns — this feature adds no new goroutines, channels, or
+  shared mutable state; it's a pure function plus a UI-thread-only field.
+- No GUI smoke-test is strictly required (verifiable by unit tests alone),
+  but a manual check after implementation — toggle the setting against a
+  folder with a real mixed-prefix set of issues — is cheap and worth doing.
+
+## Non-goals
+
+- No change to sort order, ever (see Algorithm/Integration sections above) —
+  this is a display-only transform.
+- No per-library override; the setting is global (see Config section).
+- No editing of the underlying filename, title, or any `library.ydb` column
+  — YACReaderLibrary's own data is untouched.
+- No UI for reviewing/overriding which prefix "won" in a given folder; the
+  algorithm's decision is final and silent (matches the plain "most common
+  wins" behavior specified).
