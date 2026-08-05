@@ -15,6 +15,7 @@ import (
 
 	"longbox-reader/engine/yacreader"
 	"longbox-reader/internal/engineworker"
+	"longbox-reader/internal/seriesname"
 )
 
 // noShadowTheme suppresses GridWrap's built-in scroll-edge "more content"
@@ -46,8 +47,9 @@ type Engine interface {
 }
 
 type gridItem struct {
-	folder *Node
-	comic  *yacreader.Comic
+	folder       *Node
+	comic        *yacreader.Comic
+	displayLabel string // comics only; folders use folder.Name directly
 }
 
 const gridPadding = 15
@@ -56,8 +58,10 @@ const gridPadding = 15
 // folders followed by its comics, folders alphabetical by name, comics
 // either alphabetical by title (falling back to file name if title is
 // empty) or, if unreadFirst is set, unread comics first and alphabetical
-// within each group.
-func buildItems(path []*Node, comics []yacreader.Comic, unreadFirst bool) []gridItem {
+// within each group. hideDuplicateSeriesNames only affects each comic
+// item's displayLabel (via seriesname.StripCommonPrefixes) -- it never
+// changes sort order.
+func buildItems(path []*Node, comics []yacreader.Comic, unreadFirst bool, hideDuplicateSeriesNames bool) []gridItem {
 	if len(path) == 0 {
 		return nil
 	}
@@ -74,12 +78,21 @@ func buildItems(path []*Node, comics []yacreader.Comic, unreadFirst bool) []grid
 		return comicSortKey(sorted[i]) < comicSortKey(sorted[j])
 	})
 
+	names := make([]string, len(sorted))
+	for i, c := range sorted {
+		names[i] = comicSortKey(c)
+	}
+	labels := names
+	if hideDuplicateSeriesNames {
+		labels = seriesname.StripCommonPrefixes(names)
+	}
+
 	items := make([]gridItem, 0, len(children)+len(sorted))
 	for _, c := range children {
 		items = append(items, gridItem{folder: c})
 	}
 	for i := range sorted {
-		items = append(items, gridItem{comic: &sorted[i]})
+		items = append(items, gridItem{comic: &sorted[i], displayLabel: labels[i]})
 	}
 	return items
 }
@@ -135,11 +148,12 @@ type View struct {
 	initialFolderPath string
 	onFolderChanged   func(string)
 
-	root        *Node
-	path        []*Node
-	comics      []yacreader.Comic
-	unreadFirst bool
-	cachedItems []gridItem
+	root                     *Node
+	path                     []*Node
+	comics                   []yacreader.Comic
+	unreadFirst              bool
+	hideDuplicateSeriesNames bool
+	cachedItems              []gridItem
 
 	breadcrumbRow *fyne.Container
 	grid          *widget.GridWrap
@@ -156,8 +170,10 @@ type View struct {
 // the loaded tree, is opened instead of the root; onFolderChanged is
 // called with the current folder's Path after that initial resolution
 // and on every subsequent navigation, so the caller can persist it.
-func New(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string)) *View {
-	return newView(win, worker, state, onSettings, onOpenComic, initialFolderPath, onFolderChanged, fyne.Do)
+// hideDuplicateSeriesNames is this setting's initial value (from config);
+// see SetHideDuplicateSeriesNames to change it after construction.
+func New(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), hideDuplicateSeriesNames bool) *View {
+	return newView(win, worker, state, onSettings, onOpenComic, initialFolderPath, onFolderChanged, fyne.Do, hideDuplicateSeriesNames)
 }
 
 // newView is New's real constructor, taking dispatch explicitly so tests
@@ -168,8 +184,8 @@ func New(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings 
 // caller's next line overwrites it (confirmed directly: go test -race
 // flagged exactly this when the field was mutated post-construction
 // instead).
-func newView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), dispatch func(func())) *View {
-	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, covers: newCoverLoader(coverCacheCapacity, coverWorkers), onOpenComic: onOpenComic, initialFolderPath: initialFolderPath, onFolderChanged: onFolderChanged}
+func newView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), dispatch func(func()), hideDuplicateSeriesNames bool) *View {
+	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, covers: newCoverLoader(coverCacheCapacity, coverWorkers), onOpenComic: onOpenComic, initialFolderPath: initialFolderPath, onFolderChanged: onFolderChanged, hideDuplicateSeriesNames: hideDuplicateSeriesNames}
 
 	unreadCheck := widget.NewCheck("Unread first", func(checked bool) {
 		v.unreadFirst = checked
@@ -213,6 +229,15 @@ func (v *View) Refresh() {
 	v.refreshComicsAndGrid()
 }
 
+// SetHideDuplicateSeriesNames updates the flag and redraws the currently
+// loaded folder's labels. Cheap: v.comics is already loaded, so this only
+// recomputes buildItems and refreshes the grid -- no re-fetch from the
+// Engine, unlike refreshComicsAndGrid.
+func (v *View) SetHideDuplicateSeriesNames(hide bool) {
+	v.hideDuplicateSeriesNames = hide
+	v.refreshGrid()
+}
+
 func (v *View) itemCount() int { return len(v.cachedItems) }
 
 func (v *View) createItem() fyne.CanvasObject {
@@ -237,7 +262,7 @@ func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
 	} else {
 		c := *item.comic
 		v.setTileCover(t, c.Hash)
-		t.label.SetText(comicSortKey(c))
+		t.label.SetText(item.displayLabel)
 		t.statusLabel.SetText(statusText(c))
 		t.onTapped = func() { v.onOpenComic(c) }
 		t.onTappedSecondary = func(e *fyne.PointEvent) { v.showComicMenu(c, e) }
@@ -337,7 +362,7 @@ func (v *View) refreshComicsAndGrid() {
 }
 
 func (v *View) refreshGrid() {
-	v.cachedItems = buildItems(v.path, v.comics, v.unreadFirst)
+	v.cachedItems = buildItems(v.path, v.comics, v.unreadFirst, v.hideDuplicateSeriesNames)
 	v.grid.Refresh()
 }
 
