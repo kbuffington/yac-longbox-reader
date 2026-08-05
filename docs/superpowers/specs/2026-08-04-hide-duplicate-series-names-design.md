@@ -44,7 +44,7 @@ For each name, independently:
    plain digits, optionally prefixed with `#`, optionally with a decimal
    component (for half/annual issues like `001.5`), optionally followed by a
    recognized comic-archive extension (`.cbz`/`.cbr`, case-insensitive). The
-   extension case matters: the Library view falls back to a comic's raw
+   extension-suffixed scenario matters: the Library view falls back to a comic's raw
    `FileName` (extension included) whenever it has no scraped `Title` — a
    filename with no other release-tag suffix, e.g. `"Saga 01.cbz"`, would
    otherwise tokenize to `"01.cbz"`, fail a plain-digits-only pattern, and
