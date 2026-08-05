@@ -65,14 +65,22 @@ Across all names that produced a `prefix` in step 4:
 
 ### Worked examples
 
-| Input (one folder) | Output |
-|---|---|
-| `Spider-Man 001 (digital)` | `001 (digital)` |
-| `Spider-Man 002 (digital)` | `002 (digital)` |
-| `Spiderman One More Day 001` | `Spiderman One More Day 001` (different prefix, not the winner) |
-| `Batman (1942) 001` | `001` — `(1942)` isn't a bare numeric token (parens fail the regex), so it stays part of the prefix and is stripped along with `Batman` |
-| `X-Men 2019 001` | `001` — the last numeric token is `001`, not the `2019` year token, so prefix is `X-Men 2019` |
-| `Free Comic Book Day Special` | unchanged — no numeric token found |
+**Example A — one folder, all five names passed to `StripCommonPrefixes` together:**
+
+| Input | Output | Why |
+|---|---|---|
+| `Spider-Man 001 (digital)` | `001 (digital)` | `spider-man` is the winning group (count 2 vs. every other prefix's count 1) |
+| `Spider-Man 002 (digital)` | `002 (digital)` | same winning group |
+| `Spiderman One More Day 001` | `Spiderman One More Day 001` (unchanged) | `spiderman one more day` has count 1, loses to `spider-man`'s count 2 |
+| `Batman (1942) 001` | `Batman (1942) 001` (unchanged) | `batman (1942)` has count 1, loses to `spider-man`'s count 2 |
+| `Free Comic Book Day Special` | `Free Comic Book Day Special` (unchanged) | no numeric token found; takes no part in voting |
+
+**Example B — each row is its own separate, independent folder (a single-name input to `StripCommonPrefixes`), showing prefix-boundary detection in isolation from the plurality vote:**
+
+| Input | Output | Why |
+|---|---|---|
+| `Batman (1942) 001` | `001` | `(1942)` isn't a bare numeric token (parens fail the regex), so it stays part of the prefix and is stripped along with `Batman`; as the only name in the folder, its prefix trivially wins (count 1, no competing group) |
+| `X-Men 2019 001` | `001` | the last numeric token is `001`, not the `2019` year token, so prefix is `X-Men 2019`; trivially wins as the sole entry |
 
 ## Integration into `internal/library`
 
@@ -132,10 +140,14 @@ type View struct {
 	hideDuplicateSeriesNames bool
 }
 
-// New's and newView's signatures each gain a hideDuplicateSeriesNames bool
-// parameter, threaded into the new field the same way unreadFirst's initial
-// false is today (unreadFirst has no persisted initial value; this one does,
-// sourced from config -- see main.go wiring below).
+// New's and newView's signatures each gain a trailing hideDuplicateSeriesNames
+// bool parameter -- appended after the existing final parameter (onFolderChanged
+// for New; dispatch for newView), threaded into the new field the same way
+// unreadFirst's initial false is today (unreadFirst has no persisted initial
+// value; this one does, sourced from config -- see main.go wiring below):
+//
+//   func New(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), hideDuplicateSeriesNames bool) *View
+//   func newView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), dispatch func(func()), hideDuplicateSeriesNames bool) *View
 
 // SetHideDuplicateSeriesNames updates the flag and redraws the currently
 // loaded folder's labels. Cheap: v.comics is already loaded, so this only
@@ -186,6 +198,15 @@ func Show(
 ) *Dialog
 ```
 
+`Dialog` gains a matching field alongside its other widget handles:
+
+```go
+type Dialog struct {
+	// ... existing fields ...
+	hideDuplicateCheck *widget.Check
+}
+```
+
 ```go
 d.hideDuplicateCheck = widget.NewCheck("Hide duplicate series names on issues", nil)
 d.hideDuplicateCheck.SetChecked(currentHideDuplicateSeriesNames)
@@ -234,7 +255,9 @@ func (a *application) openSettings() {
 			} else {
 				a.openLibrary(dir, name)
 			}
-			a.libraryView.SetHideDuplicateSeriesNames(hideDuplicateSeriesNames)
+			if a.libraryView != nil {
+				a.libraryView.SetHideDuplicateSeriesNames(hideDuplicateSeriesNames)
+			}
 		},
 		func() {
 			if !hasExisting {
@@ -245,14 +268,17 @@ func (a *application) openSettings() {
 }
 ```
 
-`a.libraryView.SetHideDuplicateSeriesNames(...)` is safe to call
-unconditionally here: the `renameLibrary` branch leaves the existing
-`a.libraryView` in place (this call is what applies the flag for that path,
-since `renameLibrary` itself doesn't touch the view), and the `openLibrary`
-branch has already assigned a freshly built `a.libraryView` by the time this
-line runs (synchronous call chain, no goroutine hop in between) — which
-itself receives `a.cfg.HideDuplicateSeriesNames` at construction, so this
-call is a harmless no-op redundant re-application on that path, not a race.
+The `a.libraryView != nil` guard matters on first run: if the user's very
+first "Open Library" pick fails inside `openLibrary` (e.g.
+`enginestate.Open` errors on an invalid directory), `openLibrary` shows an
+error dialog and returns *before* ever assigning `a.libraryView` (see its
+existing body, unchanged by this design) — at that point `a.libraryView` is
+still `nil`, and calling `SetHideDuplicateSeriesNames` on it unconditionally
+would panic. On every other path — a rename-only Save (`a.libraryView`
+already exists, `renameLibrary` doesn't touch it) or a successful
+`openLibrary` call (assigns `a.libraryView` synchronously before this line
+runs, no goroutine hop in between) — the guard is simply true and the call
+applies the flag as intended.
 
 `openLibrary`'s `library.New(...)` call gains the new argument, sourced from
 config the same way `a.cfg.LastFolderPath` already is:
@@ -287,6 +313,14 @@ doesn't; there's no invalid input to reject. No new I/O, no new dialogs.
 - No GUI smoke-test is strictly required (verifiable by unit tests alone),
   but a manual check after implementation — toggle the setting against a
   folder with a real mixed-prefix set of issues — is cheap and worth doing.
+- The new parameters on `buildItems`, `New`/`newView`, and
+  `settings.Show`/`onSave` mean every existing call site of each needs a
+  mechanical update, not just new test cases: `internal/library/view_test.go`'s
+  existing `buildItems(...)` calls and its `newTestView` helper (and that
+  helper's call sites), and `internal/settings/settings_test.go`'s existing
+  `Show(...)` calls and `onSave func(name, dir string)` fakes. None of this
+  changes behavior, but the implementation plan should account for it as
+  part of the change's actual size.
 
 ## Non-goals
 
