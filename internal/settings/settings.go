@@ -25,16 +25,17 @@ const noLibrarySelected = "No library selected"
 type Dialog struct {
 	win         fyne.Window
 	pickLibrary func(win fyne.Window, startDir string, onChosen func(dir string), onCancelled func())
-	onSave      func(name, dir string, hideDuplicateSeriesNames bool)
+	onSave      func(name, dir string, hideDuplicateSeriesNames bool, hideFileExtensions bool)
 	onCancel    func()
 
-	dialog             *dialog.CustomDialog
-	pathLabel          *widget.Label
-	nameEntry          *widget.Entry
-	openLibBtn         *widget.Button
-	hideDuplicateCheck *widget.Check
-	saveBtn            *widget.Button
-	cancelBtn          *widget.Button
+	dialog              *dialog.CustomDialog
+	pathLabel           *widget.Label
+	nameEntry           *widget.Entry
+	openLibBtn          *widget.Button
+	hideDuplicateCheck  *widget.Check
+	hideExtensionsCheck *widget.Check
+	saveBtn             *widget.Button
+	cancelBtn           *widget.Button
 
 	dir string // staged; "" until current.Dir or a fresh pick populates it
 }
@@ -44,8 +45,8 @@ type Dialog struct {
 // current/hasExisting describe the presently-active library, if any (zero
 // value/false on first run): the dialog prepopulates its path display and
 // name field from current when hasExisting is true, or shows a placeholder
-// otherwise. currentHideDuplicateSeriesNames seeds the "Hide duplicate
-// series names on issues" checkbox's initial state.
+// otherwise. currentHideDuplicateSeriesNames/currentHideFileExtensions seed
+// their respective checkboxes' initial state.
 //
 // pickLibrary is firstrun.PickLibrary in production, injected so tests can
 // fake the folder-picker without touching the real OS dialog. It's called
@@ -53,17 +54,18 @@ type Dialog struct {
 // browsing near the active library instead of wherever it last happened
 // to be -- empty on first run, before anything is staged.
 //
-// onSave is called with the staged (name, dir, hideDuplicateSeriesNames)
-// when Save is pressed; the dialog does not persist or apply anything
-// itself. onCancel is called when Cancel is pressed, unconditionally --
-// the caller decides what that means.
+// onSave is called with the staged (name, dir, hideDuplicateSeriesNames,
+// hideFileExtensions) when Save is pressed; the dialog does not persist or
+// apply anything itself. onCancel is called when Cancel is pressed,
+// unconditionally -- the caller decides what that means.
 func Show(
 	win fyne.Window,
 	current config.LibraryConfig,
 	hasExisting bool,
 	currentHideDuplicateSeriesNames bool,
+	currentHideFileExtensions bool,
 	pickLibrary func(win fyne.Window, startDir string, onChosen func(dir string), onCancelled func()),
-	onSave func(name, dir string, hideDuplicateSeriesNames bool),
+	onSave func(name, dir string, hideDuplicateSeriesNames bool, hideFileExtensions bool),
 	onCancel func(),
 ) *Dialog {
 	d := &Dialog{win: win, pickLibrary: pickLibrary, onSave: onSave, onCancel: onCancel}
@@ -82,9 +84,12 @@ func Show(
 	d.hideDuplicateCheck = widget.NewCheck("Hide duplicate series names on issues", nil)
 	d.hideDuplicateCheck.SetChecked(currentHideDuplicateSeriesNames)
 
+	d.hideExtensionsCheck = widget.NewCheck("Hide file extensions on issues", nil)
+	d.hideExtensionsCheck.SetChecked(currentHideFileExtensions)
+
 	d.saveBtn = widget.NewButton("Save", func() {
 		d.dialog.Hide()
-		d.onSave(d.nameEntry.Text, d.dir, d.hideDuplicateCheck.Checked)
+		d.onSave(d.nameEntry.Text, d.dir, d.hideDuplicateCheck.Checked, d.hideExtensionsCheck.Checked)
 	})
 	if !hasExisting {
 		d.saveBtn.Disable()
@@ -104,6 +109,7 @@ func Show(
 		widget.NewFormItem("Name", d.nameEntry),
 		widget.NewFormItem("", d.openLibBtn),
 		widget.NewFormItem("", d.hideDuplicateCheck),
+		widget.NewFormItem("", d.hideExtensionsCheck),
 	)
 
 	d.dialog = dialog.NewCustomWithoutButtons("Settings", content, win)
