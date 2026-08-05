@@ -334,7 +334,7 @@ items := buildItems(path, comics, false, false)
 items := buildItems(path, comics, true, false)
 ```
 
-Update the 8 identical `newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {})` call sites (in `TestView_RendersFoldersThenComics`, `TestView_ContextMenuMarksRead`, `TestView_UpdateItem_SetsStatusLabelText`, `TestView_Refresh_RefetchesComicsInCurrentFolder`, `TestView_UpdateItem_ComicCover_ShowsPlaceholderThenLoadsAsync`, `TestView_UpdateItem_ComicCover_CacheHitSkipsPlaceholder`, `TestView_UpdateItem_ComicCover_MissingFileShowsBrokenImageAsync`, `TestView_UpdateItem_StaleCoverResult_DoesNotOverwriteRecycledTile`) to append `, false`:
+Update the 8 identical `newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {})` call sites (in `TestView_RendersFoldersThenComics`, `TestView_ContextMenuMarksRead`, `TestView_UpdateItem_SetsStatusLabelText`, `TestView_Refresh_RefetchesComicsInCurrentFolder`, `TestView_UpdateItem_ComicCover_ShowsPlaceholderThenLoadsAsync`, `TestView_UpdateItem_ComicCover_CacheHitSkipsPlaceholder`, `TestView_UpdateItem_ComicCover_MissingFileShowsBrokenImageAsync`, `TestView_UpdateItem_StaleCoverResult_DoesNotOverwriteRecycledTile`) to append `, false` — use a single `replace_all` edit, since all 8 are byte-identical:
 
 ```go
 v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false)
@@ -583,21 +583,25 @@ git commit -m "Add hide-duplicate-series-names display stripping to the Library 
 
 - [ ] **Step 1: Update existing test call sites**
 
-In `internal/settings/settings_test.go`, three exact `Show(...)` call-site patterns are each repeated twice — update both occurrences of each with one `replace_all` edit:
+In `internal/settings/settings_test.go`, two exact `Show(...)` call-site patterns are each repeated twice — update both occurrences of each with one `replace_all` edit:
 
-Pattern 1 (in `TestShow_NoExisting_ShowsPlaceholderAndDisabledSave` and `TestCancel_InvokesOnCancel`):
-old: `d := Show(win, config.LibraryConfig{}, false, noopPick, func(name, dir string) {}, func() {})`
-new: `d := Show(win, config.LibraryConfig{}, false, false, noopPick, func(name, dir string, hideDuplicateSeriesNames bool) {}, func() {})`
-
-Pattern 2 (in `TestOpenLibrary_ValidPick_UpdatesStagedStateAndEnablesSave` and `TestOpenLibrary_NoExisting_StartDirIsEmpty`):
+Pattern 1 (in `TestOpenLibrary_ValidPick_UpdatesStagedStateAndEnablesSave` and `TestOpenLibrary_NoExisting_StartDirIsEmpty`), use `replace_all`:
 old: `d := Show(win, config.LibraryConfig{}, false, fakePick, func(name, dir string) {}, func() {})`
 new: `d := Show(win, config.LibraryConfig{}, false, false, fakePick, func(name, dir string, hideDuplicateSeriesNames bool) {}, func() {})`
 
-Pattern 3 (in `TestOpenLibrary_ValidPick_AlwaysResetsCustomName` and `TestOpenLibrary_PassesCurrentDirAsStartDir`):
+Pattern 2 (in `TestOpenLibrary_ValidPick_AlwaysResetsCustomName` and `TestOpenLibrary_PassesCurrentDirAsStartDir`), use `replace_all`:
 old: `d := Show(win, current, true, fakePick, func(name, dir string) {}, func() {})`
 new: `d := Show(win, current, true, false, fakePick, func(name, dir string, hideDuplicateSeriesNames bool) {}, func() {})`
 
-Then update the three remaining, distinct call sites individually:
+Then update the four remaining, distinct call sites individually — note `TestShow_NoExisting_ShowsPlaceholderAndDisabledSave` and `TestCancel_InvokesOnCancel` look similar but are NOT identical (their `onCancel` closures differ), so each needs its own edit, not a shared `replace_all`:
+
+`TestShow_NoExisting_ShowsPlaceholderAndDisabledSave`:
+old: `d := Show(win, config.LibraryConfig{}, false, noopPick, func(name, dir string) {}, func() {})`
+new: `d := Show(win, config.LibraryConfig{}, false, false, noopPick, func(name, dir string, hideDuplicateSeriesNames bool) {}, func() {})`
+
+`TestCancel_InvokesOnCancel`:
+old: `d := Show(win, config.LibraryConfig{}, false, noopPick, func(name, dir string) {}, func() { called = true })`
+new: `d := Show(win, config.LibraryConfig{}, false, false, noopPick, func(name, dir string, hideDuplicateSeriesNames bool) {}, func() { called = true })`
 
 `TestShow_HasExisting_PrepopulatesFromCurrent`:
 old: `d := Show(win, current, true, noopPick, func(name, dir string) {}, func() {})`
@@ -829,7 +833,7 @@ func (a *application) openSettings() {
 }
 ```
 
-`a.cfg.HideDuplicateSeriesNames` is set *before* the `renameLibrary`/`openLibrary` branch, so it's persisted as part of whichever `config.Save` call those already make -- no extra save needed. The `a.libraryView != nil` guard matters specifically on first run: if the very first "Open Library" pick fails inside `openLibrary` (e.g. `enginestate.Open` errors on an invalid directory), `openLibrary` shows an error dialog and returns *before* ever assigning `a.libraryView`, which would still be `nil` at this point -- calling `SetHideDuplicateSeriesNames` on a nil `*library.View` panics. On every other path (rename-only, or a successful `openLibrary`) the guard is simply true.
+`a.cfg.HideDuplicateSeriesNames` is set *before* the `renameLibrary`/`openLibrary` branch, so it's persisted as part of whichever `config.Save` call those already make -- no extra save needed. The `a.libraryView != nil` guard matters specifically on first run: if the very first "Open Library" pick fails inside `openLibrary` (e.g. `enginestate.Open` errors on an invalid directory), `openLibrary` shows an error dialog and returns *before* ever assigning `a.libraryView`, which would still be `nil` at this point -- calling `SetHideDuplicateSeriesNames` on a nil `*library.View` panics. On every other path the guard is simply true: on a successful `openLibrary`, the freshly-built `a.libraryView` already received the same flag value via `library.New`'s trailing argument (Step 1), so this call is a harmless, redundant extra `refreshGrid()` there -- do not remove it as an "optimization," since the rename-only path has no other way to apply the flag to the existing, un-rebuilt `a.libraryView`.
 
 - [ ] **Step 3: Build to verify it compiles**
 
