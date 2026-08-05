@@ -4,39 +4,46 @@
 package firstrun
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/dialog"
+	nativedialog "github.com/sqweek/dialog"
 )
 
-// PickLibrary opens a folder picker over win, expecting the user to choose
-// a .yacreaderlibrary directory (validated by checking library.ydb exists
-// inside it). onChosen is called with the chosen directory's OS path if
-// valid; onCancelled is called if the user dismisses the dialog without
-// choosing, or chooses an invalid folder (after an error dialog explains
-// why).
+// PickLibrary opens the OS's native folder-browse dialog, expecting the
+// user to choose a .yacreaderlibrary directory (validated by checking
+// library.ydb exists inside it). onChosen is called with the chosen
+// directory's OS path if valid; onCancelled is called if the user
+// dismisses the dialog without choosing, or chooses an invalid folder
+// (after an error dialog explains why). win is used only for that error
+// dialog -- the native picker itself has no parent-window concept in the
+// underlying library (github.com/sqweek/dialog), so unlike a typical modal
+// it doesn't block input to win while open.
+//
+// nativedialog.Directory().Browse() blocks the calling goroutine until the
+// user responds; called here directly from a button's OnTapped handler
+// (Fyne's single UI goroutine), which is fine -- same as any native modal,
+// this is expected to block until the dialog closes, and nothing else
+// needs to run on that goroutine in the meantime.
 func PickLibrary(win fyne.Window, onChosen func(dir string), onCancelled func()) {
-	dialog.NewFolderOpen(func(uri fyne.ListableURI, err error) {
-		if err != nil {
+	dir, err := nativedialog.Directory().Title("Select your .yacreaderlibrary folder").Browse()
+	if err != nil {
+		if !errors.Is(err, nativedialog.ErrCancelled) {
 			dialog.ShowError(err, win)
-			onCancelled()
-			return
 		}
-		if uri == nil {
-			onCancelled()
-			return
-		}
-		dir := uri.Path()
-		if err := validate(dir); err != nil {
-			dialog.ShowError(err, win)
-			onCancelled()
-			return
-		}
-		onChosen(dir)
-	}, win).Show()
+		onCancelled()
+		return
+	}
+	if err := validate(dir); err != nil {
+		dialog.ShowError(err, win)
+		onCancelled()
+		return
+	}
+	onChosen(dir)
 }
 
 // DisplayPath returns dir's parent -- the actual library folder a user set
