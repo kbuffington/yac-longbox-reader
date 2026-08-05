@@ -16,21 +16,25 @@ import (
 
 // PickLibrary opens the OS's native folder-browse dialog, expecting the
 // user to choose a .yacreaderlibrary directory (validated by checking
-// library.ydb exists inside it). onChosen is called with the chosen
-// directory's OS path if valid; onCancelled is called if the user
-// dismisses the dialog without choosing, or chooses an invalid folder
-// (after an error dialog explains why). win is used only for that error
-// dialog -- the native picker itself has no parent-window concept in the
-// underlying library (github.com/sqweek/dialog), so unlike a typical modal
-// it doesn't block input to win while open.
+// library.ydb exists inside it). startDir, if non-empty, is where the
+// dialog starts browsing (e.g. the currently active library's directory,
+// so switching to a sibling library doesn't mean navigating from
+// scratch); pass "" to let the dialog fall back to its own default.
+// onChosen is called with the chosen directory's OS path if valid;
+// onCancelled is called if the user dismisses the dialog without
+// choosing, or chooses an invalid folder (after an error dialog explains
+// why). win is used only for that error dialog -- the native picker
+// itself has no parent-window concept in the underlying library
+// (github.com/sqweek/dialog), so unlike a typical modal it doesn't block
+// input to win while open.
 //
 // nativedialog.Directory().Browse() blocks the calling goroutine until the
 // user responds; called here directly from a button's OnTapped handler
 // (Fyne's single UI goroutine), which is fine -- same as any native modal,
 // this is expected to block until the dialog closes, and nothing else
 // needs to run on that goroutine in the meantime.
-func PickLibrary(win fyne.Window, onChosen func(dir string), onCancelled func()) {
-	dir, err := nativedialog.Directory().Title("Select your .yacreaderlibrary folder").Browse()
+func PickLibrary(win fyne.Window, startDir string, onChosen func(dir string), onCancelled func()) {
+	dir, err := nativedialog.Directory().Title("Select your .yacreaderlibrary folder").SetStartDir(startDir).Browse()
 	if err != nil {
 		if !errors.Is(err, nativedialog.ErrCancelled) {
 			dialog.ShowError(err, win)

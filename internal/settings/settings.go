@@ -24,7 +24,7 @@ const noLibrarySelected = "No library selected"
 // fields.
 type Dialog struct {
 	win         fyne.Window
-	pickLibrary func(win fyne.Window, onChosen func(dir string), onCancelled func())
+	pickLibrary func(win fyne.Window, startDir string, onChosen func(dir string), onCancelled func())
 	onSave      func(name, dir string)
 	onCancel    func()
 
@@ -46,7 +46,10 @@ type Dialog struct {
 // otherwise.
 //
 // pickLibrary is firstrun.PickLibrary in production, injected so tests can
-// fake the folder-picker without touching the real OS dialog.
+// fake the folder-picker without touching the real OS dialog. It's called
+// with the currently staged dir as startDir, so the picker opens already
+// browsing near the active library instead of wherever it last happened
+// to be -- empty on first run, before anything is staged.
 //
 // onSave is called with the staged (name, dir) when Save is pressed; the
 // dialog does not persist or apply anything itself. onCancel is called when
@@ -55,7 +58,7 @@ func Show(
 	win fyne.Window,
 	current config.LibraryConfig,
 	hasExisting bool,
-	pickLibrary func(win fyne.Window, onChosen func(dir string), onCancelled func()),
+	pickLibrary func(win fyne.Window, startDir string, onChosen func(dir string), onCancelled func()),
 	onSave func(name, dir string),
 	onCancel func(),
 ) *Dialog {
@@ -86,7 +89,7 @@ func Show(
 	})
 
 	d.openLibBtn = widget.NewButton("Open Library", func() {
-		d.pickLibrary(d.win, d.onLibraryPicked, func() {})
+		d.pickLibrary(d.win, d.dir, d.onLibraryPicked, func() {})
 	})
 
 	content := widget.NewForm(

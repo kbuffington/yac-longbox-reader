@@ -10,7 +10,7 @@ import (
 	"longbox-reader/internal/config"
 )
 
-func noopPick(win fyne.Window, onChosen func(dir string), onCancelled func()) {}
+func noopPick(win fyne.Window, startDir string, onChosen func(dir string), onCancelled func()) {}
 
 func TestShow_HasExisting_PrepopulatesFromCurrent(t *testing.T) {
 	_ = test.NewApp()
@@ -56,7 +56,7 @@ func TestOpenLibrary_ValidPick_UpdatesStagedStateAndEnablesSave(t *testing.T) {
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 
 	var capturedOnChosen func(dir string)
-	fakePick := func(win fyne.Window, onChosen func(dir string), onCancelled func()) {
+	fakePick := func(win fyne.Window, startDir string, onChosen func(dir string), onCancelled func()) {
 		capturedOnChosen = onChosen
 	}
 
@@ -93,7 +93,7 @@ func TestOpenLibrary_ValidPick_AlwaysResetsCustomName(t *testing.T) {
 	current := config.LibraryConfig{Name: "My Custom Name", Dir: `F:\Comics\Image\.yacreaderlibrary`}
 
 	var capturedOnChosen func(dir string)
-	fakePick := func(win fyne.Window, onChosen func(dir string), onCancelled func()) {
+	fakePick := func(win fyne.Window, startDir string, onChosen func(dir string), onCancelled func()) {
 		capturedOnChosen = onChosen
 	}
 
@@ -103,6 +103,53 @@ func TestOpenLibrary_ValidPick_AlwaysResetsCustomName(t *testing.T) {
 
 	if want := "Saga"; d.nameEntry.Text != want {
 		t.Errorf("nameEntry.Text = %q after re-pick, want %q (always reset, not kept)", d.nameEntry.Text, want)
+	}
+}
+
+// TestOpenLibrary_PassesCurrentDirAsStartDir confirms the folder picker
+// is asked to start browsing at the already-active library's location
+// (d.dir, seeded from current.Dir), rather than wherever it happens to
+// have last been -- e.g. switching to a sibling library shouldn't
+// require navigating from scratch.
+func TestOpenLibrary_PassesCurrentDirAsStartDir(t *testing.T) {
+	_ = test.NewApp()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	current := config.LibraryConfig{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}
+
+	var gotStartDir string
+	fakePick := func(win fyne.Window, startDir string, onChosen func(dir string), onCancelled func()) {
+		gotStartDir = startDir
+	}
+
+	d := Show(win, current, true, fakePick, func(name, dir string) {}, func() {})
+	test.Tap(d.openLibBtn)
+
+	if gotStartDir != current.Dir {
+		t.Errorf("startDir = %q, want %q (the currently active library's dir)", gotStartDir, current.Dir)
+	}
+}
+
+// TestOpenLibrary_NoExisting_StartDirIsEmpty confirms first run (nothing
+// staged yet) passes an empty startDir, letting the picker fall back to
+// its own default rather than being pointed at a meaningless location.
+func TestOpenLibrary_NoExisting_StartDirIsEmpty(t *testing.T) {
+	_ = test.NewApp()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+
+	var gotStartDir string
+	sawCall := false
+	fakePick := func(win fyne.Window, startDir string, onChosen func(dir string), onCancelled func()) {
+		gotStartDir, sawCall = startDir, true
+	}
+
+	d := Show(win, config.LibraryConfig{}, false, fakePick, func(name, dir string) {}, func() {})
+	test.Tap(d.openLibBtn)
+
+	if !sawCall {
+		t.Fatal("tapping Open Library did not call pickLibrary")
+	}
+	if gotStartDir != "" {
+		t.Errorf("startDir = %q, want empty", gotStartDir)
 	}
 }
 
