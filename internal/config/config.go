@@ -48,6 +48,12 @@ type LibraryConfig struct {
 // means black, true means white -- chosen specifically so the "default
 // to black" requirement falls out of Go's ordinary zero value, unlike
 // HideFileExtensions above, with no first-run special-casing needed.
+// ReaderTwoPageMode is the reading top bar's "1 page"/"2 pages" dropdown
+// (see internal/reader's dropdown.go/topbar.go): false (the zero value)
+// means "1 page", true means "2 pages" -- same zero-value-falls-out
+// reasoning as ReaderBackgroundWhite. Selecting "2 pages" only persists
+// the preference today; nothing reads it back to actually change page
+// layout yet (see docs/superpowers/specs/2026-08-06-reader-dropdown-widget-design.md).
 type Config struct {
 	Libraries                []LibraryConfig `json:"libraries"`
 	WindowWidth              int             `json:"windowWidth,omitempty"`
@@ -57,6 +63,7 @@ type Config struct {
 	HideDuplicateSeriesNames bool            `json:"hideDuplicateSeriesNames,omitempty"`
 	HideFileExtensions       bool            `json:"hideFileExtensions,omitempty"`
 	ReaderBackgroundWhite    bool            `json:"readerBackgroundWhite,omitempty"`
+	ReaderTwoPageMode        bool            `json:"readerTwoPageMode,omitempty"`
 }
 
 // Path returns this app's config file path in the OS user-config
