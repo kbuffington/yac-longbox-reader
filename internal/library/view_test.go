@@ -533,6 +533,64 @@ func TestView_Refresh_RefetchesComicsInCurrentFolder(t *testing.T) {
 	drainUntil(t, pending, func() bool { return v.cachedItems[0].comic.CurrentPage == 12 })
 }
 
+func TestView_KeyF_TogglesFullScreen(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}}}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+
+	handler := win.Canvas().OnTypedKey()
+	if handler == nil {
+		t.Fatal("OnTypedKey() = nil, want the Library's key handler installed")
+	}
+
+	handler(&fyne.KeyEvent{Name: fyne.KeyF})
+	if !win.FullScreen() {
+		t.Fatal("FullScreen() = false after F, want true")
+	}
+
+	handler(&fyne.KeyEvent{Name: fyne.KeyF})
+	if win.FullScreen() {
+		t.Fatal("FullScreen() = true after second F, want false")
+	}
+}
+
+// TestView_Refresh_ReinstallsKeyHandler is the regression test for F not
+// working after returning from the Reader: reader.View.back() explicitly
+// clears the window's key handler (SetOnTypedKey(nil)) so the Reader
+// stops responding to keys the instant Back is pressed, but nothing
+// then re-installed the Library's own handler when main.go swapped
+// content back -- leaving F (and everything else) dead until the next
+// full app restart. Refresh() is main.go's established "the Library is
+// visible again" hook (see its doc comment), so it needs to redo this
+// too.
+func TestView_Refresh_ReinstallsKeyHandler(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}}}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending) // 1/2: folder tree load, which kicks off the comics load
+	drainOne(t, pending) // 2/2: comics load, which actually populates cachedItems
+
+	win.Canvas().SetOnTypedKey(nil) // simulate reader.View.back() having cleared it
+
+	v.Refresh()
+	drainOne(t, pending)
+
+	if win.Canvas().OnTypedKey() == nil {
+		t.Error("OnTypedKey() = nil after Refresh(), want the Library's key handler reinstalled")
+	}
+}
+
 // paddingComics returns n throwaway comics, titled to sort before any
 // "Target ..." comic a test appends after them. widget.GridWrap creates
 // and populates a couple of its own internally-managed tiles as a side

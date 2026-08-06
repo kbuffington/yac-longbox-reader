@@ -230,8 +230,21 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, onSetti
 		v.gridContainer,
 	)
 
+	win.Canvas().SetOnTypedKey(v.typedKey)
+
 	v.refreshTree()
 	return v
+}
+
+// typedKey handles F (toggle fullscreen) -- the Library view's only key
+// binding. Reinstalled by Refresh (see its doc comment) since
+// reader.View.back() explicitly clears the window's key handler when
+// leaving the Reader, and nothing else would restore it once the window
+// content is swapped back to this view.
+func (v *View) typedKey(e *fyne.KeyEvent) {
+	if e.Name == fyne.KeyF {
+		v.win.SetFullScreen(!v.win.FullScreen())
+	}
 }
 
 // CanvasObject returns the view's root canvas object, ready to set as a
@@ -241,17 +254,22 @@ func (v *View) CanvasObject() fyne.CanvasObject {
 }
 
 // Refresh re-fetches the current folder's comics from the Engine and
-// redraws the grid. The caller (main.go, when swapping window content
-// back from the Reader) is responsible for calling this -- View has no
-// way to know it's being shown again after being hidden. Without it,
+// redraws the grid, and reinstalls the window's key handler (see
+// typedKey). The caller (main.go, when swapping window content back from
+// the Reader) is responsible for calling this -- View has no way to know
+// it's being shown again after being hidden. Without the comics re-fetch,
 // reopening a comic after reading some pages would pass this View's
 // stale pre-read CurrentPage/Read (cached at the last folder navigation,
 // baked into each tile's tap-handler closure) into comic.Open, which
 // would adopt that stale value as if it were library.ydb's fresh state
 // -- the checkpoint that just correctly wrote the real position also
 // clears the local progress store's pending flag, so nothing stops the
-// stale value from overwriting it right back.
+// stale value from overwriting it right back. Without the key-handler
+// reinstall, F (and any future Library key binding) would stay dead
+// after a Reader visit: reader.View.back() explicitly clears the
+// window's handler on the way out, and nothing else restores it.
 func (v *View) Refresh() {
+	v.win.Canvas().SetOnTypedKey(v.typedKey)
 	v.refreshComicsAndGrid()
 }
 
