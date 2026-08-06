@@ -22,10 +22,13 @@ var dropdownPagesPerScreenOptions = []string{"1 page", "2 pages"}
 // topBar is the Reader's top-of-screen overlay: a fixed black bar with
 // the comic title, a pages-per-screen dropdown, and a settings cog on
 // the right (opens the Reading Settings dialog -- see readingsettings.go).
-// Like progressBar, it fades in when Up is pressed and auto-hides after
-// progressBarHideDelay (see View.showBars), and floats over the page
-// image rather than sharing layout space with it, so its own show/hide
-// never resizes the image.
+// Like progressBar, it shows together with a semi-transparent page
+// overlay on Enter/Return or a center-zone tap, and hides on Escape or
+// any tap while shown (see View.showBars/hideBars) -- auto-hide after a
+// delay exists but is currently paused (see view.go's
+// autoHideBarsEnabled) -- and floats over the page image rather than
+// sharing layout space with it, so its own show/hide never resizes the
+// image.
 //
 // The back button is deliberately not part of this bar: it needs to
 // stay visible even while topBar is faded out (see backbutton.go), which

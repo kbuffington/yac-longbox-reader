@@ -1,15 +1,21 @@
 // Package reader implements the Fyne UI's comic-reading screen: a
-// full-window page image with left/right click zones, arrow-key/spacebar
-// navigation (plus Home/End to jump straight to the first/last page), a
-// top overlay bar (comic title, settings cog) and a bottom overlay
-// progress bar (current page, a draggable slider, total pages) that both
-// fade in together when Up is pressed and auto-hide together after
-// progressBarHideDelay, independent of fullscreen/windowed mode. An
-// always-visible back button floats above both, in its own layer outside
-// that fade cycle, so there's always a way back to the Library view (see
-// backbutton.go). The settings cog opens the Reading Settings dialog
-// (readingsettings.go) for the "Background color" (white/black)
-// preference applied to the page area's letterbox background.
+// full-window page image with three tap zones (left/center/right --
+// previous page, show the menus, next page -- while the menus are
+// hidden; any zone just dismisses them while shown), arrow-key/spacebar
+// navigation (plus Home/End to jump straight to the first/last page,
+// unaffected by menu visibility), a top overlay bar (comic title,
+// pages-per-screen dropdown, settings cog) and a bottom overlay progress
+// bar (current page, a draggable slider, total pages) that show together
+// on Enter/Return or a center-zone tap and hide together on Escape or
+// any tap while shown, with a semi-transparent overlay over the page art
+// while shown to make that clear. Auto-hide-after-a-delay exists but is
+// currently paused (see autoHideBarsEnabled), independent of
+// fullscreen/windowed mode either way. An always-visible back button
+// floats above both, in its own layer outside that show/hide cycle, so
+// there's always a way back to the Library view (see backbutton.go).
+// The settings cog opens the Reading Settings dialog (readingsettings.go)
+// for the "Background color" (white/black) preference applied to the
+// page area's letterbox background.
 package reader
 
 import (
@@ -28,10 +34,19 @@ import (
 )
 
 // progressBarHideDelay is how long the top bar and progress bar stay
-// visible after Up was last pressed before they auto-hide together. A
+// visible before they'd auto-hide together, when autoHideBarsEnabled is
+// true (currently paused by default -- see autoHideBarsEnabled below). A
 // var, not a const, so tests can shrink it instead of actually waiting 3
 // real seconds. Applies regardless of fullscreen or windowed mode.
 var progressBarHideDelay = 3 * time.Second
+
+// autoHideBarsEnabled gates whether resetBarsHideTimer actually
+// schedules the auto-hide countdown -- paused (not deleted) per explicit
+// request, in favor of the show/hide-on-Enter/Escape/tap model. Flip
+// back to true (a likely future Reading Settings toggle) to re-enable
+// the old auto-hide-after-progressBarHideDelay behavior; no other code
+// needs to change to do that.
+var autoHideBarsEnabled = false
 
 // Engine is the subset of *enginestate.State the Reader view needs.
 // Opening the comic (enginestate.State.OpenComic) happens before a View
@@ -133,13 +148,13 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacre
 	// that CPU pass entirely and uploads the full-resolution image as a
 	// GPU texture, letting hardware scaling handle the downsize instead.
 	v.pageImage.ScaleMode = canvas.ImageScaleFastest
-	v.pageArea = newPageArea(v.pageImage, backgroundColor(backgroundWhite), v.prevPage, v.nextPage)
+	v.pageArea = newPageArea(v.pageImage, backgroundColor(backgroundWhite), v.pageAreaTapped)
 
 	// pageArea is the sole layer that determines the window's content
 	// size: both fading bars float over it as a single Border with no
 	// center object (top=topBar, bottom=progressBar) stacked on top, so
-	// showing/hiding either bar -- via Up-press/auto-hide or fullscreen --
-	// never resizes the image (last in a Stack renders/hit-tests on top --
+	// showing/hiding either bar -- via the show/hide interaction or
+	// fullscreen -- never resizes the image (last in a Stack renders/hit-tests on top --
 	// see layout.NewStackLayout's doc comment and
 	// internal/driver/util.go's FindObjectAtPositionMatching, both
 	// confirmed directly). backLayer positions backButton in that same
@@ -159,7 +174,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacre
 	win.Canvas().SetOnTypedKey(v.typedKey)
 
 	v.showPage(firstPage)
-	v.resetBarsHideTimer()
+	v.hideBars()
 	return v
 }
 
@@ -196,14 +211,17 @@ func (v *View) typedKey(e *fyne.KeyEvent) {
 		v.seekPage(0)
 	case fyne.KeyEnd:
 		v.seekPage(v.state.PageCount() - 1)
-	case fyne.KeyUp:
-		v.showBars()
+	case fyne.KeyReturn, fyne.KeyEnter:
+		v.toggleBars()
 	case fyne.KeyF:
 		v.toggleFullScreen()
 	case fyne.KeyEscape:
-		if v.win.FullScreen() {
+		switch {
+		case v.topBar.Visible():
+			v.hideBars()
+		case v.win.FullScreen():
 			v.exitFullScreen()
-		} else {
+		default:
 			v.back()
 		}
 	}
@@ -211,8 +229,9 @@ func (v *View) typedKey(e *fyne.KeyEvent) {
 
 // toggleFullScreen/exitFullScreen are local window state only (no Engine
 // call, no worker round trip needed). Neither touches topBar/progressBar
-// visibility -- both bars are governed solely by the shared Up-press/
-// auto-hide timer (see showBars/resetBarsHideTimer), the same in
+// visibility -- both bars are governed solely by the show/hide
+// interaction (Enter/Return, a center-zone tap, Escape, or any tap while
+// shown -- see showBars/hideBars/toggleBars/pageAreaTapped), the same in
 // fullscreen or windowed mode.
 func (v *View) toggleFullScreen() {
 	if v.win.FullScreen() {
@@ -239,18 +258,23 @@ func (v *View) showPage(img image.Image) {
 	v.progressBar.SetCurrentPage(v.state.CurrentPage())
 }
 
-// showBars shows both the top bar and the progress bar and restarts
-// their shared auto-hide countdown. Called directly from typedKey
-// (KeyUp), which Fyne already dispatches on the UI goroutine, so no
-// v.dispatch needed here -- only resetBarsHideTimer's own delayed
-// callback (fired on its own goroutine by time.AfterFunc) needs that.
+// showBars shows both the top bar and the progress bar (plus the page
+// area's semi-transparent dismiss overlay) and restarts the shared
+// auto-hide countdown -- a no-op in practice while autoHideBarsEnabled
+// is false (see resetBarsHideTimer). Called from typedKey's
+// KeyReturn/KeyEnter case (via toggleBars) and pageAreaTapped's
+// center-zone tap, both of which Fyne already dispatches on the UI
+// goroutine, so no v.dispatch needed here -- only resetBarsHideTimer's
+// own delayed callback (fired on its own goroutine by time.AfterFunc)
+// needs that.
 func (v *View) showBars() {
 	v.topBar.Show()
 	v.progressBar.Show()
+	v.pageArea.SetOverlayVisible(true)
 	// container.NewBorder's layout skips resizing top/bottom children
 	// while they're Hidden, so if the window was resized (e.g. an F
-	// fullscreen toggle) while topBar/progressBar were auto-hidden,
-	// they're still carrying whatever width they had before that resize.
+	// fullscreen toggle) while topBar/progressBar were hidden, they're
+	// still carrying whatever width they had before that resize.
 	// Refresh forces barsLayer to recompute their size for the window's
 	// current dimensions -- Resize() alone would no-op here since
 	// barsLayer's own size didn't just change, only its children's
@@ -260,17 +284,69 @@ func (v *View) showBars() {
 	v.resetBarsHideTimer()
 }
 
+// hideBars hides both bars and the dismiss overlay together, and stops
+// any pending auto-hide timer. Called by toggleBars, pageAreaTapped (any
+// zone, while shown), typedKey's KeyEscape case (menus-shown branch),
+// resetBarsHideTimer's own delayed callback (only reachable while
+// autoHideBarsEnabled), and once from newView to establish the reader's
+// initial hidden-menus state.
+func (v *View) hideBars() {
+	v.topBar.Hide()
+	v.progressBar.Hide()
+	v.pageArea.SetOverlayVisible(false)
+	v.backButton.SetBarVisible(false)
+	if v.barsHideTimer != nil {
+		v.barsHideTimer.Stop()
+	}
+}
+
+// toggleBars shows the menus if hidden, hides them if shown --
+// typedKey's KeyReturn/KeyEnter binding.
+func (v *View) toggleBars() {
+	if v.topBar.Visible() {
+		v.hideBars()
+	} else {
+		v.showBars()
+	}
+}
+
+// resetBarsHideTimer is a no-op while autoHideBarsEnabled is false --
+// auto-hide is paused (per explicit request) rather than deleted, so
+// flipping that one flag back to true is all a future "auto-hide"
+// Reading Settings option would need to re-enable the countdown below.
 func (v *View) resetBarsHideTimer() {
 	if v.barsHideTimer != nil {
 		v.barsHideTimer.Stop()
 	}
+	if !autoHideBarsEnabled {
+		return
+	}
 	v.barsHideTimer = time.AfterFunc(progressBarHideDelay, func() {
 		v.dispatch(func() {
-			v.topBar.Hide()
-			v.progressBar.Hide()
-			v.backButton.SetBarVisible(false)
+			v.hideBars()
 		})
 	})
+}
+
+// pageAreaTapped interprets a pageArea tap according to whether the
+// menus are currently shown: any zone dismisses them if shown (no page
+// turn on that click); otherwise left/right zones turn pages and the
+// center zone shows them, mirroring typedKey's KeyReturn/KeyEnter
+// binding. pageArea itself has no notion of menu visibility -- this is
+// the one place that state-dependent decision is made (see pagearea.go).
+func (v *View) pageAreaTapped(zone tapZone) {
+	if v.topBar.Visible() {
+		v.hideBars()
+		return
+	}
+	switch zone {
+	case tapZoneLeft:
+		v.prevPage()
+	case tapZoneCenter:
+		v.showBars()
+	case tapZoneRight:
+		v.nextPage()
+	}
 }
 
 // openReadingSettings shows the Reading Settings dialog (the settings

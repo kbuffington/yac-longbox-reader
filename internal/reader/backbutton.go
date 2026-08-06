@@ -17,8 +17,8 @@ import (
 const backButtonSize = 40
 
 // backButton is the Reader's always-visible back-navigation control.
-// Unlike topBar/progressBar it never fades on the Up-press auto-hide
-// timer (see View.showBars/resetBarsHideTimer) -- it lives in its own
+// Unlike topBar/progressBar it never hides along with the show/hide
+// interaction (see View.showBars/hideBars) -- it lives in its own
 // overlay layer, always on top, so there's always a way back to the
 // Library view. Its background is a raw canvas.Rectangle rather than
 // widget.Button: Button always paints its own theme-colored background
@@ -34,7 +34,7 @@ const backButtonSize = 40
 //
 // Its color scheme adapts to whatever it's currently sitting on top of:
 // while topBar's black bar is showing, the button matches it (black
-// background, white icon) via SetBarVisible; once the bar auto-hides,
+// background, white icon) via SetBarVisible; once the bar hides,
 // the button instead blends into the page area's current letterbox
 // color (white or black, see SetPageBackgroundWhite) with an opposite-
 // color icon for contrast. A hover border shows in both schemes -- it's
@@ -57,10 +57,12 @@ type backButton struct {
 }
 
 // newBackButton builds a backButton starting in the "bar visible" color
-// scheme (black background, white icon) -- matching topBar/progressBar,
-// which also both start visible when a Reader view opens (see
-// View.newView). pageWhite seeds the color scheme used once the bar
-// auto-hides.
+// scheme (black background, white icon) as its own hardcoded default --
+// View.newView immediately corrects this to the page-blended scheme via
+// SetBarVisible(false) as part of establishing the reader's initial
+// hidden-menus state (see hideBars), since topBar/progressBar now both
+// start hidden, not visible, when a Reader view opens. pageWhite seeds
+// the color scheme used whenever the bars are hidden.
 func newBackButton(pageWhite bool, onBack func()) *backButton {
 	whiteRes, blackRes := backArrowIcons()
 	b := &backButton{
@@ -91,8 +93,10 @@ func backArrowIcons() (white, black fyne.Resource) {
 }
 
 // SetBarVisible updates the button's color scheme for whether topBar's
-// black bar is currently showing -- called from View.showBars and its
-// auto-hide timer callback, so it always tracks topBar's own visibility.
+// black bar is currently showing -- called from View.showBars/hideBars
+// (hideBars covers every hide path, including the still-present but
+// currently-paused auto-hide timer), so it always tracks topBar's own
+// visibility.
 func (b *backButton) SetBarVisible(visible bool) {
 	if visible == b.barVisible {
 		return
@@ -103,7 +107,7 @@ func (b *backButton) SetBarVisible(visible bool) {
 
 // SetPageBackgroundWhite mirrors the Reading Settings "Background
 // color" toggle (see View.setBackgroundWhite). Only affects the
-// button's own color scheme once the bar has auto-hidden.
+// button's own color scheme once the bars are hidden.
 func (b *backButton) SetPageBackgroundWhite(white bool) {
 	if white == b.pageWhite {
 		return

@@ -338,12 +338,12 @@ func TestView_KeyHomeEnd_JumpsToFirstAndLastPage(t *testing.T) {
 	}
 }
 
-// TestView_KeyF_TogglesFullScreen covers the fullscreen toggle. Unlike
-// before this package's overlay-bar restructuring, F no longer touches
-// topBar/progressBar visibility at all -- both bars are now governed
-// solely by the shared Up-press/auto-hide timer (see
-// TestView_KeyUp_ShowsBothBars, TestView_Bars_AutoHideAfterDelay), the
-// same in fullscreen or windowed mode.
+// TestView_KeyF_TogglesFullScreen covers the fullscreen toggle. F never
+// touches topBar/progressBar visibility -- both bars are governed solely
+// by the show/hide interaction (Enter/Return, a center-zone tap, Escape,
+// or any tap while shown -- see TestView_KeyEnter_TogglesBars,
+// TestView_TapCenterZone_WhileHidden_ShowsBars), the same in fullscreen
+// or windowed mode.
 func TestView_KeyF_TogglesFullScreen(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{pages: testPages(1), current: 0}
@@ -398,33 +398,6 @@ func TestView_Escape_WhileFullScreen_ExitsFullScreenNotBack(t *testing.T) {
 	}
 }
 
-// TestView_KeyUp_ShowsBothBars confirms pressing Up re-shows both the
-// top bar (back arrow, comic title, settings cog) and the bottom
-// progress bar together -- they share a single show/hide timer (see
-// View.showBars).
-func TestView_KeyUp_ShowsBothBars(t *testing.T) {
-	_ = test.NewApp()
-	engine := &fakeEngine{pages: testPages(1), current: 0}
-	worker := engineworker.New()
-	defer worker.Close()
-
-	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, _ := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
-	win.SetContent(v.CanvasObject())
-
-	v.progressBar.Hide() // simulate both having already auto-hidden
-	v.topBar.Hide()
-
-	win.Canvas().OnTypedKey()(&fyne.KeyEvent{Name: fyne.KeyUp})
-
-	if !v.progressBar.Visible() {
-		t.Error("progressBar.Visible() = false after KeyUp, want true")
-	}
-	if !v.topBar.Visible() {
-		t.Error("topBar.Visible() = false after KeyUp, want true")
-	}
-}
-
 // TestView_Bars_AutoHideAfterDelay overrides the package-level
 // progressBarHideDelay to a tiny duration so the test doesn't actually
 // wait 3 real seconds -- drainOne blocks until the timer's dispatched
@@ -434,6 +407,10 @@ func TestView_Bars_AutoHideAfterDelay(t *testing.T) {
 	original := progressBarHideDelay
 	progressBarHideDelay = 10 * time.Millisecond
 	defer func() { progressBarHideDelay = original }()
+
+	originalAutoHide := autoHideBarsEnabled
+	autoHideBarsEnabled = true
+	defer func() { autoHideBarsEnabled = originalAutoHide }()
 
 	_ = test.NewApp()
 	engine := &fakeEngine{pages: testPages(1), current: 0}
@@ -534,9 +511,9 @@ func TestView_ProgressBar_OverlaysWithoutShrinkingPageImage(t *testing.T) {
 // before this package's overlay-bar restructuring, the title bar shared
 // a container.NewBorder with the page image directly, so toggling its
 // visibility (originally only via fullscreen) resized the image. Now
-// that the top bar fades in/out on the same Up-press timer as the
-// progress bar, that old bug would otherwise resurface on every
-// KeyUp/auto-hide cycle instead of just on fullscreen toggle.
+// that the top bar shows/hides together with the progress bar on every
+// Enter/tap/Escape cycle, not just on fullscreen toggle, that old bug
+// would otherwise resurface far more often.
 func TestView_TopBar_OverlaysWithoutShrinkingPageImage(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{pages: testPages(1), current: 0}
@@ -643,6 +620,10 @@ func TestView_BackButton_TracksBarVisibility_AcrossShowAndAutoHide(t *testing.T)
 	progressBarHideDelay = 10 * time.Millisecond
 	defer func() { progressBarHideDelay = original }()
 
+	originalAutoHide := autoHideBarsEnabled
+	autoHideBarsEnabled = true
+	defer func() { autoHideBarsEnabled = originalAutoHide }()
+
 	_ = test.NewApp()
 	engine := &fakeEngine{pages: testPages(1), current: 0}
 	worker := engineworker.New()
@@ -652,8 +633,8 @@ func TestView_BackButton_TracksBarVisibility_AcrossShowAndAutoHide(t *testing.T)
 	v, pending := newTestViewWithBackground(win, worker, engine, yacreader.Comic{}, testPage(), true, nil)
 	win.SetContent(v.CanvasObject())
 
-	if v.backButton.bg.FillColor != color.Black {
-		t.Errorf("backButton.bg.FillColor = %v while bars visible, want black (page background is white, but the bars being visible takes priority)", v.backButton.bg.FillColor)
+	if v.backButton.bg.FillColor != color.White {
+		t.Errorf("backButton.bg.FillColor = %v immediately after construction, want white (menus start hidden, matching the white page background)", v.backButton.bg.FillColor)
 	}
 
 	v.showBars()
@@ -718,5 +699,180 @@ func TestView_TwoPageMode_SeedsDropdownAndInvokesCallback(t *testing.T) {
 
 	if !called || got {
 		t.Errorf("onPagesPerScreenChanged called = %v with %v, want true with false", called, got)
+	}
+}
+
+// TestView_MenusStartHidden confirms the reader opens with topBar,
+// progressBar, and the page overlay all hidden -- Enter/Return or a
+// center-zone tap is the only way to bring them up, from the very first
+// frame (see newView's v.hideBars() call).
+func TestView_MenusStartHidden(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+
+	if v.topBar.Visible() {
+		t.Error("topBar.Visible() = true immediately after newView, want false")
+	}
+	if v.progressBar.Visible() {
+		t.Error("progressBar.Visible() = true immediately after newView, want false")
+	}
+	if v.pageArea.dismissOverlay.Visible() {
+		t.Error("pageArea.dismissOverlay.Visible() = true immediately after newView, want false")
+	}
+}
+
+// TestView_KeyEnter_TogglesBars covers the Enter/Return binding that
+// replaces the old KeyUp show trigger: shows the menus (plus the
+// dismiss overlay) if hidden, hides them again if already shown.
+func TestView_KeyEnter_TogglesBars(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+
+	handler := win.Canvas().OnTypedKey()
+
+	handler(&fyne.KeyEvent{Name: fyne.KeyReturn})
+	if !v.topBar.Visible() || !v.progressBar.Visible() || !v.pageArea.dismissOverlay.Visible() {
+		t.Fatal("bars/overlay not all shown after KeyReturn while hidden")
+	}
+
+	handler(&fyne.KeyEvent{Name: fyne.KeyReturn})
+	if v.topBar.Visible() || v.progressBar.Visible() || v.pageArea.dismissOverlay.Visible() {
+		t.Error("bars/overlay not all hidden after a second KeyReturn (toggle)")
+	}
+}
+
+// TestView_TapCenterZone_WhileHidden_ShowsBars mirrors
+// TestView_KeyEnter_TogglesBars for the tap trigger.
+func TestView_TapCenterZone_WhileHidden_ShowsBars(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+
+	v.pageAreaTapped(tapZoneCenter)
+
+	if !v.topBar.Visible() || !v.progressBar.Visible() {
+		t.Error("bars not shown after a center-zone tap while hidden")
+	}
+	if engine.current != 0 {
+		t.Errorf("engine.current = %d after a center-zone tap, want unchanged 0 (no page turn)", engine.current)
+	}
+}
+
+// TestView_TapLeftAndRightZone_WhileHidden_TurnsPage confirms the
+// left/right thirds still navigate pages when the menus are hidden --
+// pageArea's click zones shrank from halves to thirds, but this
+// behavior itself is unchanged.
+func TestView_TapLeftAndRightZone_WhileHidden_TurnsPage(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 1}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+
+	v.pageAreaTapped(tapZoneRight)
+	drainOne(t, pending)
+	if engine.current != 2 {
+		t.Fatalf("engine.current = %d after right-zone tap, want 2 (next page)", engine.current)
+	}
+
+	v.pageAreaTapped(tapZoneLeft)
+	drainOne(t, pending)
+	if engine.current != 1 {
+		t.Fatalf("engine.current = %d after left-zone tap, want 1 (prev page)", engine.current)
+	}
+}
+
+// TestView_TapAnyZone_WhileShown_HidesBarsWithoutPageTurn confirms that
+// once the menus are up, a tap anywhere on the page area just dismisses
+// them -- no page turn on that same click, regardless of which zone was
+// tapped.
+func TestView_TapAnyZone_WhileShown_HidesBarsWithoutPageTurn(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 1}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+
+	v.showBars()
+	v.pageAreaTapped(tapZoneRight)
+
+	if v.topBar.Visible() || v.progressBar.Visible() {
+		t.Error("bars still shown after a tap while shown, want hidden")
+	}
+	if engine.current != 1 {
+		t.Errorf("engine.current = %d after a right-zone tap while shown, want unchanged 1 (no page turn)", engine.current)
+	}
+}
+
+// TestView_KeyEscape_MenusShownAndFullscreen_Precedence covers the
+// resolved precedence: menus shown takes priority over fullscreen, which
+// takes priority over back -- one Escape resolves one concern at a time.
+func TestView_KeyEscape_MenusShownAndFullscreen_Precedence(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	backCalled := false
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() { backCalled = true })
+	win.SetContent(v.CanvasObject())
+
+	handler := win.Canvas().OnTypedKey()
+	handler(&fyne.KeyEvent{Name: fyne.KeyF})
+	if !win.FullScreen() {
+		t.Fatal("setup: FullScreen() = false after F, want true")
+	}
+	v.showBars()
+
+	handler(&fyne.KeyEvent{Name: fyne.KeyEscape})
+	if v.topBar.Visible() {
+		t.Error("topBar.Visible() = true after first Escape, want false (hides menus first)")
+	}
+	if !win.FullScreen() {
+		t.Error("FullScreen() = false after first Escape, want still true (menus took priority)")
+	}
+
+	handler(&fyne.KeyEvent{Name: fyne.KeyEscape})
+	if win.FullScreen() {
+		t.Error("FullScreen() = true after second Escape, want false (exits fullscreen)")
+	}
+	if backCalled {
+		t.Error("onBack called after second Escape, want not yet (fullscreen took priority over back)")
+	}
+
+	handler(&fyne.KeyEvent{Name: fyne.KeyEscape})
+	// v.back() dispatches its onBack call asynchronously via the worker
+	// (see View.back) -- drainOne runs that dispatched closure, same as
+	// every other test here that exercises a path through the worker
+	// (e.g. TestView_KeyBindings_NavigateAndBack's own KeyEscape case).
+	// Without this, backCalled can never become true and the assertion
+	// below fails every run.
+	drainOne(t, pending)
+	if !backCalled {
+		t.Error("onBack not called after third Escape, want true (back to Library)")
 	}
 }
