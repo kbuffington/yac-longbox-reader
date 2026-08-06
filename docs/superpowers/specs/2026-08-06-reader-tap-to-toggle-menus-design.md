@@ -287,7 +287,8 @@ field assertions, no golden-image tests):
     this test's `backgroundWhite=true`, that assertion must change from expecting
     `color.Black` to expecting `color.White` (page-blended, matching the now-hidden
     initial state). The rest of the test (`v.showBars()` → `drainOne` → asserting
-    `color.Black` once the timer re-shows the bars) is unchanged.
+    `color.White` once the auto-hide timer fires and hides the bars again) is unchanged —
+    that assertion already expected `White` under the old code too.
   - `backButton` starts in the page-blended (not bar-visible) color scheme immediately
     after `newView`, given menus now start hidden — this is the same fact the previous
     bullet's fixed assertion now checks; called out here as its own general behavior,
