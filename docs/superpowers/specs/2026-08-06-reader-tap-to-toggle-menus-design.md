@@ -216,7 +216,10 @@ hidden. Rather than changing `newBackButton`'s own hardcoded `barVisible: true`
 constructor default (which would touch its existing tests/contract for no real benefit),
 relying on `newView`'s `hideBars()` call to immediately correct it via
 `SetBarVisible(false)` — one of the four things `hideBars` already does — means
-`backbutton.go` itself doesn't need to change at all, just its caller's setup sequence.
+`backbutton.go`'s *code* (the hardcoded `barVisible: true` constructor default and its
+own tests) doesn't need to change at all. Its doc comment does still need a one-line
+correction, since it currently states "topBar/progressBar... also both start visible
+when a Reader view opens" as fact — now wrong.
 
 ## Files touched
 
@@ -238,8 +241,16 @@ relying on `newView`'s `hideBars()` call to immediately correct it via
   `autoHideBarsEnabled = true` save/restore (both use `drainOne` to wait on the timer
   actually firing); `TestView_KeyUp_ShowsBothBars` is removed, superseded by the new
   `KeyReturn`/`KeyEnter` test below (there is no `KeyUp` binding left to test).
-- `internal/reader/topbar.go`, `internal/reader/progressbar.go` — doc-comment-only
-  updates where they describe the old Up/auto-hide trigger (no code changes).
+- `internal/reader/topbar.go`, `internal/reader/progressbar.go`,
+  `internal/reader/backbutton.go` — doc-comment-only updates where they describe the old
+  Up/auto-hide trigger or "starts visible" assumption (no code changes to any of the
+  three).
+- `TestView_KeyF_TogglesFullScreen`'s and
+  `TestView_TopBar_OverlaysWithoutShrinkingPageImage`'s doc comments in `view_test.go`
+  also go stale (the former names `TestView_KeyUp_ShowsBothBars`, which is deleted; both
+  describe bars as governed by "the Up-press/auto-hide timer") — doc-comment-only,
+  neither test's actual assertions change, since both drive `Hide()`/`Show()` directly
+  rather than via `KeyUp`.
 
 ## Testing
 
@@ -265,11 +276,22 @@ field assertions, no golden-image tests):
     third goes back — three sequential assertions in one test, mirroring the existing
     `TestView_Escape_WhileFullScreen_ExitsFullScreenNotBack`'s structure.
   - With `autoHideBarsEnabled = true` (save/restore) added, `TestView_Bars_AutoHideAfterDelay`
-    and `TestView_BackButton_TracksBarVisibility_AcrossShowAndAutoHide` still confirm the
-    dormant timer mechanism auto-hides after `progressBarHideDelay` when explicitly
-    re-enabled — one added save/restore line each, otherwise unchanged.
+    still confirms the dormant timer mechanism auto-hides after `progressBarHideDelay`
+    when explicitly re-enabled — one added save/restore line, otherwise unchanged.
+  - `TestView_BackButton_TracksBarVisibility_AcrossShowAndAutoHide` needs the same
+    `autoHideBarsEnabled = true` save/restore *and* a second fix: its first assertion
+    (`v.backButton.bg.FillColor != color.Black`, checked immediately after construction,
+    before `v.showBars()` is ever called) currently asserts the *old* "bars start
+    visible" default. Under the new design, `newView` ends with `v.hideBars()`, which
+    calls `v.backButton.SetBarVisible(false)` before construction even returns — with
+    this test's `backgroundWhite=true`, that assertion must change from expecting
+    `color.Black` to expecting `color.White` (page-blended, matching the now-hidden
+    initial state). The rest of the test (`v.showBars()` → `drainOne` → asserting
+    `color.Black` once the timer re-shows the bars) is unchanged.
   - `backButton` starts in the page-blended (not bar-visible) color scheme immediately
-    after `newView`, given menus now start hidden.
+    after `newView`, given menus now start hidden — this is the same fact the previous
+    bullet's fixed assertion now checks; called out here as its own general behavior,
+    not just as a fix to that one pre-existing test.
 
 ## Non-goals
 
