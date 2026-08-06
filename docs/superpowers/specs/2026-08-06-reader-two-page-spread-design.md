@@ -106,10 +106,14 @@ That's what lets every navigation entry point — Next/Prev, Home/End, slider se
 mid-book, switching modes — share one code path instead of each re-deriving pairing logic.
 
 Verified by hand against the design conversation's worked example: cover mode, 24 total pages,
-`spreadFor(cover, 24, 23)` → `left=23, hasRight=false` (page 24 alone); `spreadFor(cover, 24, 21)`
-→ `left=1... ` — walking backward from index 23, the previous spread's boundary
-(`left-1 = 22` → `spreadFor(cover, 24, 22)`) → `left=21, right=22, hasRight=true` (pages 22-23, 0-
-based 21-22). Matches "going back should show 22-23."
+`spreadFor(cover, 24, 23)` → `left=23, hasRight=false` (page 24 alone, 0-based index 23 = 1-based
+page 24). Going back one spread from there: the previous spread's boundary is `left-1 = 22`, and
+`spreadFor(cover, 24, 22)` → `left=21, right=22, hasRight=true` — 0-based indices 21-22 are 1-based
+pages 22-23, matching "going back should show 22-23."
+
+If `PeekPage(right)` fails after `SetCurrentPage(left)` already succeeded (e.g. a corrupt page
+elsewhere in the archive), `turnToSpread` falls through to the same `dialog.ShowError` pattern
+`turnPage` already uses today for any fetch failure — no new error-handling path.
 
 ## Engine additions
 
