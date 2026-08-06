@@ -153,15 +153,15 @@ func TestSession_PrevPage(t *testing.T) {
 		t.Fatalf("CurrentPage() = %d, want 2 after two NextPage() calls", s.CurrentPage())
 	}
 
-	data, err := s.PrevPage()
+	img, err := s.PrevPage()
 	if err != nil {
 		t.Fatalf("PrevPage() error = %v", err)
 	}
 	if s.CurrentPage() != 1 {
 		t.Fatalf("CurrentPage() = %d, want 1 after PrevPage()", s.CurrentPage())
 	}
-	if len(data) == 0 {
-		t.Error("PrevPage() returned empty page data")
+	if img == nil || img.Bounds().Empty() {
+		t.Error("PrevPage() returned no decoded page data")
 	}
 }
 

@@ -1,10 +1,8 @@
 package reader
 
 import (
-	"bytes"
 	"image"
 	"image/color"
-	"image/png"
 	"testing"
 	"time"
 
@@ -16,22 +14,18 @@ import (
 	"longbox-reader/internal/engineworker"
 )
 
-// testPage returns real, decodable (1x1) PNG bytes -- canvas.Image
-// decodes its Resource eagerly, even under Fyne's headless test driver,
-// so a placeholder like []byte("page0") logs a "Fyne error: Failed to
-// load image" on every showPage() call. Every call returns pixel-
-// identical bytes since these tests only assert on page count/labels,
-// never on image content.
-func testPage() []byte {
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 1, 1))); err != nil {
-		panic(err)
-	}
-	return buf.Bytes()
+// testPage returns a real, tiny (1x1) decoded image -- the Engine now
+// hands View already-decoded pixels (see engine/comic.Session), so
+// tests no longer need to round-trip through PNG encode/decode the way
+// they did when Engine returned raw bytes. Every call returns a
+// pixel-identical image since these tests only assert on page count/
+// labels, never on image content.
+func testPage() image.Image {
+	return image.NewRGBA(image.Rect(0, 0, 1, 1))
 }
 
-func testPages(n int) [][]byte {
-	pages := make([][]byte, n)
+func testPages(n int) []image.Image {
+	pages := make([]image.Image, n)
 	for i := range pages {
 		pages[i] = testPage()
 	}
@@ -39,7 +33,7 @@ func testPages(n int) [][]byte {
 }
 
 type fakeEngine struct {
-	pages       [][]byte
+	pages       []image.Image
 	current     int
 	nextErr     error
 	prevErr     error
@@ -48,7 +42,7 @@ type fakeEngine struct {
 	closeCalled bool
 }
 
-func (f *fakeEngine) NextPage() ([]byte, error) {
+func (f *fakeEngine) NextPage() (image.Image, error) {
 	if f.nextErr != nil {
 		return nil, f.nextErr
 	}
@@ -56,7 +50,7 @@ func (f *fakeEngine) NextPage() ([]byte, error) {
 	return f.pages[f.current], nil
 }
 
-func (f *fakeEngine) PrevPage() ([]byte, error) {
+func (f *fakeEngine) PrevPage() (image.Image, error) {
 	if f.prevErr != nil {
 		return nil, f.prevErr
 	}
@@ -64,7 +58,7 @@ func (f *fakeEngine) PrevPage() ([]byte, error) {
 	return f.pages[f.current], nil
 }
 
-func (f *fakeEngine) SetCurrentPage(i int) ([]byte, error) {
+func (f *fakeEngine) SetCurrentPage(i int) (image.Image, error) {
 	if f.seekErr != nil {
 		return nil, f.seekErr
 	}
@@ -86,7 +80,7 @@ func (f *fakeEngine) CloseComic() error {
 // goroutine instead. backgroundWhite defaults to false (black) and
 // onBackgroundColorChanged to nil -- see newTestViewWithBackground for
 // tests that need to control or observe those.
-func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage []byte, onBack func()) (*View, chan func()) {
+func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, onBack func()) (*View, chan func()) {
 	pending := make(chan func(), 8)
 	v := newView(win, worker, state, c, firstPage, onBack, false, nil, func(fn func()) { pending <- fn })
 	return v, pending
@@ -95,7 +89,7 @@ func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, c y
 // newTestViewWithBackground is newTestView plus explicit control over the
 // background-color constructor param and its change callback, for tests
 // that exercise the Reading Settings background-color feature.
-func newTestViewWithBackground(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage []byte, backgroundWhite bool, onBackgroundColorChanged func(bool)) (*View, chan func()) {
+func newTestViewWithBackground(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, backgroundWhite bool, onBackgroundColorChanged func(bool)) (*View, chan func()) {
 	pending := make(chan func(), 8)
 	v := newView(win, worker, state, c, firstPage, func() {}, backgroundWhite, onBackgroundColorChanged, func(fn func()) { pending <- fn })
 	return v, pending

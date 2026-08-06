@@ -3,8 +3,12 @@
 package comic
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/jpeg" // decoders for the page formats archive.isImageName recognizes that Go's stdlib supports directly
+	_ "image/png"
 	"path/filepath"
 	"strings"
 	"time"
@@ -16,7 +20,7 @@ import (
 )
 
 const (
-	lookahead  = 3
+	lookahead  = 4
 	lookbehind = 2
 
 	checkpointRetries    = 2
@@ -164,30 +168,52 @@ func openArchive(path string) (archive.Archive, error) {
 	}
 }
 
+// decodeArchivePage fetches page i's raw bytes from arc and decodes them
+// into pixels. This is the one place archive I/O and image decoding are
+// combined -- both pageDecoder (the Prefetcher's background path) and
+// Session.pageImage's synchronous on-demand fallback go through it, so
+// a cache hit and a cache miss both end up with identically-decoded
+// pixels.
+func decodeArchivePage(arc archive.Archive, i int) (image.Image, error) {
+	data, err := arc.PageBytes(i)
+	if err != nil {
+		return nil, err
+	}
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("decode page %d: %w", i, err)
+	}
+	return img, nil
+}
+
 type pageDecoder struct{ arc archive.Archive }
 
-func (d pageDecoder) PageCount() int                  { return len(d.arc.Pages()) }
-func (d pageDecoder) PageBytes(i int) ([]byte, error) { return d.arc.PageBytes(i) }
+func (d pageDecoder) PageCount() int                        { return len(d.arc.Pages()) }
+func (d pageDecoder) DecodePage(i int) (image.Image, error) { return decodeArchivePage(d.arc, i) }
 
 func (s *Session) PageCount() int   { return len(s.arc.Pages()) }
 func (s *Session) CurrentPage() int { return s.current }
 
-// CurrentPageImage returns the decoded bytes of the current page,
+// CurrentPageImage returns the decoded pixels of the current page,
 // serving from cache when available.
-func (s *Session) CurrentPageImage() ([]byte, error) {
+func (s *Session) CurrentPageImage() (image.Image, error) {
 	return s.pageImage(s.current)
 }
 
-func (s *Session) pageImage(i int) ([]byte, error) {
-	if data, ok := s.cache.Get(i); ok {
-		return data, nil
+// pageImage returns page i's decoded pixels, serving from cache when the
+// prefetcher has already gotten to it. A cache miss (e.g. a random seek
+// via the progress bar, ahead of where forward-only prefetch has
+// reached) decodes synchronously and populates the cache for next time.
+func (s *Session) pageImage(i int) (image.Image, error) {
+	if img, ok := s.cache.Get(i); ok {
+		return img, nil
 	}
-	data, err := s.arc.PageBytes(i)
+	img, err := decodeArchivePage(s.arc, i)
 	if err != nil {
 		return nil, err
 	}
-	s.cache.Put(i, data)
-	return data, nil
+	s.cache.Put(i, img)
+	return img, nil
 }
 
 // prefetchForward kicks off background decoding of the pages ahead of i.
@@ -201,7 +227,7 @@ func (s *Session) prefetchForward(i int) {
 	s.prefetch.Ahead(pages)
 }
 
-// SetCurrentPage moves to page i, returning its decoded bytes. Reaching
+// SetCurrentPage moves to page i, returning its decoded pixels. Reaching
 // the last page automatically marks the comic read. s.current never
 // advances ahead of what's durably persisted in the Progress Store: it
 // is only updated after the page has decoded successfully AND the
@@ -209,7 +235,7 @@ func (s *Session) prefetchForward(i int) {
 // attempted on the last page) fails, that's a best-effort step reported
 // via the returned error, but the already-successfully-decoded page data
 // is still returned rather than discarded.
-func (s *Session) SetCurrentPage(i int) ([]byte, error) {
+func (s *Session) SetCurrentPage(i int) (image.Image, error) {
 	if i < 0 || i >= s.PageCount() {
 		return nil, fmt.Errorf("page index %d out of range (0-%d)", i, s.PageCount()-1)
 	}
@@ -235,8 +261,8 @@ func (s *Session) SetCurrentPage(i int) ([]byte, error) {
 	return data, nil
 }
 
-func (s *Session) NextPage() ([]byte, error) { return s.SetCurrentPage(s.current + 1) }
-func (s *Session) PrevPage() ([]byte, error) { return s.SetCurrentPage(s.current - 1) }
+func (s *Session) NextPage() (image.Image, error) { return s.SetCurrentPage(s.current + 1) }
+func (s *Session) PrevPage() (image.Image, error) { return s.SetCurrentPage(s.current - 1) }
 
 // MarkRead/MarkUnread let the user override read status regardless of
 // current page position, then attempt a checkpoint push to library.ydb

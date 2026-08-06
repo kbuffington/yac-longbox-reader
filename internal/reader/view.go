@@ -13,6 +13,7 @@
 package reader
 
 import (
+	"image"
 	"image/color"
 	"time"
 
@@ -40,9 +41,9 @@ var progressBarHideDelay = 3 * time.Second
 // rather than importing enginestate directly, matching internal/library's
 // Engine interface for the same reason.
 type Engine interface {
-	NextPage() ([]byte, error)
-	PrevPage() ([]byte, error)
-	SetCurrentPage(i int) ([]byte, error)
+	NextPage() (image.Image, error)
+	PrevPage() (image.Image, error)
+	SetCurrentPage(i int) (image.Image, error)
 	PageCount() int
 	CurrentPage() int
 	CloseComic() error
@@ -90,14 +91,14 @@ type View struct {
 // onBackgroundColorChanged is called with the new value whenever the
 // Reading Settings dialog's toggle changes it, so the caller can persist
 // it.
-func New(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage []byte, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool)) *View {
+func New(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool)) *View {
 	return newView(win, worker, state, c, firstPage, onBack, backgroundWhite, onBackgroundColorChanged, fyne.Do)
 }
 
 // newView is New's real constructor, taking dispatch explicitly so tests
 // can install their channel-based dispatch -- same reasoning as
 // internal/library's newView.
-func newView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage []byte, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), dispatch func(func())) *View {
+func newView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), dispatch func(func())) *View {
 	v := &View{
 		worker:                   worker,
 		state:                    state,
@@ -216,8 +217,15 @@ func (v *View) exitFullScreen() {
 	v.win.SetFullScreen(false)
 }
 
-func (v *View) showPage(data []byte) {
-	v.pageImage.Resource = fyne.NewStaticResource("page", data)
+// showPage displays img, already decoded by the Engine (a cache hit is
+// already-decoded pixels from the prefetcher; a miss decodes
+// synchronously on the worker goroutine -- see engine/comic.Session).
+// Setting .Image directly rather than .Resource is what actually skips
+// canvas.Image.Refresh()'s own image.Decode call -- the whole point of
+// prefetching decoded pixels instead of raw bytes is wasted if Fyne just
+// re-decodes them here anyway.
+func (v *View) showPage(img image.Image) {
+	v.pageImage.Image = img
 	v.pageImage.Refresh()
 	v.progressBar.SetCurrentPage(v.state.CurrentPage())
 }
@@ -277,12 +285,12 @@ func (v *View) setBackgroundWhite(white bool) {
 	}
 }
 
-// turnPage runs fetch (a call that returns a new current page's bytes --
-// NextPage, PrevPage, or a specific SetCurrentPage target) on the worker
-// goroutine and shows its result, guarded by busy so a second call before
-// the first lands (e.g. a fast double-click, or a page turn racing a
-// slider seek) is ignored rather than queued on top of it.
-func (v *View) turnPage(fetch func() ([]byte, error)) {
+// turnPage runs fetch (a call that returns a new current page's decoded
+// pixels -- NextPage, PrevPage, or a specific SetCurrentPage target) on
+// the worker goroutine and shows its result, guarded by busy so a second
+// call before the first lands (e.g. a fast double-click, or a page turn
+// racing a slider seek) is ignored rather than queued on top of it.
+func (v *View) turnPage(fetch func() (image.Image, error)) {
 	if v.busy {
 		return
 	}
@@ -296,7 +304,7 @@ func (v *View) turnPage(fetch func() ([]byte, error)) {
 				dialog.ShowError(err, v.win)
 				return
 			}
-			v.showPage(result.([]byte))
+			v.showPage(result.(image.Image))
 		})
 	})
 }
@@ -309,7 +317,7 @@ func (v *View) prevPage() { v.turnPage(v.state.PrevPage) }
 // progressbar.go), not on every intermediate position during a drag; also
 // typedKey's Home/End handler (page 0 / v.state.PageCount()-1).
 func (v *View) seekPage(page int) {
-	v.turnPage(func() ([]byte, error) { return v.state.SetCurrentPage(page) })
+	v.turnPage(func() (image.Image, error) { return v.state.SetCurrentPage(page) })
 }
 
 // back closes the current comic and returns to the Library view.

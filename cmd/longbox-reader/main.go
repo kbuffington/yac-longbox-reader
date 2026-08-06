@@ -2,8 +2,10 @@ package main
 
 import (
 	"fmt"
+	"image"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -131,7 +133,7 @@ func (a *application) onOpenComic(c yacreader.Comic) {
 				dialog.ShowError(err, a.win)
 				return
 			}
-			view := reader.New(a.win, a.worker, a.state, c, result.([]byte), a.backToLibrary, a.cfg.ReaderBackgroundWhite, a.onReaderBackgroundColorChanged)
+			view := reader.New(a.win, a.worker, a.state, c, result.(image.Image), a.backToLibrary, a.cfg.ReaderBackgroundWhite, a.onReaderBackgroundColorChanged)
 			a.win.SetContent(view.CanvasObject())
 		})
 	})
@@ -164,6 +166,19 @@ func (a *application) backToLibrary() {
 }
 
 func main() {
+	// The Reader's decode-ahead page cache (engine/comic.Session) does
+	// bursty, large (tens of MB each) transient allocations -- one per
+	// prefetched page, mostly progressive-JPEG decode scratch space that's
+	// garbage again almost immediately after decodeArchivePage returns.
+	// Go's default GC pacing (GOGC=100, collect once the live heap
+	// roughly doubles) doesn't suit that pattern: confirmed via pprof that
+	// a heap snapshot showing 300M+MB in use dropped to ~150MB after a
+	// forced GC, meaning most of it was uncollected garbage, not actually
+	// live cache. SetMemoryLimit makes the GC work proactively as
+	// resident memory approaches the cap instead of waiting for the
+	// GOGC=100 threshold, without changing the cache's own size/behavior.
+	debug.SetMemoryLimit(400 << 20) // 400MB
+
 	// A unique ID is required for Fyne's own Preferences API, which the
 	// folder-picker dialog (firstrun.PickLibrary) uses internally to
 	// remember its last-visited folder and view layout -- without one,

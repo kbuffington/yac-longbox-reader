@@ -2,17 +2,18 @@ package cache
 
 import (
 	"fmt"
+	"image"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
 type fakeDecoder struct {
-	pages [][]byte
+	pages []image.Image
 }
 
 func (f *fakeDecoder) PageCount() int { return len(f.pages) }
-func (f *fakeDecoder) PageBytes(i int) ([]byte, error) {
+func (f *fakeDecoder) DecodePage(i int) (image.Image, error) {
 	if i < 0 || i >= len(f.pages) {
 		return nil, fmt.Errorf("out of range")
 	}
@@ -24,7 +25,7 @@ func (f *fakeDecoder) PageBytes(i int) ([]byte, error) {
 // number observed in flight at once, so tests can assert the worker
 // pool actually bounds concurrency.
 type concurrencyTrackingDecoder struct {
-	pages [][]byte
+	pages []image.Image
 
 	inFlight  atomic.Int32
 	peak      atomic.Int32
@@ -33,7 +34,7 @@ type concurrencyTrackingDecoder struct {
 }
 
 func (f *concurrencyTrackingDecoder) PageCount() int { return len(f.pages) }
-func (f *concurrencyTrackingDecoder) PageBytes(i int) ([]byte, error) {
+func (f *concurrencyTrackingDecoder) DecodePage(i int) (image.Image, error) {
 	if i < 0 || i >= len(f.pages) {
 		return nil, fmt.Errorf("out of range")
 	}
@@ -51,7 +52,7 @@ func (f *concurrencyTrackingDecoder) PageBytes(i int) ([]byte, error) {
 }
 
 func TestPrefetcher_Ahead_PopulatesCache(t *testing.T) {
-	decoder := &fakeDecoder{pages: [][]byte{[]byte("p0"), []byte("p1"), []byte("p2")}}
+	decoder := &fakeDecoder{pages: []image.Image{testImage(), testImage(), testImage()}}
 	c := NewLRU(10)
 	p := NewPrefetcher(decoder, c, 2)
 
@@ -80,9 +81,9 @@ func TestPrefetcher_Ahead_BoundedConcurrency(t *testing.T) {
 	const pagesPerCall = 2
 	const totalPages = numCalls * pagesPerCall
 
-	pages := make([][]byte, totalPages)
+	pages := make([]image.Image, totalPages)
 	for i := range pages {
-		pages[i] = []byte(fmt.Sprintf("p%d", i))
+		pages[i] = testImage()
 	}
 	decoder := &concurrencyTrackingDecoder{pages: pages, sleep: 30 * time.Millisecond}
 	c := NewLRU(totalPages)
@@ -121,7 +122,7 @@ func TestPrefetcher_Ahead_BoundedConcurrency(t *testing.T) {
 func TestNewPrefetcher_ClampsInvalidWorkers(t *testing.T) {
 	for _, workers := range []int{0, -5} {
 		t.Run(fmt.Sprintf("workers=%d", workers), func(t *testing.T) {
-			decoder := &fakeDecoder{pages: [][]byte{[]byte("p0"), []byte("p1")}}
+			decoder := &fakeDecoder{pages: []image.Image{testImage(), testImage()}}
 			c := NewLRU(10)
 			p := NewPrefetcher(decoder, c, workers)
 

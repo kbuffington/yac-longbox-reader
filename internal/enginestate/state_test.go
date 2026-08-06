@@ -177,12 +177,12 @@ func TestOpenComic_ReturnsFirstPage(t *testing.T) {
 		t.Fatalf("ComicsInFolder() = %+v, %v", comics, err)
 	}
 
-	data, err := s.OpenComic(comics[0])
+	img, err := s.OpenComic(comics[0])
 	if err != nil {
 		t.Fatalf("OpenComic() error = %v", err)
 	}
-	if len(data) == 0 {
-		t.Error("OpenComic() returned empty page data")
+	if img == nil || img.Bounds().Empty() {
+		t.Error("OpenComic() returned no decoded page data")
 	}
 	if s.PageCount() != 5 {
 		t.Errorf("PageCount() = %d, want 5", s.PageCount())

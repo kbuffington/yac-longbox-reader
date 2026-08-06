@@ -2,17 +2,19 @@ package cache
 
 import (
 	"container/list"
+	"image"
 	"sync"
 )
 
 // LRU is a fixed-capacity, concurrency-safe cache of decoded page
-// bytes keyed by page index. Every Get/Put marks the entry as
+// images keyed by page index. Every Get/Put marks the entry as
 // most-recently-used.
 //
-// Ownership contract: LRU stores and returns []byte slices directly,
-// without defensive copying. Callers must not mutate a slice after
-// passing it to Put, nor mutate a slice received from Get — doing so
-// will corrupt data visible to other holders of the same slice.
+// Ownership contract: LRU stores and returns image.Image values
+// directly, without defensive copying. Callers must not mutate an
+// image after passing it to Put, nor mutate one received from Get —
+// doing so will corrupt data visible to other holders of the same
+// image.
 type LRU struct {
 	mu       sync.Mutex
 	capacity int
@@ -22,7 +24,7 @@ type LRU struct {
 
 type entry struct {
 	page int
-	data []byte
+	data image.Image
 }
 
 func NewLRU(capacity int) *LRU {
@@ -33,7 +35,7 @@ func NewLRU(capacity int) *LRU {
 	}
 }
 
-func (c *LRU) Get(page int) ([]byte, bool) {
+func (c *LRU) Get(page int) (image.Image, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	el, ok := c.items[page]
@@ -44,7 +46,7 @@ func (c *LRU) Get(page int) ([]byte, bool) {
 	return el.Value.(*entry).data, true
 }
 
-func (c *LRU) Put(page int, data []byte) {
+func (c *LRU) Put(page int, data image.Image) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if el, ok := c.items[page]; ok {

@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -31,9 +32,10 @@ func main() {
 func usage() {
 	fmt.Println("usage:")
 	fmt.Println("  enginecli list <path-to-library.ydb>")
-	fmt.Println("  enginecli page <path-to-comic.cbz-or-cbr> <page-index> <output-file>")
-	fmt.Println("  enginecli page --library <path-to-library.ydb> <library-relative-comic-path> <page-index> <output-file>")
+	fmt.Println("  enginecli page <path-to-comic.cbz-or-cbr> <page-index> <output-file.png>")
+	fmt.Println("  enginecli page --library <path-to-library.ydb> <library-relative-comic-path> <page-index> <output-file.png>")
 	fmt.Println(`    (the relative path is the one 'list' prints, e.g. "/Saga/Saga 01.cbz")`)
+	fmt.Println("    (output is always PNG-encoded, regardless of the source page's original format)")
 }
 
 func runList(args []string) {
@@ -148,15 +150,22 @@ func runPage(args []string) {
 	}
 	defer sess.Close()
 
-	data, err := sess.SetCurrentPage(pageIndex)
+	img, err := sess.SetCurrentPage(pageIndex)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
-	if err := os.WriteFile(outPath, data, 0644); err != nil {
+	out, err := os.Create(outPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error creating output file:", err)
+		os.Exit(1)
+	}
+	defer out.Close()
+	if err := png.Encode(out, img); err != nil {
 		fmt.Fprintln(os.Stderr, "error writing output:", err)
 		os.Exit(1)
 	}
-	fmt.Printf("wrote page %d of %d to %s (%d bytes); hash=%s imported currentPage=%d read=%v\n",
-		pageIndex, sess.PageCount(), outPath, len(data), hash, yacCurrentPage, yacRead)
+	bounds := img.Bounds()
+	fmt.Printf("wrote page %d of %d to %s (%dx%d); hash=%s imported currentPage=%d read=%v\n",
+		pageIndex, sess.PageCount(), outPath, bounds.Dx(), bounds.Dy(), hash, yacCurrentPage, yacRead)
 }

@@ -1,12 +1,17 @@
 package cache
 
-import "sync"
+import (
+	"image"
+	"sync"
+)
 
-// PageDecoder decodes the raw bytes of a single page. Implementations
-// wrap an archive.Archive.
+// PageDecoder decodes a single page into pixels, ready for the cache.
+// Implementations wrap an archive.Archive plus whatever image decoding
+// (image.Decode) its raw bytes need -- Prefetcher itself has no opinion
+// on how a page becomes pixels, only that it does.
 type PageDecoder interface {
 	PageCount() int
-	PageBytes(i int) ([]byte, error)
+	DecodePage(i int) (image.Image, error)
 }
 
 // Prefetcher decodes pages ahead of the current reading position into
@@ -67,7 +72,7 @@ func (p *Prefetcher) Ahead(pages []int) {
 			go func(page int) {
 				defer wg.Done()
 				defer func() { <-p.sem }()
-				data, err := p.decoder.PageBytes(page)
+				data, err := p.decoder.DecodePage(page)
 				if err != nil {
 					p.mu.Lock()
 					delete(p.pending, page)

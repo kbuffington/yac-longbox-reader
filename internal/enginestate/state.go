@@ -6,6 +6,7 @@ package enginestate
 
 import (
 	"fmt"
+	"image"
 	"path/filepath"
 
 	"longbox-reader/engine/comic"
@@ -101,13 +102,13 @@ func (s *State) SetRead(c yacreader.Comic, read bool) error {
 }
 
 // OpenComic opens c's archive for reading and returns its current page's
-// decoded bytes. c.Path is library-relative (e.g. "/Saga/Saga 01.cbz");
+// decoded pixels. c.Path is library-relative (e.g. "/Saga/Saga 01.cbz");
 // the absolute path is resolved from libraryDir's parent, the directory
 // containing the .yacreaderlibrary folder (mirrors cmd/enginecli's own
 // resolution). Only one comic can be open at a time -- opening a second
 // one without closing the first would leak the first Session's archive
 // handle, so it's an error instead.
-func (s *State) OpenComic(c yacreader.Comic) ([]byte, error) {
+func (s *State) OpenComic(c yacreader.Comic) (image.Image, error) {
 	if s.session != nil {
 		return nil, fmt.Errorf("a comic is already open (close it first)")
 	}
@@ -125,11 +126,11 @@ func (s *State) OpenComic(c yacreader.Comic) ([]byte, error) {
 // currently open comic.Session (see OpenComic) -- only ever called by
 // the Reader view while a comic is open, so there is no open-comic guard
 // here, matching Session's own "caller's responsibility" contract.
-func (s *State) NextPage() ([]byte, error)            { return s.session.NextPage() }
-func (s *State) PrevPage() ([]byte, error)            { return s.session.PrevPage() }
-func (s *State) SetCurrentPage(i int) ([]byte, error) { return s.session.SetCurrentPage(i) }
-func (s *State) PageCount() int                       { return s.session.PageCount() }
-func (s *State) CurrentPage() int                     { return s.session.CurrentPage() }
+func (s *State) NextPage() (image.Image, error)            { return s.session.NextPage() }
+func (s *State) PrevPage() (image.Image, error)            { return s.session.PrevPage() }
+func (s *State) SetCurrentPage(i int) (image.Image, error) { return s.session.SetCurrentPage(i) }
+func (s *State) PageCount() int                            { return s.session.PageCount() }
+func (s *State) CurrentPage() int                          { return s.session.CurrentPage() }
 
 // CloseComic closes the currently open comic (a no-op if none is open),
 // pushing a final checkpoint to library.ydb per Session.Close, and clears
