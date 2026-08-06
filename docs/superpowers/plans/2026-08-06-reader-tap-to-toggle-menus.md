@@ -260,24 +260,29 @@ func (p *pageArea) Tapped(e *fyne.PointEvent) {
 }
 ```
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [ ] **Step 4: Run the tests to confirm the *expected* build failure**
 
 Run: `.\test.ps1 ./internal/reader/... -run TestPageArea -v`
-Expected: PASS, all cases.
+Expected: **still FAILS to build** -- same cause as Step 2, not a new problem. `view.go`
+(untouched until Task 2) still calls the old 4-arg
+`newPageArea(v.pageImage, backgroundColor(backgroundWhite), v.prevPage, v.nextPage)`, and
+Go compiles a package as a whole regardless of `-run` filtering, so the whole
+`internal/reader` package fails to build until Task 2's `view.go` edit lands. This step
+exists to confirm the *reason* for the failure changed (it's now solely `view.go`'s stale
+call site, not anything in `pagearea.go`/`pagearea_test.go`) -- not to see a passing run.
+`pagearea_test.go`'s new tests will actually run and pass once Task 2 finishes; there's no
+way to observe that in isolation before then, and that's expected, not a gap.
 
-- [ ] **Step 5: `go vet` and `gofmt` check**
+- [ ] **Step 5: `gofmt` check on the two changed files**
 
-Run: `go vet ./internal/reader/... ; gofmt -l internal/reader/pagearea.go internal/reader/pagearea_test.go`
-Expected: no vet errors, `gofmt -l` prints nothing. (Note: `internal/reader` won't fully
-build yet — `view.go` still calls the old `newPageArea(img, bg, onLeft, onRight)` — that's
-expected and fixed in Task 2. `go vet`/`go test -run TestPageArea` on just this file's own
-symbols still works since Go type-checks per-package but these particular new tests/types
-don't depend on `view.go` compiling correctly... actually they do, since it's the same
-package. **If `go vet ./internal/reader/...` fails here because `view.go` doesn't compile
-against the new `newPageArea` signature yet, that's expected and not a Task 1 regression —
-proceed to Task 2 immediately; don't try to make Task 1 build in isolation by editing
-`view.go` early, since Task 2's diff is written against `view.go`'s current (pre-Task-1)
-content.**
+Run: `gofmt -l internal/reader/pagearea.go internal/reader/pagearea_test.go`
+Expected: prints nothing (already formatted). `go vet ./internal/reader/...` is skipped
+here on purpose -- it still fails on `view.go`'s stale `newPageArea` call site, for the
+same reason Steps 2 and 4 do; it's covered once for the whole package in Task 2 Step 8's
+`verify.ps1` run instead of repeating the same expected-failure note a third time. Don't
+try to make the package build in isolation by touching `view.go` early -- Task 2's diff is
+written against `view.go`'s current (pre-Task-1) content and expects to apply to it
+unmodified.
 
 - [ ] **Step 6: Commit**
 
@@ -625,7 +630,7 @@ func TestView_KeyEscape_MenusShownAndFullscreen_Precedence(t *testing.T) {
 
 	backCalled := false
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, _ := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() { backCalled = true })
+	v, pending := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() { backCalled = true })
 	win.SetContent(v.CanvasObject())
 
 	handler := win.Canvas().OnTypedKey()
@@ -652,6 +657,13 @@ func TestView_KeyEscape_MenusShownAndFullscreen_Precedence(t *testing.T) {
 	}
 
 	handler(&fyne.KeyEvent{Name: fyne.KeyEscape})
+	// v.back() dispatches its onBack call asynchronously via the worker
+	// (see View.back) -- drainOne runs that dispatched closure, same as
+	// every other test here that exercises a path through the worker
+	// (e.g. TestView_KeyBindings_NavigateAndBack's own KeyEscape case).
+	// Without this, backCalled can never become true and the assertion
+	// below fails every run.
+	drainOne(t, pending)
 	if !backCalled {
 		t.Error("onBack not called after third Escape, want true (back to Library)")
 	}
@@ -700,15 +712,25 @@ with:
 // page area's letterbox background.
 ```
 
-Add `autoHideBarsEnabled` right after `progressBarHideDelay`:
+Update `progressBarHideDelay`'s doc comment (stale "after Up was last pressed") and add
+`autoHideBarsEnabled` right after it:
 
 ```go
+// progressBarHideDelay is how long the top bar and progress bar stay
+// visible after Up was last pressed before they auto-hide together. A
+// var, not a const, so tests can shrink it instead of actually waiting 3
+// real seconds. Applies regardless of fullscreen or windowed mode.
 var progressBarHideDelay = 3 * time.Second
 ```
 
 becomes:
 
 ```go
+// progressBarHideDelay is how long the top bar and progress bar stay
+// visible before they'd auto-hide together, when autoHideBarsEnabled is
+// true (currently paused by default -- see autoHideBarsEnabled below). A
+// var, not a const, so tests can shrink it instead of actually waiting 3
+// real seconds. Applies regardless of fullscreen or windowed mode.
 var progressBarHideDelay = 3 * time.Second
 
 // autoHideBarsEnabled gates whether resetBarsHideTimer actually
@@ -1005,6 +1027,59 @@ with:
 // hidden-menus state (see hideBars), since topBar/progressBar now both
 // start hidden, not visible, when a Reader view opens. pageWhite seeds
 // the color scheme used whenever the bars are hidden.
+```
+
+Three more spots in the same file still say "auto-hide" as if it's the only way the bars
+ever change state. Replace:
+
+```go
+// Its color scheme adapts to whatever it's currently sitting on top of:
+// while topBar's black bar is showing, the button matches it (black
+// background, white icon) via SetBarVisible; once the bar auto-hides,
+// the button instead blends into the page area's current letterbox
+```
+
+with:
+
+```go
+// Its color scheme adapts to whatever it's currently sitting on top of:
+// while topBar's black bar is showing, the button matches it (black
+// background, white icon) via SetBarVisible; once the bar hides,
+// the button instead blends into the page area's current letterbox
+```
+
+Replace:
+
+```go
+// SetBarVisible updates the button's color scheme for whether topBar's
+// black bar is currently showing -- called from View.showBars and its
+// auto-hide timer callback, so it always tracks topBar's own visibility.
+```
+
+with:
+
+```go
+// SetBarVisible updates the button's color scheme for whether topBar's
+// black bar is currently showing -- called from View.showBars/hideBars
+// (hideBars covers every hide path, including the still-present but
+// currently-paused auto-hide timer), so it always tracks topBar's own
+// visibility.
+```
+
+Replace:
+
+```go
+// SetPageBackgroundWhite mirrors the Reading Settings "Background
+// color" toggle (see View.setBackgroundWhite). Only affects the
+// button's own color scheme once the bar has auto-hidden.
+```
+
+with:
+
+```go
+// SetPageBackgroundWhite mirrors the Reading Settings "Background
+// color" toggle (see View.setBackgroundWhite). Only affects the
+// button's own color scheme once the bars are hidden.
 ```
 
 - [ ] **Step 7: Run the full reader package test suite**
