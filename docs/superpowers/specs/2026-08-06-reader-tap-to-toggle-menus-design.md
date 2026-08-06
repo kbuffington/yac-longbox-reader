@@ -34,6 +34,11 @@ outside the Fyne UI layer.
   3. Else → back to Library.
 - **`KeyUp` is removed entirely** from `typedKey` — Enter/Return replaces it as the only
   keyboard show trigger.
+- **Keyboard page-turn keys (`Right`/`Left`/`Space`/`Home`/`End`) are unchanged** and keep
+  navigating normally regardless of whether the menus are currently shown — no
+  suppression, unlike taps. A keypress is never ambiguous about intent the way a tap
+  location is (there's no "keyboard equivalent" of tapping where a menu happens to be),
+  so there's nothing for these keys to disambiguate.
 - **Enter vs. the pages-per-screen dropdown:** no conflict. `View.typedKey` is wired via
   `Canvas.SetOnTypedKey`, which Fyne only invokes when **no** widget currently holds
   keyboard focus (confirmed in Fyne v2.8.0's glfw driver: `if focused != nil {
@@ -72,11 +77,16 @@ changes. `showBars` still unconditionally calls `resetBarsHideTimer()` at the en
 no-op in practice), preserving that call site so re-enabling doesn't require touching
 `showBars` either.
 
-The two existing tests that exercise the timer firing
-(`TestView_Bars_AutoHideAfterDelay`, `TestView_ShowBars_ResizesToCurrentWindowSize_AfterHiddenDuringResize`)
-explicitly flip `autoHideBarsEnabled = true` for their duration (save/restore, same
+The existing tests that exercise the timer actually *firing* (traced via their use of
+`drainOne`, which blocks on a dispatched callback the timer's `AfterFunc` produces) —
+`TestView_Bars_AutoHideAfterDelay` and `TestView_BackButton_TracksBarVisibility_AcrossShowAndAutoHide`
+— explicitly flip `autoHideBarsEnabled = true` for their duration (save/restore, same
 pattern already used for `progressBarHideDelay`), so the dormant mechanism stays under
 test rather than silently bit-rotting while disabled by default everywhere else.
+`TestView_ShowBars_ResizesToCurrentWindowSize_AfterHiddenDuringResize` does *not* need
+the flag despite its name/topic overlap — it drives `topBar`/`progressBar`'s
+Hidden state directly (`v.topBar.Hide()`/`v.progressBar.Hide()`) and asserts sizes
+immediately after `v.showBars()`, with no `drainOne` or other wait on the timer at all.
 
 ## Click-zone architecture
 
@@ -188,15 +198,25 @@ func (v *View) hideBars() {
 `typedKey`'s `KeyReturn`/`KeyEnter` case calls a new `toggleBars()` (shows if hidden,
 hides if shown via the same `v.topBar.Visible()` check).
 
-## `backButton`'s stale initial-state assumption
+## Initial hidden state and `backButton`'s stale assumption
 
-`newBackButton`'s doc comment currently says it "starts in the 'bar visible' color
-scheme... matching topBar/progressBar, which also both start visible when a Reader view
-opens" — no longer true now that everything starts hidden. Rather than changing
-`newBackButton`'s own hardcoded `barVisible: true` default (which would touch its
-existing tests/contract for no real benefit), `newView` calls
-`v.backButton.SetBarVisible(false)` once immediately after constructing it, so it starts
-in the correct page-blended color scheme without `backbutton.go` itself changing.
+`newView` currently ends its setup with `v.resetBarsHideTimer()` (which used to just
+start the auto-hide countdown, since the bars were already visible by Fyne's own
+default). That call is replaced with `v.hideBars()` instead — a single call that puts
+`topBar`, `progressBar`, `pageArea`'s overlay, and `backButton` all into their correct
+hidden/page-blended states at once, reusing the exact same method the tap/Escape/toggle
+paths already call, rather than duplicating pieces of it inline. (`hideBars`'s guarded
+`if v.barsHideTimer != nil { v.barsHideTimer.Stop() }` is a harmless no-op at this point,
+since the timer field is still its nil zero value.)
+
+This also resolves `newBackButton`'s now-stale doc comment, which currently says it
+"starts in the 'bar visible' color scheme... matching topBar/progressBar, which also
+both start visible when a Reader view opens" — no longer true now that everything starts
+hidden. Rather than changing `newBackButton`'s own hardcoded `barVisible: true`
+constructor default (which would touch its existing tests/contract for no real benefit),
+relying on `newView`'s `hideBars()` call to immediately correct it via
+`SetBarVisible(false)` — one of the four things `hideBars` already does — means
+`backbutton.go` itself doesn't need to change at all, just its caller's setup sequence.
 
 ## Files touched
 
@@ -206,13 +226,18 @@ in the correct page-blended color scheme without `backbutton.go` itself changing
   new overlay visibility state.
 - `internal/reader/view.go` — `autoHideBarsEnabled`, `resetBarsHideTimer`'s new guard,
   `showBars`/new `hideBars`/new `toggleBars`, new `pageAreaTapped`, `typedKey`'s
-  `KeyReturn`/`KeyEnter`/`KeyEscape`/removed-`KeyUp` changes, `newView`'s
-  `pageArea` construction call and initial-hidden-state wiring (including the
-  `backButton.SetBarVisible(false)` call above), package/`showBars` doc-comment updates
-  (both currently say "fades in when Up is pressed," "auto-hides after
-  progressBarHideDelay" as unconditional facts).
-- `internal/reader/view_test.go` — new/updated tests (see Testing below); the two
-  existing auto-hide tests gain the `autoHideBarsEnabled = true` save/restore.
+  `KeyReturn`/`KeyEnter`/`KeyEscape`/removed-`KeyUp` changes, `newView`'s `pageArea`
+  construction call and its `v.resetBarsHideTimer()` → `v.hideBars()` swap at the end of
+  setup, and doc-comment updates everywhere the old Up/auto-hide model is stated as
+  unconditional fact: the package doc comment, `showBars`'s own doc comment, and
+  `toggleFullScreen`'s doc comment (currently: "both bars are governed solely by the
+  shared Up-press/auto-hide timer").
+- `internal/reader/view_test.go` — new/updated tests (see Testing below);
+  `TestView_Bars_AutoHideAfterDelay` and
+  `TestView_BackButton_TracksBarVisibility_AcrossShowAndAutoHide` gain the
+  `autoHideBarsEnabled = true` save/restore (both use `drainOne` to wait on the timer
+  actually firing); `TestView_KeyUp_ShowsBothBars` is removed, superseded by the new
+  `KeyReturn`/`KeyEnter` test below (there is no `KeyUp` binding left to test).
 - `internal/reader/topbar.go`, `internal/reader/progressbar.go` — doc-comment-only
   updates where they describe the old Up/auto-hide trigger (no code changes).
 
@@ -239,9 +264,10 @@ field assertions, no golden-image tests):
     (fullscreen stays on, `onBack` not called); second Escape then exits fullscreen;
     third goes back — three sequential assertions in one test, mirroring the existing
     `TestView_Escape_WhileFullScreen_ExitsFullScreenNotBack`'s structure.
-  - `autoHideBarsEnabled = true` (save/restore) test still confirms the dormant timer
-    mechanism auto-hides after `progressBarHideDelay` when explicitly re-enabled ports
-    the two existing auto-hide tests forward with that one added line each.
+  - With `autoHideBarsEnabled = true` (save/restore) added, `TestView_Bars_AutoHideAfterDelay`
+    and `TestView_BackButton_TracksBarVisibility_AcrossShowAndAutoHide` still confirm the
+    dormant timer mechanism auto-hides after `progressBarHideDelay` when explicitly
+    re-enabled — one added save/restore line each, otherwise unchanged.
   - `backButton` starts in the page-blended (not bar-visible) color scheme immediately
     after `newView`, given menus now start hidden.
 
