@@ -114,6 +114,15 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacre
 
 	v.pageImage = canvas.NewImageFromResource(nil)
 	v.pageImage.FillMode = canvas.ImageFillContain
+	// canvas.Image defaults to ImageScaleSmooth, which CPU-rescales the
+	// full decoded page (via golang.org/x/image/draw's CatmullRom filter)
+	// down to display size on every page turn -- measured at ~150-215ms
+	// for a representative ~6-megapixel digital scan, on top of the
+	// ~200ms image.Decode already paid to load it, regardless of whether
+	// engine/cache had the encoded bytes ready. ImageScaleFastest skips
+	// that CPU pass entirely and uploads the full-resolution image as a
+	// GPU texture, letting hardware scaling handle the downsize instead.
+	v.pageImage.ScaleMode = canvas.ImageScaleFastest
 	v.pageArea = newPageArea(v.pageImage, backgroundColor(backgroundWhite), v.prevPage, v.nextPage)
 
 	// pageArea is the sole layer that determines the window's content
