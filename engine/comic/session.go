@@ -261,6 +261,18 @@ func (s *Session) SetCurrentPage(i int) (image.Image, error) {
 	return data, nil
 }
 
+// PeekPage returns page i's decoded pixels without changing the session's
+// current page or persisted progress -- unlike SetCurrentPage/NextPage/
+// PrevPage, which all move s.current and persist it. Used to fetch a
+// two-page spread's companion page for display only (see
+// internal/reader's turnToSpread).
+func (s *Session) PeekPage(i int) (image.Image, error) {
+	if i < 0 || i >= s.PageCount() {
+		return nil, fmt.Errorf("page index %d out of range (0-%d)", i, s.PageCount()-1)
+	}
+	return s.pageImage(i)
+}
+
 func (s *Session) NextPage() (image.Image, error) { return s.SetCurrentPage(s.current + 1) }
 func (s *Session) PrevPage() (image.Image, error) { return s.SetCurrentPage(s.current - 1) }
 

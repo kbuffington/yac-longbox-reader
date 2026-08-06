@@ -59,8 +59,10 @@ type Engine interface {
 	NextPage() (image.Image, error)
 	PrevPage() (image.Image, error)
 	SetCurrentPage(i int) (image.Image, error)
+	PeekPage(i int) (image.Image, error)
 	PageCount() int
 	CurrentPage() int
+	MarkRead() error
 	CloseComic() error
 }
 
@@ -82,25 +84,25 @@ type View struct {
 	// -- see setBackgroundWhite.
 	onBackgroundColorChanged func(white bool)
 
-	// onPagesPerScreenChanged reports a pages-per-screen dropdown
+	// onPageDisplayModeChanged reports a pages-per-screen dropdown
 	// selection to the caller (cmd/longbox-reader persists it to
-	// config.json) -- see setTwoPageMode. Doesn't affect rendering yet;
-	// see setTwoPageMode's own doc comment.
-	onPagesPerScreenChanged func(twoPage bool)
+	// config.json) -- see setPageDisplayMode.
+	onPageDisplayModeChanged func(mode PageDisplayMode)
 
 	busy bool // true while a page-turn/close request is in flight
 
-	topBar        *topBar
-	progressBar   *progressBar
-	backButton    *backButton
-	barsLayer     *fyne.Container
-	barsHideTimer *time.Timer
-	pageImage     *canvas.Image
-	pageArea      *pageArea
-	container     *fyne.Container
+	topBar         *topBar
+	progressBar    *progressBar
+	backButton     *backButton
+	barsLayer      *fyne.Container
+	barsHideTimer  *time.Timer
+	pageImageLeft  *canvas.Image
+	pageImageRight *canvas.Image
+	pageArea       *pageArea
+	container      *fyne.Container
 
 	backgroundWhite bool
-	twoPageMode     bool
+	pageMode        PageDisplayMode
 }
 
 // New builds a Reader view already showing firstPage (the comic's
@@ -113,14 +115,14 @@ type View struct {
 // onBackgroundColorChanged is called with the new value whenever the
 // Reading Settings dialog's toggle changes it, so the caller can persist
 // it.
-func New(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), twoPageMode bool, onPagesPerScreenChanged func(twoPage bool)) *View {
-	return newView(win, worker, state, c, firstPage, onBack, backgroundWhite, onBackgroundColorChanged, twoPageMode, onPagesPerScreenChanged, fyne.Do)
+func New(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode)) *View {
+	return newView(win, worker, state, c, firstPage, onBack, backgroundWhite, onBackgroundColorChanged, pageMode, onPageDisplayModeChanged, fyne.Do)
 }
 
 // newView is New's real constructor, taking dispatch explicitly so tests
 // can install their channel-based dispatch -- same reasoning as
 // internal/library's newView.
-func newView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), twoPageMode bool, onPagesPerScreenChanged func(twoPage bool), dispatch func(func())) *View {
+func newView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), dispatch func(func())) *View {
 	v := &View{
 		worker:                   worker,
 		state:                    state,
@@ -129,26 +131,18 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacre
 		onBack:                   onBack,
 		onBackgroundColorChanged: onBackgroundColorChanged,
 		backgroundWhite:          backgroundWhite,
-		onPagesPerScreenChanged:  onPagesPerScreenChanged,
-		twoPageMode:              twoPageMode,
+		onPageDisplayModeChanged: onPageDisplayModeChanged,
+		pageMode:                 pageMode,
 	}
 
-	v.topBar = newTopBar(comicTitle(c), v.twoPageMode, v.openReadingSettings, v.setTwoPageMode)
+	v.topBar = newTopBar(comicTitle(c), v.pageMode, v.openReadingSettings, v.setPageDisplayMode)
 	v.progressBar = newProgressBar(state.PageCount(), v.seekPage)
 	v.backButton = newBackButton(backgroundWhite, v.back)
 
-	v.pageImage = canvas.NewImageFromResource(nil)
-	v.pageImage.FillMode = canvas.ImageFillContain
-	// canvas.Image defaults to ImageScaleSmooth, which CPU-rescales the
-	// full decoded page (via golang.org/x/image/draw's CatmullRom filter)
-	// down to display size on every page turn -- measured at ~150-215ms
-	// for a representative ~6-megapixel digital scan, on top of the
-	// ~200ms image.Decode already paid to load it, regardless of whether
-	// engine/cache had the encoded bytes ready. ImageScaleFastest skips
-	// that CPU pass entirely and uploads the full-resolution image as a
-	// GPU texture, letting hardware scaling handle the downsize instead.
-	v.pageImage.ScaleMode = canvas.ImageScaleFastest
-	v.pageArea = newPageArea(v.pageImage, backgroundColor(backgroundWhite), v.pageAreaTapped)
+	v.pageImageLeft = newReaderPageImage()
+	v.pageImageRight = newReaderPageImage()
+	v.pageImageRight.Hide()
+	v.pageArea = newPageArea(v.pageImageLeft, v.pageImageRight, backgroundColor(backgroundWhite), v.pageAreaTapped)
 
 	// pageArea is the sole layer that determines the window's content
 	// size: both fading bars float over it as a single Border with no
@@ -173,9 +167,40 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacre
 
 	win.Canvas().SetOnTypedKey(v.typedKey)
 
-	v.showPage(firstPage)
+	if v.pageMode == PageDisplaySingle {
+		// Single-page mode keeps this instant, zero-round-trip path:
+		// firstPage was already fetched by enginestate.State.OpenComic
+		// before this View was constructed (see this func's own doc
+		// comment), so there's nothing left to fetch.
+		v.showSpread(firstPage, nil, false)
+	} else {
+		// Two-page modes route the initial render through the same
+		// worker round trip every other navigation uses, so a resumed
+		// page that isn't spread-aligned for the selected mode snaps to
+		// its correct spread immediately -- left is cache-warm from
+		// OpenComic's own fetch, so this round trip is cheap.
+		v.turnToSpread(state.CurrentPage())
+	}
 	v.hideBars()
 	return v
+}
+
+// newReaderPageImage builds one of pageArea's two page-image slots (left,
+// and -- in two-page modes -- right) with the settings shared by both:
+// contain-fit, and ImageScaleFastest instead of the default
+// ImageScaleSmooth, which CPU-rescales the full decoded page (via
+// golang.org/x/image/draw's CatmullRom filter) down to display size on
+// every page turn -- measured at ~150-215ms for a representative
+// ~6-megapixel digital scan, on top of the ~200ms image.Decode already
+// paid to load it, regardless of whether engine/cache had the encoded
+// bytes ready. ImageScaleFastest skips that CPU pass entirely and
+// uploads the full-resolution image as a GPU texture, letting hardware
+// scaling handle the downsize instead.
+func newReaderPageImage() *canvas.Image {
+	img := canvas.NewImageFromResource(nil)
+	img.FillMode = canvas.ImageFillContain
+	img.ScaleMode = canvas.ImageScaleFastest
+	return img
 }
 
 func comicTitle(c yacreader.Comic) string {
@@ -245,16 +270,25 @@ func (v *View) exitFullScreen() {
 	v.win.SetFullScreen(false)
 }
 
-// showPage displays img, already decoded by the Engine (a cache hit is
-// already-decoded pixels from the prefetcher; a miss decodes
-// synchronously on the worker goroutine -- see engine/comic.Session).
-// Setting .Image directly rather than .Resource is what actually skips
-// canvas.Image.Refresh()'s own image.Decode call -- the whole point of
-// prefetching decoded pixels instead of raw bytes is wasted if Fyne just
-// re-decodes them here anyway.
-func (v *View) showPage(img image.Image) {
-	v.pageImage.Image = img
-	v.pageImage.Refresh()
+// showSpread displays left (and right, if hasRight). Setting .Image directly 
+// rather than .Resource is
+// what actually skips canvas.Image.Refresh()'s own image.Decode call --
+// the whole point of prefetching decoded pixels instead of raw bytes is
+// wasted if Fyne just re-decodes them here anyway. pageArea.Refresh()
+// (not just the two images' own Refresh) is what makes pageSpreadLayout
+// recompute for right's new Visible() state -- same reasoning as
+// showBars' v.barsLayer.Refresh() call: a child's own Show()/Hide()
+// doesn't itself trigger its parent container's Layout.
+func (v *View) showSpread(left, right image.Image, hasRight bool) {
+	v.pageImageLeft.Image = left
+	if hasRight {
+		v.pageImageRight.Image = right
+		v.pageImageRight.Show()
+	} else {
+		v.pageImageRight.Image = nil
+		v.pageImageRight.Hide()
+	}
+	v.pageArea.Refresh()
 	v.progressBar.SetCurrentPage(v.state.CurrentPage())
 }
 
@@ -370,33 +404,77 @@ func (v *View) setBackgroundWhite(white bool) {
 	}
 }
 
-// setTwoPageMode records the pages-per-screen dropdown's selection and
+// setPageDisplayMode records the pages-per-screen dropdown's selection,
 // reports it to the caller (cmd/longbox-reader persists it to
-// config.json) via onPagesPerScreenChanged -- unlike setBackgroundWhite,
-// it doesn't touch pageArea or any rendering path: two-page layout isn't
-// implemented yet (see the design doc's Non-goals), so this only
-// persists the preference for a future reader that does honor it. The
-// dropdown already updates its own button label internally when tapped,
-// so there's nothing to push back to topBar here.
-func (v *View) setTwoPageMode(twoPage bool) {
-	v.twoPageMode = twoPage
-	if v.onPagesPerScreenChanged != nil {
-		v.onPagesPerScreenChanged(twoPage)
+// config.json) via onPageDisplayModeChanged, and immediately reflows the
+// display to the new mode's spread containing the current page -- no
+// need to turn a page first. The dropdown already updates its own button
+// label internally when tapped, so there's nothing to push back to
+// topBar here.
+func (v *View) setPageDisplayMode(mode PageDisplayMode) {
+	v.pageMode = mode
+	if v.onPageDisplayModeChanged != nil {
+		v.onPageDisplayModeChanged(mode)
 	}
+	v.turnToSpread(v.state.CurrentPage())
 }
 
-// turnPage runs fetch (a call that returns a new current page's decoded
-// pixels -- NextPage, PrevPage, or a specific SetCurrentPage target) on
-// the worker goroutine and shows its result, guarded by busy so a second
-// call before the first lands (e.g. a fast double-click, or a page turn
-// racing a slider seek) is ignored rather than queued on top of it.
-func (v *View) turnPage(fetch func() (image.Image, error)) {
+// spreadResult carries turnToSpread's worker-goroutine fetch back to its
+// UI-goroutine callback (see engineworker.Worker.Submit's any-typed
+// result convention).
+type spreadResult struct {
+	left, right image.Image
+	hasRight    bool
+}
+
+// turnToSpread fetches and displays the spread containing target (any
+// raw page index -- Next/Prev/Home/End/slider-seek/mode-switch/open all
+// funnel through this one path; spreadFor resolves target to that
+// spread's boundaries, see spread.go), guarded by busy so a second call
+// before the first lands (e.g. a fast double-click, or a page turn racing
+// a slider seek) is ignored rather than queued on top of it. A no-op if
+// target is out of range, which is what makes Next at the last page (or
+// Prev at the first) a silent no-op rather than round-tripping to the
+// Engine for an out-of-range error.
+func (v *View) turnToSpread(target int) {
 	if v.busy {
 		return
 	}
+	total := v.state.PageCount()
+	if target < 0 || target >= total {
+		return
+	}
+	left, right, hasRight := spreadFor(v.pageMode, total, target)
+
 	v.busy = true
 	v.worker.Submit(func() (any, error) {
-		return fetch()
+		leftImg, err := v.state.SetCurrentPage(left)
+		if err != nil {
+			return nil, err
+		}
+		var rightImg image.Image
+		if hasRight {
+			rightImg, err = v.state.PeekPage(right)
+			if err != nil {
+				return nil, err
+			}
+		}
+		// Auto-mark-read fallback: SetCurrentPage(left) only auto-marks
+		// read when left itself is the comic's last page (see
+		// engine/comic.Session.SetCurrentPage). A full-pair final spread
+		// persists left (the pair's lower index, always < total-1 -- see
+		// spread.go) as current, so that check can never fire even
+		// though the pair's right-hand page IS the comic's true last
+		// page. This is what catches that case; a dangling-single-page
+		// final spread (hasRight false, left == total-1) is already
+		// handled by SetCurrentPage's own check, so this is skipped
+		// then.
+		if hasRight && right == total-1 {
+			if err := v.state.MarkRead(); err != nil {
+				return nil, err
+			}
+		}
+		return spreadResult{left: leftImg, right: rightImg, hasRight: hasRight}, nil
 	}, func(result any, err error) {
 		v.dispatch(func() {
 			v.busy = false
@@ -404,20 +482,41 @@ func (v *View) turnPage(fetch func() (image.Image, error)) {
 				dialog.ShowError(err, v.win)
 				return
 			}
-			v.showPage(result.(image.Image))
+			res := result.(spreadResult)
+			v.showSpread(res.left, res.right, res.hasRight)
 		})
 	})
 }
 
-func (v *View) nextPage() { v.turnPage(v.state.NextPage) }
-func (v *View) prevPage() { v.turnPage(v.state.PrevPage) }
+// nextPage/prevPage compute the target page from the CURRENT spread's
+// boundary (one past its rightmost visible page / one before its left
+// page) rather than a flat current+1/current-1. In single-page mode,
+// spreadFor always returns hasRight=false with left=index, so this
+// reduces to exactly current+1/current-1 -- unchanged from before.
+func (v *View) nextPage() {
+	total := v.state.PageCount()
+	left, right, hasRight := spreadFor(v.pageMode, total, v.state.CurrentPage())
+	rightmost := left
+	if hasRight {
+		rightmost = right
+	}
+	v.turnToSpread(rightmost + 1)
+}
 
-// seekPage jumps straight to page (0-based): progressBar's onSeek
-// callback, fired once a slider drag or tap completes (see
-// progressbar.go), not on every intermediate position during a drag; also
-// typedKey's Home/End handler (page 0 / v.state.PageCount()-1).
+func (v *View) prevPage() {
+	total := v.state.PageCount()
+	left, _, _ := spreadFor(v.pageMode, total, v.state.CurrentPage())
+	v.turnToSpread(left - 1)
+}
+
+// seekPage jumps toward page (0-based): progressBar's onSeek callback,
+// fired once a slider drag or tap completes (see progressbar.go), not on
+// every intermediate position during a drag; also typedKey's Home/End
+// handler (page 0 / v.state.PageCount()-1). turnToSpread resolves
+// whatever spread contains page, so seeking to a mid-spread index in a
+// two-page mode snaps to that spread's left/right pair.
 func (v *View) seekPage(page int) {
-	v.turnPage(func() (image.Image, error) { return v.state.SetCurrentPage(page) })
+	v.turnToSpread(page)
 }
 
 // back closes the current comic and returns to the Library view.

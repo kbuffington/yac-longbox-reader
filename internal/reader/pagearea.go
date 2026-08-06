@@ -28,45 +28,131 @@ const (
 // this package. ~40% black (A: 0x66 of 0xff).
 var pageAreaDismissOverlayColor = color.NRGBA{A: 0x66}
 
-// pageArea wraps the page image with three equal-width, full-height tap
-// zones: tapping reports which one (tapZoneLeft/Center/Right) via
+// pageSpreadSeamColor is the thin divider line drawn at the seam between
+// a two-page spread's left and right pages
+var pageSpreadSeamColor = color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0x15}
+
+// pageSpreadSeamLineWidth is the seam divider's thickness -- a 1pt
+// hairline, matching this package's other fixed-width outlines
+const pageSpreadSeamLineWidth float32 = 1
+
+// pageArea wraps up to two page images (left, right -- right used only in
+// a two-page spread, see spread.go) with three equal-width, full-height
+// tap zones: tapping reports which one (tapZoneLeft/Center/Right) via
 // onZoneTapped. pageArea itself stays a stateless geometry sensor with
 // no knowledge of whether the menus are currently shown -- that
 // state-dependent interpretation (previous/next page vs. show vs.
 // dismiss) lives entirely in View.pageAreaTapped (see view.go), so
 // there's exactly one place tracking that state instead of two that
-// could drift out of sync.
+// could drift out of sync. It's likewise stateless about single- vs.
+// two-page display: View owns both canvas.Image objects and toggles
+// right's Show()/Hide() directly (see View.showSpread) -- pageSpreadLayout
+// (below) just lays out whichever of the two is currently visible.
 //
-// A background rectangle sits behind the image so the letterbox gaps
-// left by canvas.Image's ImageFillContain (whenever the page's aspect
-// ratio doesn't match the window's) show a deliberate color rather than
-// whatever happens to be behind the canvas -- see SetBackgroundColor,
-// driven by the Reading Settings dialog (readingsettings.go).
-// dismissOverlay is the semi-transparent layer described above --
-// toggled by SetOverlayVisible, in lockstep with the menus themselves
-// (View.showBars/hideBars).
+// A background rectangle sits behind the images so the letterbox gaps
+// left by canvas.Image's ImageFillContain (whenever a page's aspect
+// ratio doesn't match its half/whole of the window) show a deliberate
+// color rather than whatever happens to be behind the canvas -- see
+// SetBackgroundColor, driven by the Reading Settings dialog
+// (readingsettings.go). dismissOverlay is the semi-transparent layer
+// described above -- toggled by SetOverlayVisible, in lockstep with the
+// menus themselves (View.showBars/hideBars).
 type pageArea struct {
 	widget.BaseWidget
-	image          *canvas.Image
+	left, right    *canvas.Image
+	seamLine       *canvas.Rectangle
 	bg             *canvas.Rectangle
 	dismissOverlay *canvas.Rectangle
 	onZoneTapped   func(zone tapZone)
 }
 
-func newPageArea(image *canvas.Image, bgColor color.Color, onZoneTapped func(zone tapZone)) *pageArea {
+func newPageArea(left, right *canvas.Image, bgColor color.Color, onZoneTapped func(zone tapZone)) *pageArea {
 	p := &pageArea{
-		image:          image,
+		left:           left,
+		right:          right,
+		seamLine:       canvas.NewRectangle(pageSpreadSeamColor),
 		bg:             canvas.NewRectangle(bgColor),
 		dismissOverlay: canvas.NewRectangle(pageAreaDismissOverlayColor),
 		onZoneTapped:   onZoneTapped,
 	}
+	p.seamLine.Hide()
 	p.dismissOverlay.Hide()
 	p.ExtendBaseWidget(p)
 	return p
 }
 
 func (p *pageArea) CreateRenderer() fyne.WidgetRenderer {
-	return widget.NewSimpleRenderer(container.NewStack(p.bg, p.image, p.dismissOverlay))
+	spread := container.New(pageSpreadLayout{}, p.left, p.right, p.seamLine)
+	return widget.NewSimpleRenderer(container.NewStack(p.bg, spread, p.dismissOverlay))
+}
+
+// pageSpreadLayout lays out pageArea's two page-image slots plus the seam
+// divider line between them: when the second (right) object is visible,
+// left and right each get half the available width, flush against each
+// other with no gap -- an open book, not letterboxed halves -- and the
+// seam line is shown at the midpoint. When right is hidden (single-page
+// mode, or a two-page mode's dangling-single-page spread -- see
+// spread.go), left gets the full width, matching single-page display
+// exactly (including canvas.Image's own centering within it -- see
+// layoutFlushAgainstSeam's doc comment for why the two-page case can't
+// rely on that same default centering).
+type pageSpreadLayout struct{}
+
+func (pageSpreadLayout) MinSize(_ []fyne.CanvasObject) fyne.Size {
+	return fyne.NewSize(0, 0)
+}
+
+func (pageSpreadLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+	left, right, seam := objects[0].(*canvas.Image), objects[1].(*canvas.Image), objects[2].(*canvas.Rectangle)
+	if !right.Visible() {
+		seam.Hide()
+		left.Move(fyne.NewPos(0, 0))
+		left.Resize(size)
+		return
+	}
+	half := size.Width / 2
+	layoutFlushAgainstSeam(left, fyne.NewPos(0, 0), fyne.NewSize(half, size.Height), true)
+	layoutFlushAgainstSeam(right, fyne.NewPos(half, 0), fyne.NewSize(size.Width-half, size.Height), false)
+
+	seam.Show()
+	seam.Move(fyne.NewPos(half, 0))
+	seam.Resize(fyne.NewSize(pageSpreadSeamLineWidth, size.Height))
+}
+
+// layoutFlushAgainstSeam positions img within box (at boxPos) so the two
+// pages of a spread touch with no gap at the seam between them, even
+// when a page's aspect ratio doesn't exactly match half the window's --
+// the common case, since canvas.Image's ImageFillContain sizing always
+// leaves letterbox space on the narrower dimension, and left to its own
+// default centering that space would split evenly on both sides of each
+// image, opening a visible gap right at the seam. Instead, img's own
+// bounding box is shrunk to exactly its contain-fit content size and
+// pushed against the seam-side edge of box (the right edge for the left
+// page, seamSide=true; the left edge for the right page, seamSide=false)
+// -- so any leftover letterbox space lands on the spread's outer edges
+// instead. img.Image being nil (nothing decoded yet) falls back to
+// filling all of box, matching this layout's own pre-fix behavior.
+func layoutFlushAgainstSeam(img *canvas.Image, boxPos fyne.Position, boxSize fyne.Size, seamSide bool) {
+	displaySize := boxSize
+	if img.Image != nil {
+		bounds := img.Image.Bounds()
+		imgW, imgH := float32(bounds.Dx()), float32(bounds.Dy())
+		if imgW > 0 && imgH > 0 {
+			if scaledWidth := imgW * (boxSize.Height / imgH); scaledWidth <= boxSize.Width {
+				displaySize = fyne.NewSize(scaledWidth, boxSize.Height) // height-constrained
+			} else {
+				displaySize = fyne.NewSize(boxSize.Width, imgH*(boxSize.Width/imgW)) // width-constrained
+			}
+		}
+	}
+
+	x := boxPos.X
+	if seamSide {
+		x = boxPos.X + boxSize.Width - displaySize.Width
+	}
+	y := boxPos.Y + (boxSize.Height-displaySize.Height)/2
+	img.Move(fyne.NewPos(x, y))
+	img.Resize(displaySize)
 }
 
 // SetBackgroundColor updates the letterbox background color, applying

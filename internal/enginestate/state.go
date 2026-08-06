@@ -122,15 +122,22 @@ func (s *State) OpenComic(c yacreader.Comic) (image.Image, error) {
 	return sess.CurrentPageImage()
 }
 
-// NextPage/PrevPage/SetCurrentPage/PageCount/CurrentPage delegate to the
-// currently open comic.Session (see OpenComic) -- only ever called by
-// the Reader view while a comic is open, so there is no open-comic guard
-// here, matching Session's own "caller's responsibility" contract.
+// NextPage/PrevPage/SetCurrentPage/PageCount/CurrentPage/PeekPage/MarkRead
+// delegate to the currently open comic.Session (see OpenComic) -- only
+// ever called by the Reader view while a comic is open, so there is no
+// open-comic guard here, matching Session's own "caller's responsibility"
+// contract. PeekPage fetches a page's pixels (a two-page spread's
+// companion page) without moving CurrentPage or touching progress.
+// MarkRead lets the Reader view force the read flag when a spread's
+// visible pages include the comic's true last page but SetCurrentPage's
+// own last-page check didn't fire (see internal/reader's turnToSpread).
 func (s *State) NextPage() (image.Image, error)            { return s.session.NextPage() }
 func (s *State) PrevPage() (image.Image, error)            { return s.session.PrevPage() }
 func (s *State) SetCurrentPage(i int) (image.Image, error) { return s.session.SetCurrentPage(i) }
+func (s *State) PeekPage(i int) (image.Image, error)       { return s.session.PeekPage(i) }
 func (s *State) PageCount() int                            { return s.session.PageCount() }
 func (s *State) CurrentPage() int                          { return s.session.CurrentPage() }
+func (s *State) MarkRead() error                           { return s.session.MarkRead() }
 
 // CloseComic closes the currently open comic (a no-op if none is open),
 // pushing a final checkpoint to library.ydb per Session.Close, and clears

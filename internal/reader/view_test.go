@@ -33,13 +33,16 @@ func testPages(n int) []image.Image {
 }
 
 type fakeEngine struct {
-	pages       []image.Image
-	current     int
-	nextErr     error
-	prevErr     error
-	seekErr     error
-	closeErr    error
-	closeCalled bool
+	pages          []image.Image
+	current        int
+	nextErr        error
+	prevErr        error
+	seekErr        error
+	peekErr        error
+	markReadErr    error
+	closeErr       error
+	closeCalled    bool
+	markReadCalled bool
 }
 
 func (f *fakeEngine) NextPage() (image.Image, error) {
@@ -66,8 +69,21 @@ func (f *fakeEngine) SetCurrentPage(i int) (image.Image, error) {
 	return f.pages[f.current], nil
 }
 
+// PeekPage deliberately does not touch f.current -- mirrors
+// engine/comic.Session.PeekPage's "display only, no navigation" contract.
+func (f *fakeEngine) PeekPage(i int) (image.Image, error) {
+	if f.peekErr != nil {
+		return nil, f.peekErr
+	}
+	return f.pages[i], nil
+}
+
 func (f *fakeEngine) PageCount() int   { return len(f.pages) }
 func (f *fakeEngine) CurrentPage() int { return f.current }
+func (f *fakeEngine) MarkRead() error {
+	f.markReadCalled = true
+	return f.markReadErr
+}
 func (f *fakeEngine) CloseComic() error {
 	f.closeCalled = true
 	return f.closeErr
@@ -82,7 +98,7 @@ func (f *fakeEngine) CloseComic() error {
 // tests that need to control or observe those.
 func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, onBack func()) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, c, firstPage, onBack, false, nil, false, nil, func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, c, firstPage, onBack, false, nil, PageDisplaySingle, nil, func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -91,16 +107,19 @@ func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, c y
 // that exercise the Reading Settings background-color feature.
 func newTestViewWithBackground(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, backgroundWhite bool, onBackgroundColorChanged func(bool)) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, c, firstPage, func() {}, backgroundWhite, onBackgroundColorChanged, false, nil, func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, c, firstPage, func() {}, backgroundWhite, onBackgroundColorChanged, PageDisplaySingle, nil, func(fn func()) { pending <- fn })
 	return v, pending
 }
 
 // newTestViewWithPages is newTestView plus explicit control over the
-// twoPageMode constructor param and its change callback, for tests that
-// exercise the pages-per-screen dropdown.
-func newTestViewWithPages(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, twoPageMode bool, onPagesPerScreenChanged func(bool)) (*View, chan func()) {
+// pageMode constructor param and its change callback, for tests that
+// exercise the pages-per-screen dropdown or two-page-spread rendering.
+// Two-page modes route their initial render through turnToSpread's async
+// worker round trip (see newView), so callers passing a non-single mode
+// must drainOne(t, pending) once before asserting on the initial display.
+func newTestViewWithPages(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, pageMode PageDisplayMode, onPageDisplayModeChanged func(PageDisplayMode)) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, c, firstPage, func() {}, false, nil, twoPageMode, onPagesPerScreenChanged, func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, c, firstPage, func() {}, false, nil, pageMode, onPageDisplayModeChanged, func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -495,14 +514,14 @@ func TestView_ProgressBar_OverlaysWithoutShrinkingPageImage(t *testing.T) {
 
 	v.progressBar.Hide()
 	v.container.Refresh()
-	hiddenHeight := v.pageImage.Size().Height
+	hiddenHeight := v.pageImageLeft.Size().Height
 
 	v.progressBar.Show()
 	v.container.Refresh()
-	shownHeight := v.pageImage.Size().Height
+	shownHeight := v.pageImageLeft.Size().Height
 
 	if shownHeight != hiddenHeight {
-		t.Errorf("pageImage height = %v while progress bar shown, want %v (unchanged from hidden) -- the bar should overlay, not reserve layout space", shownHeight, hiddenHeight)
+		t.Errorf("pageImageLeft height = %v while progress bar shown, want %v (unchanged from hidden) -- the bar should overlay, not reserve layout space", shownHeight, hiddenHeight)
 	}
 }
 
@@ -527,14 +546,14 @@ func TestView_TopBar_OverlaysWithoutShrinkingPageImage(t *testing.T) {
 
 	v.topBar.Hide()
 	v.container.Refresh()
-	hiddenHeight := v.pageImage.Size().Height
+	hiddenHeight := v.pageImageLeft.Size().Height
 
 	v.topBar.Show()
 	v.container.Refresh()
-	shownHeight := v.pageImage.Size().Height
+	shownHeight := v.pageImageLeft.Size().Height
 
 	if shownHeight != hiddenHeight {
-		t.Errorf("pageImage height = %v while top bar shown, want %v (unchanged from hidden) -- the bar should overlay, not reserve layout space", shownHeight, hiddenHeight)
+		t.Errorf("pageImageLeft height = %v while top bar shown, want %v (unchanged from hidden) -- the bar should overlay, not reserve layout space", shownHeight, hiddenHeight)
 	}
 }
 
@@ -669,36 +688,38 @@ func TestView_SetBackgroundWhite_SyncsBackButtonPageColor(t *testing.T) {
 	}
 }
 
-// TestView_TwoPageMode_SeedsDropdownAndInvokesCallback confirms New's
-// twoPageMode param seeds topBar's dropdown to the right option, and
-// that changing the selection reports back through
-// onPagesPerScreenChanged -- the same round trip
+// TestView_PageDisplayMode_SeedsDropdownAndInvokesCallback confirms New's
+// pageMode param seeds topBar's dropdown to the right option, and that
+// changing the selection reports back through onPageDisplayModeChanged --
+// the same round trip
 // TestView_SetBackgroundWhite_UpdatesPageAreaAndCallsCallback covers for
 // the background-color toggle.
-func TestView_TwoPageMode_SeedsDropdownAndInvokesCallback(t *testing.T) {
+func TestView_PageDisplayMode_SeedsDropdownAndInvokesCallback(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{pages: testPages(1), current: 0}
 	worker := engineworker.New()
 	defer worker.Close()
 
 	var called bool
-	var got bool
+	var got PageDisplayMode
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, _ := newTestViewWithPages(win, worker, engine, yacreader.Comic{}, testPage(), true, func(twoPage bool) {
+	v, pending := newTestViewWithPages(win, worker, engine, yacreader.Comic{}, testPage(), PageDisplayTwoPage, func(mode PageDisplayMode) {
 		called = true
-		got = twoPage
+		got = mode
 	})
 	win.SetContent(v.CanvasObject())
+	drainOne(t, pending) // settles the initial turnToSpread triggered by opening in a two-page mode
 
 	if v.topBar.pagesDropdown.Selected != 1 {
-		t.Errorf("topBar.pagesDropdown.Selected = %d, want 1 (twoPageMode=true seeds index 1)", v.topBar.pagesDropdown.Selected)
+		t.Errorf("topBar.pagesDropdown.Selected = %d, want 1 (pageMode=PageDisplayTwoPage seeds index 1)", v.topBar.pagesDropdown.Selected)
 	}
 
 	v.topBar.pagesDropdown.Tapped(&fyne.PointEvent{})
 	v.topBar.pagesDropdown.rows[0].Tapped(&fyne.PointEvent{})
+	drainOne(t, pending) // settles setPageDisplayMode's reflow turnToSpread call
 
-	if !called || got {
-		t.Errorf("onPagesPerScreenChanged called = %v with %v, want true with false", called, got)
+	if !called || got != PageDisplaySingle {
+		t.Errorf("onPageDisplayModeChanged called = %v with %v, want true with PageDisplaySingle", called, got)
 	}
 }
 
@@ -874,5 +895,145 @@ func TestView_KeyEscape_MenusShownAndFullscreen_Precedence(t *testing.T) {
 	drainOne(t, pending)
 	if !backCalled {
 		t.Error("onBack not called after third Escape, want true (back to Library)")
+	}
+}
+
+// TestView_TwoPageMode_NextPrev_JumpFullSpread confirms Next/Prev move a
+// whole spread at a time (not one page) once a two-page mode is active,
+// and that pageArea's right image slot is shown/hidden to match.
+func TestView_TwoPageMode_NextPrev_JumpFullSpread(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(6), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithPages(win, worker, engine, yacreader.Comic{}, testPage(), PageDisplayTwoPage, nil)
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending) // initial turnToSpread from opening in two-page mode
+
+	if !v.pageImageRight.Visible() {
+		t.Fatal("pageImageRight.Visible() = false for the opening spread (0,1), want true")
+	}
+
+	v.nextPage()
+	drainOne(t, pending)
+	if engine.current != 2 {
+		t.Errorf("engine.current = %d after nextPage() from spread (0,1), want 2 (jumped a full spread, not 1)", engine.current)
+	}
+
+	v.prevPage()
+	drainOne(t, pending)
+	if engine.current != 0 {
+		t.Errorf("engine.current = %d after prevPage() back from spread (2,3), want 0", engine.current)
+	}
+}
+
+// TestView_SeekPage_TwoPageMode_SnapsToContainingSpread confirms dragging
+// the slider to a mid-spread index (e.g. the right-hand page of a pair)
+// snaps the persisted current page to that spread's left page, matching
+// the "last page read is always the left-most page on screen" rule.
+func TestView_SeekPage_TwoPageMode_SnapsToContainingSpread(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(6), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithPages(win, worker, engine, yacreader.Comic{}, testPage(), PageDisplayTwoPage, nil)
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending) // initial turnToSpread from opening in two-page mode
+
+	v.seekPage(3) // page index 3 is the right-hand page of spread (2,3)
+	drainOne(t, pending)
+
+	if engine.current != 2 {
+		t.Errorf("engine.current = %d after seekPage(3), want 2 (snapped to the containing spread's left page)", engine.current)
+	}
+	if !v.pageImageRight.Visible() {
+		t.Error("pageImageRight.Visible() = false after seeking into a full spread, want true")
+	}
+}
+
+// TestView_TwoPageCoverMode_FinalFullPair_MarksRead covers the auto-
+// mark-read fallback: cover mode with an odd total page count (5) means
+// the final spread is a normal pair (3,4), not a dangling single page,
+// so engine/comic.Session's own last-page check (which fires only when
+// the persisted current page itself is the last index) can't catch it --
+// turnToSpread's explicit MarkRead() fallback must.
+func TestView_TwoPageCoverMode_FinalFullPair_MarksRead(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(5), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithPages(win, worker, engine, yacreader.Comic{}, testPage(), PageDisplayTwoPageCover, nil)
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending) // initial turnToSpread: page 0 alone (cover)
+
+	if engine.markReadCalled {
+		t.Fatal("MarkRead() called after opening on the cover page, want not yet")
+	}
+
+	v.seekPage(4) // jumps straight into the final spread (3,4)
+	drainOne(t, pending)
+
+	if engine.current != 3 {
+		t.Fatalf("engine.current = %d after seekPage(4), want 3 (left page of the final pair)", engine.current)
+	}
+	if !engine.markReadCalled {
+		t.Error("MarkRead() was not called for a final full-pair spread, want it called (see turnToSpread's fallback)")
+	}
+}
+
+// TestView_SetPageDisplayMode_ReflowsCurrentDisplayImmediately confirms
+// switching the dropdown mid-read redisplays the current page's spread
+// under the new mode right away, without waiting for the next page turn.
+func TestView_SetPageDisplayMode_ReflowsCurrentDisplayImmediately(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(4), current: 1}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+
+	if v.pageImageRight.Visible() {
+		t.Fatal("pageImageRight.Visible() = true in single-page mode, want false")
+	}
+
+	v.setPageDisplayMode(PageDisplayTwoPage)
+	drainOne(t, pending)
+
+	if engine.current != 0 {
+		t.Errorf("engine.current = %d after switching to two-page mode from page 1, want 0 (left page of spread (0,1))", engine.current)
+	}
+	if !v.pageImageRight.Visible() {
+		t.Error("pageImageRight.Visible() = false after switching to two-page mode, want true (spread (0,1) has a right page)")
+	}
+}
+
+// TestView_NextPage_AtLastPage_IsNoOp confirms Next at the comic's last
+// page no longer round-trips to the Engine for an out-of-range error
+// (which used to surface as an error dialog) -- it's a silent no-op.
+func TestView_NextPage_AtLastPage_IsNoOp(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 2}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+
+	v.nextPage()
+
+	if v.busy {
+		t.Error("busy = true after nextPage() at the last page, want false (no worker call was submitted)")
+	}
+	if engine.current != 2 {
+		t.Errorf("engine.current = %d after nextPage() at the last page, want unchanged 2", engine.current)
 	}
 }

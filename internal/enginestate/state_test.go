@@ -219,6 +219,49 @@ func TestOpenComic_ThenNextPrev(t *testing.T) {
 	}
 }
 
+func TestOpenComic_ThenPeekPage_DoesNotMoveCurrentPage(t *testing.T) {
+	dir := newTestLibrary(t)
+	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	comics, _ := s.ComicsInFolder(2)
+	if _, err := s.OpenComic(comics[0]); err != nil {
+		t.Fatalf("OpenComic() error = %v", err)
+	}
+
+	img, err := s.PeekPage(1)
+	if err != nil {
+		t.Fatalf("PeekPage(1) error = %v", err)
+	}
+	if img == nil {
+		t.Error("PeekPage(1) returned no decoded page data")
+	}
+	if s.CurrentPage() != 0 {
+		t.Errorf("CurrentPage() = %d after PeekPage(1), want 0 (unchanged)", s.CurrentPage())
+	}
+}
+
+func TestOpenComic_ThenMarkRead(t *testing.T) {
+	dir := newTestLibrary(t)
+	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	comics, _ := s.ComicsInFolder(2)
+	if _, err := s.OpenComic(comics[0]); err != nil {
+		t.Fatalf("OpenComic() error = %v", err)
+	}
+
+	if err := s.MarkRead(); err != nil {
+		t.Fatalf("MarkRead() error = %v", err)
+	}
+}
+
 func TestOpenComic_AlreadyOpen_ReturnsError(t *testing.T) {
 	dir := newTestLibrary(t)
 	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))

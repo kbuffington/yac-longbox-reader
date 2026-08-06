@@ -48,12 +48,18 @@ type LibraryConfig struct {
 // means black, true means white -- chosen specifically so the "default
 // to black" requirement falls out of Go's ordinary zero value, unlike
 // HideFileExtensions above, with no first-run special-casing needed.
-// ReaderTwoPageMode is the reading top bar's "1 page"/"2 pages" dropdown
-// (see internal/reader's dropdown.go/topbar.go): false (the zero value)
-// means "1 page", true means "2 pages" -- same zero-value-falls-out
-// reasoning as ReaderBackgroundWhite. Selecting "2 pages" only persists
-// the preference today; nothing reads it back to actually change page
-// layout yet (see docs/superpowers/specs/2026-08-06-reader-dropdown-widget-design.md).
+// ReaderPageDisplayMode is the reading top bar's pages-per-screen dropdown
+// (see internal/reader's dropdown.go/topbar.go/spread.go): 0 (the zero
+// value) means single-page, 1 means two-page, 2 means two-page-with-cover
+// -- same zero-value-falls-out reasoning as ReaderBackgroundWhite, mirrored
+// by internal/reader.PageDisplayMode's own constants at the package
+// boundary (see cmd/longbox-reader/main.go, which casts between the two --
+// this package deliberately stores a plain int rather than importing
+// internal/reader's type, to keep this a leaf package). Replaces an older
+// build's bool-shaped "readerTwoPageMode" key with no migration, same
+// deliberate no-migration precedent as Load's old flat "libraryDir" field:
+// an existing "2 pages" selection silently resets to "1 page" once after
+// upgrading (see docs/superpowers/specs/2026-08-06-reader-two-page-spread-design.md).
 type Config struct {
 	Libraries                []LibraryConfig `json:"libraries"`
 	WindowWidth              int             `json:"windowWidth,omitempty"`
@@ -63,7 +69,7 @@ type Config struct {
 	HideDuplicateSeriesNames bool            `json:"hideDuplicateSeriesNames,omitempty"`
 	HideFileExtensions       bool            `json:"hideFileExtensions,omitempty"`
 	ReaderBackgroundWhite    bool            `json:"readerBackgroundWhite,omitempty"`
-	ReaderTwoPageMode        bool            `json:"readerTwoPageMode,omitempty"`
+	ReaderPageDisplayMode    int             `json:"readerPageDisplayMode,omitempty"`
 }
 
 // Path returns this app's config file path in the OS user-config

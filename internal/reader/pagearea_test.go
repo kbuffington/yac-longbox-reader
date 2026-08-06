@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"image"
 	"image/color"
 	"testing"
 
@@ -11,8 +12,9 @@ import (
 
 func TestPageArea_TapLeftZone_InvokesOnZoneTappedWithLeft(t *testing.T) {
 	var got []tapZone
-	img := canvas.NewImageFromResource(nil)
-	p := newPageArea(img, color.Black, func(zone tapZone) { got = append(got, zone) })
+	left := canvas.NewImageFromResource(nil)
+	right := canvas.NewImageFromResource(nil)
+	p := newPageArea(left, right, color.Black, func(zone tapZone) { got = append(got, zone) })
 	w := test.NewTempWindow(t, p)
 	w.Resize(fyne.NewSize(300, 100))
 	p.Resize(fyne.NewSize(300, 100))
@@ -26,8 +28,9 @@ func TestPageArea_TapLeftZone_InvokesOnZoneTappedWithLeft(t *testing.T) {
 
 func TestPageArea_TapCenterZone_InvokesOnZoneTappedWithCenter(t *testing.T) {
 	var got []tapZone
-	img := canvas.NewImageFromResource(nil)
-	p := newPageArea(img, color.Black, func(zone tapZone) { got = append(got, zone) })
+	left := canvas.NewImageFromResource(nil)
+	right := canvas.NewImageFromResource(nil)
+	p := newPageArea(left, right, color.Black, func(zone tapZone) { got = append(got, zone) })
 	w := test.NewTempWindow(t, p)
 	w.Resize(fyne.NewSize(300, 100))
 	p.Resize(fyne.NewSize(300, 100))
@@ -41,8 +44,9 @@ func TestPageArea_TapCenterZone_InvokesOnZoneTappedWithCenter(t *testing.T) {
 
 func TestPageArea_TapRightZone_InvokesOnZoneTappedWithRight(t *testing.T) {
 	var got []tapZone
-	img := canvas.NewImageFromResource(nil)
-	p := newPageArea(img, color.Black, func(zone tapZone) { got = append(got, zone) })
+	left := canvas.NewImageFromResource(nil)
+	right := canvas.NewImageFromResource(nil)
+	p := newPageArea(left, right, color.Black, func(zone tapZone) { got = append(got, zone) })
 	w := test.NewTempWindow(t, p)
 	w.Resize(fyne.NewSize(300, 100))
 	p.Resize(fyne.NewSize(300, 100))
@@ -59,8 +63,9 @@ func TestPageArea_TapRightZone_InvokesOnZoneTappedWithRight(t *testing.T) {
 // -- the Reading Settings "Background color" toggle's initial state (see
 // readingsettings.go).
 func TestPageArea_InitialBackgroundColor(t *testing.T) {
-	img := canvas.NewImageFromResource(nil)
-	p := newPageArea(img, color.Black, func(tapZone) {})
+	left := canvas.NewImageFromResource(nil)
+	right := canvas.NewImageFromResource(nil)
+	p := newPageArea(left, right, color.Black, func(tapZone) {})
 
 	if p.bg.FillColor != color.Black {
 		t.Errorf("bg.FillColor = %v, want %v", p.bg.FillColor, color.Black)
@@ -73,8 +78,9 @@ func TestPageArea_InitialBackgroundColor(t *testing.T) {
 // SetBackgroundColor must actually change the rendered rectangle, not
 // just be accepted.
 func TestPageArea_SetBackgroundColor_UpdatesRectangle(t *testing.T) {
-	img := canvas.NewImageFromResource(nil)
-	p := newPageArea(img, color.Black, func(tapZone) {})
+	left := canvas.NewImageFromResource(nil)
+	right := canvas.NewImageFromResource(nil)
+	p := newPageArea(left, right, color.Black, func(tapZone) {})
 
 	p.SetBackgroundColor(color.White)
 
@@ -88,8 +94,9 @@ func TestPageArea_SetBackgroundColor_UpdatesRectangle(t *testing.T) {
 // isolation -- View.showBars/hideBars are what actually drive it in
 // practice (see view_test.go).
 func TestPageArea_DismissOverlay_StartsHiddenAndTogglesWithSetOverlayVisible(t *testing.T) {
-	img := canvas.NewImageFromResource(nil)
-	p := newPageArea(img, color.Black, func(tapZone) {})
+	left := canvas.NewImageFromResource(nil)
+	right := canvas.NewImageFromResource(nil)
+	p := newPageArea(left, right, color.Black, func(tapZone) {})
 
 	if p.dismissOverlay.Visible() {
 		t.Error("dismissOverlay.Visible() = true at construction, want false")
@@ -103,5 +110,145 @@ func TestPageArea_DismissOverlay_StartsHiddenAndTogglesWithSetOverlayVisible(t *
 	p.SetOverlayVisible(false)
 	if p.dismissOverlay.Visible() {
 		t.Error("dismissOverlay.Visible() = true after SetOverlayVisible(false), want false")
+	}
+}
+
+// TestPageArea_Layout_RightHidden_LeftFillsFullWidth covers single-page
+// display (and a two-page mode's dangling-single-page spread): with right
+// hidden, left must fill the whole pageArea, matching today's single-image
+// layout exactly.
+func TestPageArea_Layout_RightHidden_LeftFillsFullWidth(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	right := canvas.NewImageFromResource(nil)
+	right.Hide()
+	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	w := test.NewTempWindow(t, p)
+	w.Resize(fyne.NewSize(300, 100))
+	p.Resize(fyne.NewSize(300, 100))
+
+	if got := left.Size(); got != fyne.NewSize(300, 100) {
+		t.Errorf("left.Size() = %v, want (300, 100)", got)
+	}
+	if got := left.Position(); got != (fyne.Position{}) {
+		t.Errorf("left.Position() = %v, want (0, 0)", got)
+	}
+}
+
+// TestPageArea_Layout_RightVisible_SplitsWidthEvenly covers a two-page
+// spread: left and right each get half the width, flush against each
+// other (no gap).
+func TestPageArea_Layout_RightVisible_SplitsWidthEvenly(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	right := canvas.NewImageFromResource(nil)
+	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	w := test.NewTempWindow(t, p)
+	w.Resize(fyne.NewSize(300, 100))
+	p.Resize(fyne.NewSize(300, 100))
+
+	if got := left.Size(); got != fyne.NewSize(150, 100) {
+		t.Errorf("left.Size() = %v, want (150, 100)", got)
+	}
+	if got := left.Position(); got != (fyne.Position{}) {
+		t.Errorf("left.Position() = %v, want (0, 0)", got)
+	}
+	if got := right.Size(); got != fyne.NewSize(150, 100) {
+		t.Errorf("right.Size() = %v, want (150, 100)", got)
+	}
+	if got := right.Position(); got != (fyne.NewPos(150, 0)) {
+		t.Errorf("right.Position() = %v, want (150, 0)", got)
+	}
+}
+
+// TestPageArea_Layout_RightVisible_LetterboxedImages_FlushAtSeam covers a
+// real comic page's aspect ratio not matching its half of the window: a
+// tall, narrow image (100x1000) contained within a 150x100 half is
+// height-constrained, so canvas.Image's own ImageFillContain scales it
+// down to 10x100 and, left to its default centering, would leave a
+// letterbox gap on both sides -- including right at the seam between the
+// two pages. pageSpreadLayout must instead push each image's own bounding
+// box flush against the seam, so any leftover letterbox space lands on
+// the spread's outer edges, and the two pages touch with no gap between
+// them.
+func TestPageArea_Layout_RightVisible_LetterboxedImages_FlushAtSeam(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	left.Image = image.NewRGBA(image.Rect(0, 0, 100, 1000))
+	right := canvas.NewImageFromResource(nil)
+	right.Image = image.NewRGBA(image.Rect(0, 0, 100, 1000))
+	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	w := test.NewTempWindow(t, p)
+	w.Resize(fyne.NewSize(300, 100))
+	p.Resize(fyne.NewSize(300, 100))
+
+	// height-constrained contain-fit: scale = 100/1000 = 0.1, so the
+	// displayed content is 10x100, not the full 150x100 half.
+	wantSize := fyne.NewSize(10, 100)
+	if got := left.Size(); got != wantSize {
+		t.Fatalf("left.Size() = %v, want %v (contain-fit content size, not the full half)", got, wantSize)
+	}
+	if got := right.Size(); got != wantSize {
+		t.Fatalf("right.Size() = %v, want %v", got, wantSize)
+	}
+
+	if got := left.Position().X; got != 140 {
+		t.Errorf("left.Position().X = %v, want 140 (150 half width - 10 content width: flush against the seam)", got)
+	}
+	if got := right.Position().X; got != 150 {
+		t.Errorf("right.Position().X = %v, want 150 (flush against the seam)", got)
+	}
+
+	if gap := right.Position().X - (left.Position().X + left.Size().Width); gap != 0 {
+		t.Errorf("gap between left and right pages = %v, want 0 (flush, no space in between)", gap)
+	}
+}
+
+// TestPageArea_SeamLine_HiddenAtConstruction confirms the seam divider
+// line doesn't flash visible before any layout has run -- same defensive
+// reasoning as dismissOverlay's own construction-time Hide().
+func TestPageArea_SeamLine_HiddenAtConstruction(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	right := canvas.NewImageFromResource(nil)
+	p := newPageArea(left, right, color.Black, func(tapZone) {})
+
+	if p.seamLine.Visible() {
+		t.Error("seamLine.Visible() = true at construction, want false")
+	}
+}
+
+// TestPageArea_Layout_RightHidden_SeamLineHidden covers single-page
+// display (and a two-page mode's dangling-single-page spread): with only
+// one page shown, there's no seam to mark.
+func TestPageArea_Layout_RightHidden_SeamLineHidden(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	right := canvas.NewImageFromResource(nil)
+	right.Hide()
+	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	w := test.NewTempWindow(t, p)
+	w.Resize(fyne.NewSize(300, 100))
+	p.Resize(fyne.NewSize(300, 100))
+
+	if p.seamLine.Visible() {
+		t.Error("seamLine.Visible() = true with right hidden, want false")
+	}
+}
+
+// TestPageArea_Layout_RightVisible_SeamLineDrawnAtSeam covers the visible
+// divider between two spread pages: a thin line shown exactly at the
+// seam (x=half), spanning the full height.
+func TestPageArea_Layout_RightVisible_SeamLineDrawnAtSeam(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	right := canvas.NewImageFromResource(nil)
+	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	w := test.NewTempWindow(t, p)
+	w.Resize(fyne.NewSize(300, 100))
+	p.Resize(fyne.NewSize(300, 100))
+
+	if !p.seamLine.Visible() {
+		t.Fatal("seamLine.Visible() = false with right visible, want true")
+	}
+	if got := p.seamLine.Position().X; got != 150 {
+		t.Errorf("seamLine.Position().X = %v, want 150 (at the seam)", got)
+	}
+	if got := p.seamLine.Size().Height; got != 100 {
+		t.Errorf("seamLine.Size().Height = %v, want 100 (full height)", got)
 	}
 }

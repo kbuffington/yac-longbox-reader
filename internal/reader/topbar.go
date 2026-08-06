@@ -12,12 +12,9 @@ import (
 )
 
 // dropdownPagesPerScreenOptions is the pages-per-screen selector's fixed
-// option list. Selecting either option only updates this control's own
-// label and the persisted preference (see View.setTwoPageMode) --
-// actually laying out two pages side by side is tracked separately (see
-// the Fyne UI design doc's "Two-page spread reading mode"
-// future-extensibility item).
-var dropdownPagesPerScreenOptions = []string{"1 page", "2 pages"}
+// option list -- order matches PageDisplayMode's constants (see spread.go),
+// so a selected index converts directly to a mode with no separate lookup.
+var dropdownPagesPerScreenOptions = []string{"1 page", "2 pages", "2 pages, first is cover"}
 
 // topBar is the Reader's top-of-screen overlay: a fixed black bar with
 // the comic title, a pages-per-screen dropdown, and a settings cog on
@@ -46,17 +43,13 @@ type topBar struct {
 }
 
 // newTopBar builds a topBar showing title, seeded with the
-// pages-per-screen dropdown's initial selection (twoPageMode: false =
-// "1 page", true = "2 pages") and wired to onPagesChanged/onSettings.
-func newTopBar(title string, twoPageMode bool, onSettings func(), onPagesChanged func(twoPage bool)) *topBar {
+// pages-per-screen dropdown's initial selection (mode) and wired to
+// onPagesChanged/onSettings.
+func newTopBar(title string, mode PageDisplayMode, onSettings func(), onPagesChanged func(mode PageDisplayMode)) *topBar {
 	t := &topBar{}
 
-	initial := 0
-	if twoPageMode {
-		initial = 1
-	}
-	t.pagesDropdown = newDropdown(dropdownPagesPerScreenOptions, initial, color.Black, true, func(i int) {
-		onPagesChanged(i == 1)
+	t.pagesDropdown = newDropdown(dropdownPagesPerScreenOptions, int(mode), color.Black, true, func(i int) {
+		onPagesChanged(PageDisplayMode(i))
 	})
 	t.settingsBtn = newSettingsButton(onSettings)
 	t.titleLabel = widget.NewLabel(title)

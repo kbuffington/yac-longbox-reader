@@ -186,6 +186,63 @@ func TestSession_SetCurrentPage_OutOfRange(t *testing.T) {
 	}
 }
 
+// TestSession_PeekPage_DoesNotChangeCurrentOrProgress covers the whole
+// point of PeekPage over SetCurrentPage: fetching a page's pixels for
+// display (e.g. a two-page spread's companion page) must not move the
+// session's current page or touch persisted progress.
+func TestSession_PeekPage_DoesNotChangeCurrentOrProgress(t *testing.T) {
+	store := newTestStore(t)
+	s, err := Open("../archive/testdata/sample.cbz", "peekpage-hash", 0, false, store, nil)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	img, err := s.PeekPage(3)
+	if err != nil {
+		t.Fatalf("PeekPage(3) error = %v", err)
+	}
+	if img == nil || img.Bounds().Empty() {
+		t.Error("PeekPage(3) returned no decoded page data")
+	}
+	if s.CurrentPage() != 0 {
+		t.Errorf("CurrentPage() = %d after PeekPage(3), want 0 (unchanged)", s.CurrentPage())
+	}
+
+	// Open() already seeds a progress record via AdoptIfNotPending before
+	// any navigation (see TestSession_ImportsYACReaderProgressOnFirstOpen)
+	// -- PeekPage must leave its CurrentPage value untouched, not move it
+	// to the peeked page.
+	rec, ok, err := store.Get("peekpage-hash")
+	if err != nil || !ok {
+		t.Fatalf("store.Get() = %+v, %v, %v", rec, ok, err)
+	}
+	if rec.CurrentPage != 0 {
+		t.Errorf("progress CurrentPage = %d after PeekPage(3), want 0 (unchanged)", rec.CurrentPage)
+	}
+}
+
+func TestSession_PeekPage_OutOfRange(t *testing.T) {
+	store := newTestStore(t)
+	s, err := Open("../archive/testdata/sample.cbz", "peekpage-range-hash", 0, false, store, nil)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	if _, err := s.PeekPage(-1); err == nil {
+		t.Error("PeekPage(-1) error = nil, want non-nil")
+	} else if !strings.Contains(err.Error(), "range") {
+		t.Errorf("PeekPage(-1) error = %q, want it to mention the valid range", err.Error())
+	}
+
+	if _, err := s.PeekPage(s.PageCount()); err == nil {
+		t.Error("PeekPage(PageCount()) error = nil, want non-nil")
+	} else if !strings.Contains(err.Error(), "range") {
+		t.Errorf("PeekPage(PageCount()) error = %q, want it to mention the valid range", err.Error())
+	}
+}
+
 // TestOpen_ZeroRecognizedPages builds a tiny .cbz containing only a
 // non-image entry (so isImageName filters out every page) and confirms
 // Open rejects it with a clear error rather than returning a Session

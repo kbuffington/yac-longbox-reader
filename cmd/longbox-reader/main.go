@@ -133,7 +133,7 @@ func (a *application) onOpenComic(c yacreader.Comic) {
 				dialog.ShowError(err, a.win)
 				return
 			}
-			view := reader.New(a.win, a.worker, a.state, c, result.(image.Image), a.backToLibrary, a.cfg.ReaderBackgroundWhite, a.onReaderBackgroundColorChanged, a.cfg.ReaderTwoPageMode, a.onReaderPagesPerScreenChanged)
+			view := reader.New(a.win, a.worker, a.state, c, result.(image.Image), a.backToLibrary, a.cfg.ReaderBackgroundWhite, a.onReaderBackgroundColorChanged, reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode), a.onReaderPageDisplayModeChanged)
 			a.win.SetContent(view.CanvasObject())
 		})
 	})
@@ -150,15 +150,12 @@ func (a *application) onReaderBackgroundColorChanged(white bool) {
 	}
 }
 
-// onReaderPagesPerScreenChanged persists the pages-per-screen dropdown's
-// selection (see internal/reader.View's onPagesPerScreenChanged param) --
-// called immediately as the dropdown selection changes, matching
-// onReaderBackgroundColorChanged's apply-immediately behavior. The
-// preference isn't read back anywhere yet (two-page layout isn't
-// implemented), but persisting it now means it's already durable once
-// that lands.
-func (a *application) onReaderPagesPerScreenChanged(twoPage bool) {
-	a.cfg.ReaderTwoPageMode = twoPage
+// onReaderPageDisplayModeChanged persists the pages-per-screen dropdown's
+// selection (see internal/reader.View's onPageDisplayModeChanged param)
+// -- called immediately as the dropdown selection changes, matching
+// onReaderBackgroundColorChanged's apply-immediately behavior.
+func (a *application) onReaderPageDisplayModeChanged(mode reader.PageDisplayMode) {
+	a.cfg.ReaderPageDisplayMode = int(mode)
 	if err := config.Save(a.configPath, a.cfg); err != nil {
 		dialog.ShowError(err, a.win)
 	}
