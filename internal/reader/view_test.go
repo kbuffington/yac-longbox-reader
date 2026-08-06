@@ -82,7 +82,7 @@ func (f *fakeEngine) CloseComic() error {
 // tests that need to control or observe those.
 func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, onBack func()) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, c, firstPage, onBack, false, nil, func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, c, firstPage, onBack, false, nil, false, nil, func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -91,7 +91,16 @@ func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, c y
 // that exercise the Reading Settings background-color feature.
 func newTestViewWithBackground(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, backgroundWhite bool, onBackgroundColorChanged func(bool)) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, c, firstPage, func() {}, backgroundWhite, onBackgroundColorChanged, func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, c, firstPage, func() {}, backgroundWhite, onBackgroundColorChanged, false, nil, func(fn func()) { pending <- fn })
+	return v, pending
+}
+
+// newTestViewWithPages is newTestView plus explicit control over the
+// twoPageMode constructor param and its change callback, for tests that
+// exercise the pages-per-screen dropdown.
+func newTestViewWithPages(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, twoPageMode bool, onPagesPerScreenChanged func(bool)) (*View, chan func()) {
+	pending := make(chan func(), 8)
+	v := newView(win, worker, state, c, firstPage, func() {}, false, nil, twoPageMode, onPagesPerScreenChanged, func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -676,5 +685,38 @@ func TestView_SetBackgroundWhite_SyncsBackButtonPageColor(t *testing.T) {
 
 	if v.backButton.bg.FillColor != color.White {
 		t.Errorf("backButton.bg.FillColor = %v, want white after setBackgroundWhite(true) while bars hidden", v.backButton.bg.FillColor)
+	}
+}
+
+// TestView_TwoPageMode_SeedsDropdownAndInvokesCallback confirms New's
+// twoPageMode param seeds topBar's dropdown to the right option, and
+// that changing the selection reports back through
+// onPagesPerScreenChanged -- the same round trip
+// TestView_SetBackgroundWhite_UpdatesPageAreaAndCallsCallback covers for
+// the background-color toggle.
+func TestView_TwoPageMode_SeedsDropdownAndInvokesCallback(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	var called bool
+	var got bool
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithPages(win, worker, engine, yacreader.Comic{}, testPage(), true, func(twoPage bool) {
+		called = true
+		got = twoPage
+	})
+	win.SetContent(v.CanvasObject())
+
+	if v.topBar.pagesDropdown.Selected != 1 {
+		t.Errorf("topBar.pagesDropdown.Selected = %d, want 1 (twoPageMode=true seeds index 1)", v.topBar.pagesDropdown.Selected)
+	}
+
+	v.topBar.pagesDropdown.Tapped(&fyne.PointEvent{})
+	v.topBar.pagesDropdown.rows[0].Tapped(&fyne.PointEvent{})
+
+	if !called || got {
+		t.Errorf("onPagesPerScreenChanged called = %v with %v, want true with false", called, got)
 	}
 }

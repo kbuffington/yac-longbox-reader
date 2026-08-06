@@ -67,6 +67,12 @@ type View struct {
 	// -- see setBackgroundWhite.
 	onBackgroundColorChanged func(white bool)
 
+	// onPagesPerScreenChanged reports a pages-per-screen dropdown
+	// selection to the caller (cmd/longbox-reader persists it to
+	// config.json) -- see setTwoPageMode. Doesn't affect rendering yet;
+	// see setTwoPageMode's own doc comment.
+	onPagesPerScreenChanged func(twoPage bool)
+
 	busy bool // true while a page-turn/close request is in flight
 
 	topBar        *topBar
@@ -79,6 +85,7 @@ type View struct {
 	container     *fyne.Container
 
 	backgroundWhite bool
+	twoPageMode     bool
 }
 
 // New builds a Reader view already showing firstPage (the comic's
@@ -91,14 +98,14 @@ type View struct {
 // onBackgroundColorChanged is called with the new value whenever the
 // Reading Settings dialog's toggle changes it, so the caller can persist
 // it.
-func New(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool)) *View {
-	return newView(win, worker, state, c, firstPage, onBack, backgroundWhite, onBackgroundColorChanged, fyne.Do)
+func New(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), twoPageMode bool, onPagesPerScreenChanged func(twoPage bool)) *View {
+	return newView(win, worker, state, c, firstPage, onBack, backgroundWhite, onBackgroundColorChanged, twoPageMode, onPagesPerScreenChanged, fyne.Do)
 }
 
 // newView is New's real constructor, taking dispatch explicitly so tests
 // can install their channel-based dispatch -- same reasoning as
 // internal/library's newView.
-func newView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), dispatch func(func())) *View {
+func newView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), twoPageMode bool, onPagesPerScreenChanged func(twoPage bool), dispatch func(func())) *View {
 	v := &View{
 		worker:                   worker,
 		state:                    state,
@@ -107,9 +114,11 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacre
 		onBack:                   onBack,
 		onBackgroundColorChanged: onBackgroundColorChanged,
 		backgroundWhite:          backgroundWhite,
+		onPagesPerScreenChanged:  onPagesPerScreenChanged,
+		twoPageMode:              twoPageMode,
 	}
 
-	v.topBar = newTopBar(comicTitle(c), v.openReadingSettings)
+	v.topBar = newTopBar(comicTitle(c), v.twoPageMode, v.openReadingSettings, v.setTwoPageMode)
 	v.progressBar = newProgressBar(state.PageCount(), v.seekPage)
 	v.backButton = newBackButton(backgroundWhite, v.back)
 
@@ -282,6 +291,21 @@ func (v *View) setBackgroundWhite(white bool) {
 	v.backButton.SetPageBackgroundWhite(white)
 	if v.onBackgroundColorChanged != nil {
 		v.onBackgroundColorChanged(white)
+	}
+}
+
+// setTwoPageMode records the pages-per-screen dropdown's selection and
+// reports it to the caller (cmd/longbox-reader persists it to
+// config.json) via onPagesPerScreenChanged -- unlike setBackgroundWhite,
+// it doesn't touch pageArea or any rendering path: two-page layout isn't
+// implemented yet (see the design doc's Non-goals), so this only
+// persists the preference for a future reader that does honor it. The
+// dropdown already updates its own button label internally when tapped,
+// so there's nothing to push back to topBar here.
+func (v *View) setTwoPageMode(twoPage bool) {
+	v.twoPageMode = twoPage
+	if v.onPagesPerScreenChanged != nil {
+		v.onPagesPerScreenChanged(twoPage)
 	}
 }
 
