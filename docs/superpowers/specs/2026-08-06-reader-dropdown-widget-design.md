@@ -68,7 +68,10 @@ func newDropdown(options []string, selected int, bg color.Color, showCaret bool,
 - **Row highlight**: "subtle fill" (per visual review) for the persistently-selected row.
   The row currently under the mouse cursor *or* keyboard highlight gets its own hover
   fill, visually distinct from the selected-row fill, so a user can tell "what's selected"
-  apart from "what I'm about to pick."
+  apart from "what I'm about to pick." When a row is both selected and hovered/highlighted
+  at once (true at open time, since `highlighted` starts equal to `Selected`), the hover
+  fill takes precedence — it's the more immediate, transient signal — rather than
+  stacking both fills.
 
 ### Keyboard focus contract
 
@@ -131,6 +134,9 @@ plumbing exactly — same shape, one more field/param at each layer:
 - **`internal/config/config.go`**: add `ReaderTwoPageMode bool` (`json:"readerTwoPageMode,omitempty"`).
   Zero value `false` = 1 page, so "default to single-page" falls out of Go's zero value
   the same way `ReaderBackgroundWhite`'s doc comment describes for background color.
+  Extend `Config`'s existing per-field doc comment (which currently narrates each field's
+  zero-value reasoning individually, including `ReaderBackgroundWhite`'s) with the same
+  treatment for this field, rather than leaving it undocumented there.
 - **`internal/reader/topbar.go`**: `topBar` gains a `pagesDropdown *dropdown` field.
   `newTopBar` gains `twoPageMode bool, onPagesChanged func(twoPage bool)` params, builds
   `newDropdown([]string{"1 page", "2 pages"}, initialIndex, color.Black, true, func(i int) { onPagesChanged(i == 1) })`,
@@ -144,6 +150,8 @@ plumbing exactly — same shape, one more field/param at each layer:
   `v.twoPageMode` and invokes the callback — it does not touch `pageArea` or any
   rendering path, since two-page layout isn't implemented. The dropdown already updates
   its own button label internally when tapped; `View` doesn't push anything back to it.
+  `newView`'s `newTopBar(...)` call passes `v.setTwoPageMode` as the new `onPagesChanged`
+  argument, the same way it already passes `v.openReadingSettings` as `onSettings`.
 - **`cmd/longbox-reader/main.go`**: the `reader.New(...)` call gains
   `a.cfg.ReaderTwoPageMode` and a new `a.onReaderPagesPerScreenChanged` method — a direct
   copy of `onReaderBackgroundColorChanged`'s shape, persisting via `config.Save`.
@@ -166,6 +174,12 @@ assertions — no golden-image rendering tests exist anywhere in this codebase):
   `Selected`.
 - Button `MinSize` is identical whether `Selected` is index 0 or index 1 (fixed-width
   contract).
+
+`topbar_test.go`'s two existing tests (`TestNewTopBar_SetsTitle`,
+`TestTopBar_SettingsButton_InvokesOnSettings`) call `newTopBar(title, onSettings)` with
+the current 2-arg signature — both need updating to the new 4-arg signature (adding
+`twoPageMode`/`onPagesChanged`) alongside the new cases below, or the package won't
+compile.
 
 Plus:
 
