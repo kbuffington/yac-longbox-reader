@@ -11,7 +11,7 @@ func TestShowReadingSettings_SeedsToggleFromCurrentValue(t *testing.T) {
 	_ = test.NewApp()
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 
-	d := showReadingSettings(win, true, func(bool) {})
+	d := showReadingSettings(win, true, func(bool) {}, false, func(bool) {})
 
 	if !d.toggle.Toggled {
 		t.Error("toggle.Toggled = false, want true (seeded from backgroundWhite=true)")
@@ -27,11 +27,55 @@ func TestShowReadingSettings_ToggleChange_AppliesImmediately(t *testing.T) {
 
 	var called bool
 	var got bool
-	d := showReadingSettings(win, false, func(white bool) { called = true; got = white })
+	d := showReadingSettings(win, false, func(white bool) { called = true; got = white }, false, func(bool) {})
 
 	test.Tap(d.toggle)
 
 	if !called || !got {
 		t.Errorf("onChanged called = %v with %v, want true with true", called, got)
+	}
+}
+
+func TestShowReadingSettings_SeedsAutoDetectCheckFromCurrentValue(t *testing.T) {
+	_ = test.NewApp()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+
+	d := showReadingSettings(win, false, func(bool) {}, true, func(bool) {})
+
+	if !d.autoDetectCheck.Checked {
+		t.Error("autoDetectCheck.Checked = false, want true (seeded from autoDetectSpreads=true)")
+	}
+}
+
+// TestShowReadingSettings_SeedingAutoDetectCheck_DoesNotFireOnChanged
+// guards a real Fyne footgun: widget.Check.SetChecked fires OnChanged as
+// a side effect whenever the new value differs from the current one --
+// seeding must set the Checked field directly (see toggleSwitch's own
+// construction-time seeding for precedent), not call SetChecked, or
+// every dialog open would spuriously re-persist the setting.
+func TestShowReadingSettings_SeedingAutoDetectCheck_DoesNotFireOnChanged(t *testing.T) {
+	_ = test.NewApp()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+
+	var called bool
+	showReadingSettings(win, false, func(bool) {}, true, func(bool) { called = true })
+
+	if called {
+		t.Error("onAutoDetectChanged was called during construction/seeding, want it to only fire on real user interaction")
+	}
+}
+
+func TestShowReadingSettings_AutoDetectCheckChange_AppliesImmediately(t *testing.T) {
+	_ = test.NewApp()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+
+	var called bool
+	var got bool
+	d := showReadingSettings(win, false, func(bool) {}, false, func(auto bool) { called = true; got = auto })
+
+	test.Tap(d.autoDetectCheck)
+
+	if !called || !got {
+		t.Errorf("onAutoDetectChanged called = %v with %v, want true with true", called, got)
 	}
 }

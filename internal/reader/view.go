@@ -393,10 +393,10 @@ func (v *View) pageAreaTapped(zone tapZone) {
 
 // openReadingSettings shows the Reading Settings dialog (the settings
 // cog's only action -- see topbar.go), seeded with the current
-// background-color state and wired to apply changes immediately via
-// setBackgroundWhite.
+// background-color/auto-detect state and wired to apply changes
+// immediately via setBackgroundWhite/setSpreadAutoDetect.
 func (v *View) openReadingSettings() {
-	showReadingSettings(v.win, v.backgroundWhite, v.setBackgroundWhite)
+	showReadingSettings(v.win, v.backgroundWhite, v.setBackgroundWhite, v.autoDetectSpreads, v.setSpreadAutoDetect)
 }
 
 // setBackgroundWhite applies a Reading Settings background-color change
