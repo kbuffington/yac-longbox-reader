@@ -252,3 +252,104 @@ func TestPageArea_Layout_RightVisible_SeamLineDrawnAtSeam(t *testing.T) {
 		t.Errorf("seamLine.Size().Height = %v, want 100 (full height)", got)
 	}
 }
+
+// TestPageArea_ShowMoreIndicator_TogglesIconVisibility covers the
+// indicator's own show/hide lifecycle in isolation -- View.showSpread is
+// what actually drives it in practice (see view_test.go).
+func TestPageArea_ShowMoreIndicator_TogglesIconVisibility(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	right := canvas.NewImageFromResource(nil)
+	p := newPageArea(left, right, color.Black, func(tapZone) {})
+
+	if p.moreIcon.Visible() {
+		t.Error("moreIcon.Visible() = true at construction, want false")
+	}
+
+	p.ShowMoreIndicator(true)
+	if !p.moreIcon.Visible() {
+		t.Error("moreIcon.Visible() = false after ShowMoreIndicator(true), want true")
+	}
+
+	p.ShowMoreIndicator(false)
+	if p.moreIcon.Visible() {
+		t.Error("moreIcon.Visible() = true after ShowMoreIndicator(false), want false")
+	}
+}
+
+// TestPageArea_Layout_MoreIndicator_LeftAtHalfWidth_NotFullWidth confirms
+// the branch-ordering fix from spec review: with the indicator showing,
+// left must NOT take the full-width path (right is hidden in this state
+// too, same as the plain single-page case, so the indicator check has to
+// come first).
+func TestPageArea_Layout_MoreIndicator_LeftAtHalfWidth_NotFullWidth(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	right := canvas.NewImageFromResource(nil)
+	right.Hide()
+	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p.ShowMoreIndicator(true)
+	w := test.NewTempWindow(t, p)
+	w.Resize(fyne.NewSize(300, 100))
+	p.Resize(fyne.NewSize(300, 100))
+
+	if got := left.Size(); got != fyne.NewSize(150, 100) {
+		t.Errorf("left.Size() = %v, want (150, 100) (half width, not full 300 -- indicator branch must run before the full-width catch-all)", got)
+	}
+}
+
+// TestPageArea_Layout_MoreIndicator_MatchesLeftsRenderedWidth covers the
+// visual-balance requirement from design review: the indicator's
+// placeholder box must mirror left's actual rendered (contain-fit)
+// width, not the raw half-box, so a letterboxed left page doesn't leave
+// the spread looking lopsided. Icon itself stays a fixed 48x48, centered
+// within that box.
+func TestPageArea_Layout_MoreIndicator_MatchesLeftsRenderedWidth(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	left.Image = image.NewRGBA(image.Rect(0, 0, 100, 1000)) // tall, narrow
+	right := canvas.NewImageFromResource(nil)
+	right.Hide()
+	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p.ShowMoreIndicator(true)
+	w := test.NewTempWindow(t, p)
+	w.Resize(fyne.NewSize(300, 100))
+	p.Resize(fyne.NewSize(300, 100))
+
+	// Same height-constrained contain-fit math as
+	// TestPageArea_Layout_RightVisible_LetterboxedImages_FlushAtSeam:
+	// scale = 100/1000 = 0.1, so left's rendered content is 10x100, not
+	// the full 150x100 half.
+	wantLeftSize := fyne.NewSize(10, 100)
+	if got := left.Size(); got != wantLeftSize {
+		t.Fatalf("left.Size() = %v, want %v", got, wantLeftSize)
+	}
+
+	// The indicator's mirrored box is flush against the seam (x=150),
+	// 10px wide (matching left's rendered width) -- the 48x48 icon is
+	// centered within that box on both axes, even though the box itself
+	// (10px) is narrower than the icon.
+	wantIconX := float32(150) + (float32(10)-moreIndicatorIconSize)/2
+	wantIconY := (float32(100) - moreIndicatorIconSize) / 2
+	if got := p.moreIcon.Position(); got != fyne.NewPos(wantIconX, wantIconY) {
+		t.Errorf("moreIcon.Position() = %v, want (%v, %v)", got, wantIconX, wantIconY)
+	}
+	if got := p.moreIcon.Size(); got != fyne.NewSize(moreIndicatorIconSize, moreIndicatorIconSize) {
+		t.Errorf("moreIcon.Size() = %v, want (%v, %v)", got, moreIndicatorIconSize, moreIndicatorIconSize)
+	}
+}
+
+// TestPageArea_Layout_MoreIndicator_SeamLineVisible confirms the seam
+// divider stays shown in the indicator state, matching a normal pair's
+// look (per design).
+func TestPageArea_Layout_MoreIndicator_SeamLineVisible(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	right := canvas.NewImageFromResource(nil)
+	right.Hide()
+	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p.ShowMoreIndicator(true)
+	w := test.NewTempWindow(t, p)
+	w.Resize(fyne.NewSize(300, 100))
+	p.Resize(fyne.NewSize(300, 100))
+
+	if !p.seamLine.Visible() {
+		t.Error("seamLine.Visible() = false with the indicator showing, want true")
+	}
+}

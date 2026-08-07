@@ -6,6 +6,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 )
 
@@ -36,6 +37,11 @@ var pageSpreadSeamColor = color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0x15}
 // hairline, matching this package's other fixed-width outlines
 const pageSpreadSeamLineWidth float32 = 1
 
+// moreIndicatorIconSize is the "more content" icon's fixed width/height
+// in a right-wide-page indicator spread -- medium-sized (not a tiny
+// glyph) per design review.
+const moreIndicatorIconSize float32 = 48
+
 // pageArea wraps up to two page images (left, right -- right used only in
 // a two-page spread, see spread.go) with three equal-width, full-height
 // tap zones: tapping reports which one (tapZoneLeft/Center/Right) via
@@ -61,6 +67,7 @@ type pageArea struct {
 	widget.BaseWidget
 	left, right    *canvas.Image
 	seamLine       *canvas.Rectangle
+	moreIcon       *widget.Icon
 	bg             *canvas.Rectangle
 	dismissOverlay *canvas.Rectangle
 	onZoneTapped   func(zone tapZone)
@@ -71,19 +78,32 @@ func newPageArea(left, right *canvas.Image, bgColor color.Color, onZoneTapped fu
 		left:           left,
 		right:          right,
 		seamLine:       canvas.NewRectangle(pageSpreadSeamColor),
+		moreIcon:       widget.NewIcon(theme.ContentRedoIcon()),
 		bg:             canvas.NewRectangle(bgColor),
 		dismissOverlay: canvas.NewRectangle(pageAreaDismissOverlayColor),
 		onZoneTapped:   onZoneTapped,
 	}
 	p.seamLine.Hide()
+	p.moreIcon.Hide()
 	p.dismissOverlay.Hide()
 	p.ExtendBaseWidget(p)
 	return p
 }
 
 func (p *pageArea) CreateRenderer() fyne.WidgetRenderer {
-	spread := container.New(pageSpreadLayout{}, p.left, p.right, p.seamLine)
+	spread := container.New(pageSpreadLayout{}, p.left, p.right, p.seamLine, p.moreIcon)
 	return widget.NewSimpleRenderer(container.NewStack(p.bg, spread, p.dismissOverlay))
+}
+
+// ShowMoreIndicator shows/hides the "more content on the next page"
+// icon -- called from View.showSpread whenever a resolved spread has
+// showMore=true (see spread.go's spreadResolution).
+func (p *pageArea) ShowMoreIndicator(show bool) {
+	if show {
+		p.moreIcon.Show()
+	} else {
+		p.moreIcon.Hide()
+	}
 }
 
 // pageSpreadLayout lays out pageArea's two page-image slots plus the seam
@@ -103,7 +123,23 @@ func (pageSpreadLayout) MinSize(_ []fyne.CanvasObject) fyne.Size {
 }
 
 func (pageSpreadLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
-	left, right, seam := objects[0].(*canvas.Image), objects[1].(*canvas.Image), objects[2].(*canvas.Rectangle)
+	left, right, seam, moreIcon := objects[0].(*canvas.Image), objects[1].(*canvas.Image), objects[2].(*canvas.Rectangle), objects[3].(*widget.Icon)
+
+	if moreIcon.Visible() {
+		half := size.Width / 2
+		leftSize := layoutFlushAgainstSeam(left, fyne.NewPos(0, 0), fyne.NewSize(half, size.Height), true)
+
+		seam.Show()
+		seam.Move(fyne.NewPos(half, 0))
+		seam.Resize(fyne.NewSize(pageSpreadSeamLineWidth, size.Height))
+
+		iconX := half + (leftSize.Width-moreIndicatorIconSize)/2
+		iconY := (size.Height - moreIndicatorIconSize) / 2
+		moreIcon.Move(fyne.NewPos(iconX, iconY))
+		moreIcon.Resize(fyne.NewSize(moreIndicatorIconSize, moreIndicatorIconSize))
+		return
+	}
+
 	if !right.Visible() {
 		seam.Hide()
 		left.Move(fyne.NewPos(0, 0))
@@ -132,7 +168,7 @@ func (pageSpreadLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 // -- so any leftover letterbox space lands on the spread's outer edges
 // instead. img.Image being nil (nothing decoded yet) falls back to
 // filling all of box, matching this layout's own pre-fix behavior.
-func layoutFlushAgainstSeam(img *canvas.Image, boxPos fyne.Position, boxSize fyne.Size, seamSide bool) {
+func layoutFlushAgainstSeam(img *canvas.Image, boxPos fyne.Position, boxSize fyne.Size, seamSide bool) fyne.Size {
 	displaySize := boxSize
 	if img.Image != nil {
 		bounds := img.Image.Bounds()
@@ -153,6 +189,7 @@ func layoutFlushAgainstSeam(img *canvas.Image, boxPos fyne.Position, boxSize fyn
 	y := boxPos.Y + (boxSize.Height-displaySize.Height)/2
 	img.Move(fyne.NewPos(x, y))
 	img.Resize(displaySize)
+	return displaySize
 }
 
 // SetBackgroundColor updates the letterbox background color, applying
