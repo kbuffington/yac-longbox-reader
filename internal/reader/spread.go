@@ -103,3 +103,40 @@ func resolveArbitrary(mode PageDisplayMode, total, target int, fetchLeft, peekRi
 	}
 	return spreadResolution{left: left, right: right, leftImg: leftImg, rightImg: rightImg, hasRight: true}, nil
 }
+
+// resolveFrom resolves the auto-detect-aware spread starting exactly at
+// anchor, with no index-parity math: left is always anchor itself. This
+// is what makes forward stepping past an override (see
+// view_autodetect.go's nextPageAuto) advance to the deferred/next page
+// correctly, rather than resolveArbitrary's naive-parity re-derivation
+// recomputing the same spread it just left.
+//
+// Deliberately takes no mode parameter (unlike resolveArbitrary) -- with
+// no parity math, there's nothing here that depends on which two-page
+// pairing scheme is active. Same call-site gating requirement as
+// resolveArbitrary; also does not (and must not) special-case
+// PageDisplaySingle itself -- the caller's gate already guarantees this
+// is never reached in that mode.
+func resolveFrom(total, anchor int, fetchLeft, peekRight func(int) (image.Image, error)) (spreadResolution, error) {
+	leftImg, err := fetchLeft(anchor)
+	if err != nil {
+		return spreadResolution{}, err
+	}
+	if isWidePage(leftImg) {
+		return spreadResolution{left: anchor, leftImg: leftImg}, nil
+	}
+
+	right := anchor + 1
+	if right >= total {
+		return spreadResolution{left: anchor, leftImg: leftImg}, nil
+	}
+
+	rightImg, err := peekRight(right)
+	if err != nil {
+		return spreadResolution{}, err
+	}
+	if isWidePage(rightImg) {
+		return spreadResolution{left: anchor, right: right, leftImg: leftImg, rightImg: rightImg, showMore: true}, nil
+	}
+	return spreadResolution{left: anchor, right: right, leftImg: leftImg, rightImg: rightImg, hasRight: true}, nil
+}

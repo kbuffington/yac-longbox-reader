@@ -203,3 +203,130 @@ func TestResolveArbitrary_FetchLeftError_Propagates(t *testing.T) {
 		t.Errorf("resolveArbitrary() error = %v, want %v", err, wantErr)
 	}
 }
+
+func TestResolveFrom_TreatsAnchorAsFreshLeft_NoParityMath(t *testing.T) {
+	// anchor=3 would naively pair with 2 under spreadFor's index-parity
+	// math (floor(3/2)*2=2) -- resolveFrom must NOT do that; it treats 3
+	// as a fresh left boundary and pairs it with 4 instead.
+	f := &fetchTracker{pages: map[int]image.Image{3: tallTestImage(), 4: tallTestImage()}}
+	res, err := resolveFrom(6, 3, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveFrom() error = %v", err)
+	}
+	if res.left != 3 || res.right != 4 || !res.hasRight {
+		t.Errorf("resolveFrom() = %+v, want left=3 right=4 hasRight=true", res)
+	}
+}
+
+func TestResolveFrom_AnchorPlusOneOutOfBounds_DanglesAlone(t *testing.T) {
+	f := &fetchTracker{pages: map[int]image.Image{5: tallTestImage()}}
+	res, err := resolveFrom(6, 5, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveFrom() error = %v", err)
+	}
+	if res.left != 5 || res.hasRight || res.showMore {
+		t.Errorf("resolveFrom() = %+v, want left=5 hasRight=false showMore=false", res)
+	}
+}
+
+func TestResolveFrom_AnchorWide_ShownAlone_RightNeverFetched(t *testing.T) {
+	f := &fetchTracker{pages: map[int]image.Image{2: wideTestImage(), 3: tallTestImage()}}
+	res, err := resolveFrom(6, 2, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveFrom() error = %v", err)
+	}
+	if res.left != 2 || res.hasRight || res.showMore {
+		t.Errorf("resolveFrom() = %+v, want left=2 hasRight=false showMore=false", res)
+	}
+	for _, c := range f.calls {
+		if c == 3 {
+			t.Error("page 3 (right) was fetched, want it skipped since anchor (page 2) is already wide")
+		}
+	}
+}
+
+// TestResolveArbitraryThenResolveFrom_WorkedExample reproduces the
+// design doc's full worked example end-to-end (0-based, PageDisplayTwoPage,
+// page index 3 wide, total 6): 0-1 normal pair; next lands on 2
+// (left-alone+indicator, page 3 deferred); next lands on 3 (the
+// double-page, alone); next lands on 4-5 (normal pair, pairing resumed
+// fresh, NOT re-paired with page 3 -- the exact bug caught in spec
+// review round 1).
+func TestResolveArbitraryThenResolveFrom_WorkedExample(t *testing.T) {
+	f := &fetchTracker{pages: map[int]image.Image{
+		0: tallTestImage(), 1: tallTestImage(),
+		2: tallTestImage(), 3: wideTestImage(),
+		4: tallTestImage(), 5: tallTestImage(),
+	}}
+	const total = 6
+
+	res, err := resolveArbitrary(PageDisplayTwoPage, total, 0, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveArbitrary(0) error = %v", err)
+	}
+	if res.left != 0 || res.right != 1 || !res.hasRight {
+		t.Fatalf("resolveArbitrary(0) = %+v, want left=0 right=1 hasRight=true", res)
+	}
+
+	res, err = resolveFrom(total, 2, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveFrom(2) error = %v", err)
+	}
+	if res.left != 2 || res.right != 3 || res.hasRight || !res.showMore {
+		t.Fatalf("resolveFrom(2) = %+v, want left=2 right=3 hasRight=false showMore=true", res)
+	}
+
+	res, err = resolveFrom(total, 3, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveFrom(3) error = %v", err)
+	}
+	if res.left != 3 || res.hasRight || res.showMore {
+		t.Fatalf("resolveFrom(3) = %+v, want left=3 hasRight=false showMore=false", res)
+	}
+
+	res, err = resolveFrom(total, 4, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveFrom(4) error = %v", err)
+	}
+	if res.left != 4 || res.right != 5 || !res.hasRight {
+		t.Fatalf("resolveFrom(4) = %+v, want left=4 right=5 hasRight=true", res)
+	}
+}
+
+// TestResolveFrom_ConsecutiveWidePages_EachShownAloneInTurn covers two
+// adjacent double-page spreads (e.g. a multi-page foldout): stepping
+// from the first wide page must land on the second one next, each shown
+// alone on its own screen, with no attempt to pair them together (a wide
+// left page is always shown alone regardless of what its neighbor is --
+// resolveFrom/resolveArbitrary never even check a wide left's right
+// candidate).
+func TestResolveFrom_ConsecutiveWidePages_EachShownAloneInTurn(t *testing.T) {
+	f := &fetchTracker{pages: map[int]image.Image{
+		2: wideTestImage(), 3: wideTestImage(), 4: tallTestImage(),
+	}}
+	const total = 5
+
+	res, err := resolveFrom(total, 2, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveFrom(2) error = %v", err)
+	}
+	if res.left != 2 || res.hasRight || res.showMore {
+		t.Fatalf("resolveFrom(2) = %+v, want left=2 hasRight=false showMore=false (wide, shown alone)", res)
+	}
+
+	res, err = resolveFrom(total, 3, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveFrom(3) error = %v", err)
+	}
+	if res.left != 3 || res.hasRight || res.showMore {
+		t.Fatalf("resolveFrom(3) = %+v, want left=3 hasRight=false showMore=false (also wide, also shown alone)", res)
+	}
+
+	res, err = resolveFrom(total, 4, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveFrom(4) error = %v", err)
+	}
+	if res.left != 4 || res.hasRight || res.showMore {
+		t.Fatalf("resolveFrom(4) = %+v, want left=4 hasRight=false showMore=false (dangling last page, not wide)", res)
+	}
+}
