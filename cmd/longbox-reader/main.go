@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
-	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
@@ -146,13 +145,13 @@ func (a *application) onOpenComic(c yacreader.Comic) {
 
 // onReaderBackgroundColorChanged persists a Reading Settings background-
 // color change (see internal/reader.View's onBackgroundColorChanged
-// param) -- called immediately as the toggle is flipped, matching that
-// dialog's apply-immediately behavior.
+// param). Updates background and titlebar color immediately.
 func (a *application) onReaderBackgroundColorChanged(white bool) {
 	a.cfg.ReaderBackgroundWhite = white
 	if err := config.Save(a.configPath, a.cfg); err != nil {
 		dialog.ShowError(err, a.win)
 	}
+	applyTitleBarDarkMode(!white)
 }
 
 // onReaderPageDisplayModeChanged persists the pages-per-screen dropdown's
@@ -312,6 +311,7 @@ func main() {
 	// timing), and finishes before openLibrary/openSettings ever submits
 	// the first bit of async content-loading work.
 	win.Show()
+	applyTitleBarDarkMode(!cfg.ReaderBackgroundWhite)
 	if cfg.WindowMaximized {
 		// win.Resize above already set the window to its remembered
 		// normal (non-maximized) size; maximizing it now, on top of
@@ -356,21 +356,24 @@ func windowSizeAndMaximized(win fyne.Window) (width, height int, maximized bool)
 	return int(size.Width), int(size.Height), false
 }
 
-// restoreMaximized polls briefly, synchronously on the calling
-// goroutine, for this process's native window handle to exist -- there's
-// a small race between win.Show() returning and the underlying OS
-// window actually being created -- then maximizes it. Deliberately not
-// spawned as its own goroutine: ShowWindow is a native call against a
-// window owned by this thread, and calling it cross-thread risks the OS
-// deferring its effect (see main's call site for the fuller reasoning).
-// Best-effort: if the handle never turns up, the window just stays at
-// whatever size win.Resize already set it to.
+// restoreMaximized waits for this process's native window handle (see
+// waitForOwnWindow) then maximizes it. Deliberately not spawned as its
+// own goroutine: ShowWindow is a native call against a window owned by
+// this thread, and calling it cross-thread risks the OS deferring its
+// effect (see main's call site for the fuller reasoning). Best-effort:
+// if the handle never turns up, the window just stays at whatever size
+// win.Resize already set it to.
 func restoreMaximized() {
-	for i := 0; i < 20; i++ {
-		if handle, ok := findOwnWindow(); ok {
-			maximizeWindow(handle)
-			return
-		}
-		time.Sleep(25 * time.Millisecond)
+	if handle, ok := waitForOwnWindow(); ok {
+		maximizeWindow(handle)
+	}
+}
+
+// applyTitleBarDarkMode sets the OS window's title bar to dark or light
+// chrome, tied to the Reading Settings background-color preference --
+// black page background means dark title bar, white means light.
+func applyTitleBarDarkMode(dark bool) {
+	if handle, ok := waitForOwnWindow(); ok {
+		setTitleBarDarkMode(handle, dark)
 	}
 }

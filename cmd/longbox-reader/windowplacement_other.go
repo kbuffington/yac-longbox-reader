@@ -15,3 +15,5 @@ func windowIsMaximized(nativeWindowHandle) bool { return false }
 func normalSize(nativeWindowHandle) (width, height int, ok bool) { return 0, 0, false }
 
 func maximizeWindow(nativeWindowHandle) {}
+
+func setTitleBarDarkMode(nativeWindowHandle, bool) {}

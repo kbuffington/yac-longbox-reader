@@ -13,13 +13,19 @@ import (
 // AdjustWindowRectEx have no wrapper in golang.org/x/sys/windows (that
 // package only wraps a small subset of user32), so they're bound
 // directly via LazyDLL -- the standard, well-established pattern for
-// calling arbitrary Win32 APIs from Go without cgo.
+// calling arbitrary Win32 APIs from Go without cgo. dwmapi's
+// DwmSetWindowAttribute (used by setTitleBarDarkMode) is the same story,
+// from a separate DLL.
 var (
-	user32                 = windows.NewLazySystemDLL("user32.dll")
-	procGetWindowPlacement = user32.NewProc("GetWindowPlacement")
-	procShowWindow         = user32.NewProc("ShowWindow")
-	procGetWindowLongPtrW  = user32.NewProc("GetWindowLongPtrW")
-	procAdjustWindowRectEx = user32.NewProc("AdjustWindowRectEx")
+	user32                    = windows.NewLazySystemDLL("user32.dll")
+	procGetWindowPlacement    = user32.NewProc("GetWindowPlacement")
+	procShowWindow            = user32.NewProc("ShowWindow")
+	procGetWindowLongPtrW     = user32.NewProc("GetWindowLongPtrW")
+	procAdjustWindowRectEx    = user32.NewProc("AdjustWindowRectEx")
+	procSetWindowPos          = user32.NewProc("SetWindowPos")
+	procSendMessageW          = user32.NewProc("SendMessageW")
+	dwmapi                    = windows.NewLazySystemDLL("dwmapi.dll")
+	procDwmSetWindowAttribute = dwmapi.NewProc("DwmSetWindowAttribute")
 )
 
 // gwlStyle/gwlExStyle are GWL_STYLE/GWL_EXSTYLE, the indices
@@ -166,4 +172,50 @@ func windowChrome(handle nativeWindowHandle) (extraWidth, extraHeight int, ok bo
 
 func maximizeWindow(handle nativeWindowHandle) {
 	procShowWindow.Call(uintptr(handle), uintptr(swMaximize))
+}
+
+// dwmwaUseImmersiveDarkMode is DWMWA_USE_IMMERSIVE_DARK_MODE, the
+// DwmSetWindowAttribute attribute that toggles a window's title bar
+// between the OS's own dark/light caption look -- value 20, correct for
+// Windows 10 build 18985+ (20H1 and later) and Windows 11. Older 1809-
+// 1909 builds used the undocumented value 19 instead, not supported here
+// -- DwmSetWindowAttribute on those older builds just returns a failure
+// HRESULT for value 20, which becomes a no-op.
+const dwmwaUseImmersiveDarkMode = 20
+
+// swpFrameChangeFlags are the SWP_* flags passed to SetWindowPos in
+// setTitleBarDarkMode below, chosen to make that call a pure "redraw the
+// frame now" trigger and nothing else: SWP_NOMOVE|SWP_NOSIZE|
+// SWP_NOZORDER|SWP_NOACTIVATE suppress every side effect SetWindowPos
+// would normally have (moving, resizing, restacking, stealing focus),
+// leaving only SWP_FRAMECHANGED's actual effect -- force Windows to
+// recalculate and repaint the non-client area (the title bar).
+const swpFrameChangeFlags = 0x0002 | 0x0001 | 0x0004 | 0x0010 | 0x0020 // NOMOVE|NOSIZE|NOZORDER|NOACTIVATE|FRAMECHANGED
+
+// wmNCActivate is WM_NCACTIVATE -- see setTitleBarDarkMode for why
+// faking this message is what's needed here.
+const wmNCActivate = 0x0086
+
+// setTitleBarDarkMode sets handle's title bar to dark or light chrome --
+// see main.go's applyTitleBarDarkMode for the caller and the Reading
+// Settings background-color preference it's tied to. Best-effort: the
+// BOOL DwmSetWindowAttribute expects is passed as a stack-local int32
+// (0/1), matching the fixed 4-byte size passed in the call below
+// regardless of platform pointer width.
+//
+// DwmSetWindowAttribute alone updates the window's internal dark-mode
+// state but doesn't repaint the title bar to match. This doesn't force
+// a repaint automatically, but faking a WM_NCACTIVATE as if the app
+// got focus, repaints immediately. SetWindowPos is kept
+// alongside it since it's still the documented way to force a
+// non-client geometry recalculation and costs nothing extra.
+func setTitleBarDarkMode(handle nativeWindowHandle, dark bool) {
+	var value int32
+	if dark {
+		value = 1
+	}
+	procDwmSetWindowAttribute.Call(uintptr(handle), uintptr(dwmwaUseImmersiveDarkMode), uintptr(unsafe.Pointer(&value)), unsafe.Sizeof(value))
+	procSetWindowPos.Call(uintptr(handle), 0, 0, 0, 0, 0, uintptr(swpFrameChangeFlags))
+	procSendMessageW.Call(uintptr(handle), wmNCActivate, 0, 0)
+	procSendMessageW.Call(uintptr(handle), wmNCActivate, 1, 0)
 }

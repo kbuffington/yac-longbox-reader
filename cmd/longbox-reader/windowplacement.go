@@ -1,5 +1,7 @@
 package main
 
+import "time"
+
 // nativeWindowHandle is an opaque OS-level window handle. Meaningful
 // only on platforms with a real implementation of the functions below
 // (currently just Windows -- see windowplacement_windows.go; every other
@@ -27,4 +29,30 @@ package main
 //
 //	maximizeWindow(nativeWindowHandle)
 //		Tells the OS to maximize the window.
+//
+//	setTitleBarDarkMode(nativeWindowHandle, dark bool)
+//		Toggles the window's title bar between the OS's own dark/light
+//		caption look. Best-effort -- a no-op on platforms/OS versions
+//		without support.
 type nativeWindowHandle uintptr
+
+// waitForOwnWindow polls briefly, synchronously on the calling goroutine,
+// for this process's native window handle to exist -- there's a small
+// race between win.Show() returning and the underlying OS window
+// actually being created. Deliberately not spawned as its own goroutine:
+// every caller needs to follow up with a native call against a window
+// GLFW owns on this same OS thread, and calling that cross-thread risks
+// the OS deferring its effect. Shared by every startup-time
+// native-window action that needs the handle before it can act
+// (currently restoreMaximized and applyTitleBarDarkMode, both in
+// main.go). Best-effort: if the handle never turns up (e.g. no native
+// implementation on this platform), callers just skip their action.
+func waitForOwnWindow() (nativeWindowHandle, bool) {
+	for i := 0; i < 20; i++ {
+		if handle, ok := findOwnWindow(); ok {
+			return handle, true
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	return 0, false
+}
