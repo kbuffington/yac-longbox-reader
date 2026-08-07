@@ -1,5 +1,7 @@
 package reader
 
+import "image"
+
 // PageDisplayMode selects how many pages the reader shows at once, and how
 // they're paired -- driven by topBar's pages-per-screen dropdown and
 // persisted via internal/config.Config.ReaderPageDisplayMode. Exported so
@@ -43,4 +45,15 @@ func spreadFor(mode PageDisplayMode, total, index int) (left, right int, hasRigh
 		return left, 0, false
 	}
 	return left, right, true
+}
+
+// isWidePage reports whether img should be treated as a double-page
+// spread under auto-detect: strictly wider than it is tall. nil-safe (a
+// page that hasn't decoded yet is never treated as wide).
+func isWidePage(img image.Image) bool {
+	if img == nil {
+		return false
+	}
+	b := img.Bounds()
+	return b.Dx() > b.Dy()
 }

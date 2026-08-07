@@ -1,6 +1,36 @@
 package reader
 
-import "testing"
+import (
+	"image"
+	"testing"
+)
+
+func TestIsWidePage_WiderThanTall_IsWide(t *testing.T) {
+	img := image.NewGray(image.Rect(0, 0, 20, 10))
+	if !isWidePage(img) {
+		t.Error("isWidePage(20x10) = false, want true")
+	}
+}
+
+func TestIsWidePage_TallerThanWide_IsNotWide(t *testing.T) {
+	img := image.NewGray(image.Rect(0, 0, 10, 20))
+	if isWidePage(img) {
+		t.Error("isWidePage(10x20) = true, want false")
+	}
+}
+
+func TestIsWidePage_Square_IsNotWide(t *testing.T) {
+	img := image.NewGray(image.Rect(0, 0, 15, 15))
+	if isWidePage(img) {
+		t.Error("isWidePage(15x15) = true, want false (strictly wider-than-tall only)")
+	}
+}
+
+func TestIsWidePage_Nil_IsNotWide(t *testing.T) {
+	if isWidePage(nil) {
+		t.Error("isWidePage(nil) = true, want false")
+	}
+}
 
 func TestSpreadFor_Single_EveryPageIsItsOwnSpread(t *testing.T) {
 	cases := []int{0, 1, 4}
