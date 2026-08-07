@@ -84,8 +84,9 @@ Lives entirely in `internal/reader` — no `engine/comic`/`engine/cache` changes
 `SetCurrentPage` already hand back a fully-decoded `image.Image`; checking its bounds is free once
 it's in hand. The pages that need checking (a candidate pair's `left`, and `right` if a natural
 partner exists) are exactly the pages `turnToSpread` already fetches/peeks today for a normal pair —
-the only page ever fetched that wouldn't otherwise be needed is `right` when `left` turns out wide,
-and that fetch is explicitly skipped in that case.
+auto-detect never causes an *extra* fetch beyond that baseline. It can cause *fewer*: when `left`
+turns out wide, `right` is never fetched at all that turn (it isn't needed for display, and gets
+fetched fresh — cache-warm if the prefetcher got to it first — whenever it's actually reached).
 
 ## Navigation architecture
 
@@ -110,19 +111,56 @@ exactly today's `spreadFor` behavior when auto-detect is off or the mode is sing
   unconditionally, then the same wide-check override applied starting there. This is what makes
   forward stepping past an override advance instead of stalling.
 
-`View` gains `spreadAnchors []int`, a small in-memory (not persisted, cleared on every arbitrary jump)
-stack of left-boundaries actually shown, in visiting order:
+`View` gains two pieces of in-memory (not persisted) state:
 
-- **`nextPage()`**: `newAnchor := (current spread's rightmost, shown or deferred) + 1`; no-op if
-  `newAnchor >= total`; resolve via `resolveFrom(newAnchor)`; push the resolved `left` onto
-  `spreadAnchors`.
-- **`prevPage()`**: if `len(spreadAnchors) > 1`, pop the current entry and re-resolve the one now on
-  top via `resolveFrom` (cheap — those pages' wide-ness was already established moments ago, so the
-  Engine's own cache serves the fetch); no-op if that was the only entry. If the stack has just one
-  entry (a fresh jump with no history yet) and its `left > 0`, fall back to
-  `resolveArbitrary(left - 1)` and reset the stack to the new result.
-- **Home/End/slider-seek/mode-switch/open**: all resolve via `resolveArbitrary(target)` and reset the
-  stack — unchanged in spirit from today's `turnToSpread(target)`, just now content-aware.
+- `spreadAnchors []int` — a stack of left-boundaries actually shown, in visiting order, cleared on
+  every arbitrary jump.
+- `curSpread` — the full result of the most recent `resolveArbitrary`/`resolveFrom` call (`left`,
+  `right`, `hasRight`, `showMore`), kept in sync with whatever's actually on screen. `spreadAnchors`'
+  top entry always equals `curSpread.left`, but the stack itself only needs to remember `left` values
+  (history for `prevPage`'s pop); `curSpread` additionally carries the *current* spread's `right`/
+  `hasRight`/`showMore`, which `nextPage` needs and a bare `left`-only stack can't provide without
+  re-resolving.
+
+- **`nextPage()`**: computes `newAnchor` from `curSpread`, branching on whether `right` was actually
+  *shown* or merely *deferred* — this distinction is exactly where the design's first draft had a bug
+  (caught in spec review): using `rightmost + 1` uniformly skips straight over a deferred wide page
+  instead of landing on it, and if that page happens to be the book's true last page, push the anchor
+  out of bounds and make it permanently unreachable (silently breaking the `MarkRead`-on-deferred-last-
+  page case the Testing section requires).
+  ```go
+  var newAnchor int
+  switch {
+  case curSpread.showMore:
+      newAnchor = curSpread.right // the deferred page itself, not its successor
+  case curSpread.hasRight:
+      newAnchor = curSpread.right + 1
+  default:
+      newAnchor = curSpread.left + 1
+  }
+  ```
+  No-op if `newAnchor >= total`; otherwise resolve via `resolveFrom(newAnchor)`, push the resolved
+  `left` onto `spreadAnchors`, and update `curSpread`.
+
+  Hand-traced against the full worked example (0-based, `PageDisplayTwoPage`, page index 3 wide,
+  total 6): `(0,1)` shown → next lands on `2` (index 2 not wide, index 3 wide → left-alone+indicator,
+  `curSpread={left:2,right:3,hasRight:false,showMore:true}`) → next uses the `showMore` branch,
+  `newAnchor=3` (not 4) → resolves to page-index-3 alone (the double-page, matching "turning the page
+  again will display the double page centered") → next uses the `hasRight`-false/`showMore`-false
+  branch, `newAnchor=4` → resolves to the normal pair `(4,5)`, matching "moving forward again will
+  display 5-6." Popping back via `prevPage()` from there reconstructs each of those spreads exactly,
+  in reverse.
+- **`prevPage()`**: if `spreadAnchors` has more than one entry, pop the current one and re-resolve the
+  entry now on top via `resolveFrom` (cheap — those pages' wide-ness was already established moments
+  ago, so the Engine's own cache serves the fetch), updating `curSpread`. If the stack has only one
+  entry — meaning there's no history to pop, either because this is the very first spread shown after
+  a fresh jump, or because sequential `prevPage()` calls have already walked all the way back to it —
+  and `curSpread.left > 0`, fall back to `resolveArbitrary(left - 1)` and reset the stack to the new
+  result. If the stack has only one entry and `curSpread.left == 0`, it's a true no-op: there's nothing
+  before the book's first page.
+- **Home/End/slider-seek/mode-switch/open**: all resolve via `resolveArbitrary(target)`, reset the
+  stack to `[]int{left}`, and set `curSpread` to the result — unchanged in spirit from today's
+  `turnToSpread(target)`, just now content-aware.
 
 This is exactly correct for all sequential forward-then-backward reading (the dominant reading
 pattern) since every step is either derived fresh from a known-good anchor or popped from exact
@@ -140,7 +178,12 @@ prefetch window.
 `internal/reader/pagearea.go`:
 
 - `pageArea` gains a third visual element: a `widget.Icon` using `theme.ContentRedoIcon()`, fixed at
-  48×48, hidden by default. New setter `ShowMoreIndicator(bool)`, called from `View.showSpread`.
+  48×48, hidden by default and added to `CreateRenderer`'s `pageSpreadLayout` object set (currently
+  `{left, right, seamLine}`, becoming `{left, right, seamLine, moreIcon}`). New setter
+  `ShowMoreIndicator(bool)`, called from `View.showSpread`, toggling the icon's `Show()`/`Hide()` the
+  same way `right`'s visibility is already toggled today — `pageSpreadLayout.Layout` distinguishes the
+  indicator state from a plain full-width single by checking `moreIcon.Visible()`, mirroring the
+  existing `right.Visible()` check.
 - `layoutFlushAgainstSeam` starts **returning** the `displaySize` it computes for the image passed to
   it (currently void) — the actual contain-fit rendered size, letterboxing already accounted for.
 - `pageSpreadLayout.Layout` gains a third branch: when the indicator is showing, `left` is laid out
