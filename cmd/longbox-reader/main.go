@@ -138,7 +138,7 @@ func (a *application) onOpenComic(c yacreader.Comic) {
 				dialog.ShowError(err, a.win)
 				return
 			}
-			view := reader.New(a.win, a.worker, a.state, c, result.(image.Image), a.backToLibrary, a.cfg.ReaderBackgroundWhite, a.onReaderBackgroundColorChanged, reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode), a.onReaderPageDisplayModeChanged, a.cfg.ReaderSpreadAutoDetect, nil, a.toggleFullScreen)
+			view := reader.New(a.win, a.worker, a.state, c, result.(image.Image), a.backToLibrary, a.cfg.ReaderBackgroundWhite, a.onReaderBackgroundColorChanged, reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode), a.onReaderPageDisplayModeChanged, a.cfg.ReaderSpreadAutoDetect, a.onReaderSpreadAutoDetectChanged, a.toggleFullScreen)
 			a.win.SetContent(view.CanvasObject())
 		})
 	})
@@ -161,6 +161,18 @@ func (a *application) onReaderBackgroundColorChanged(white bool) {
 // onReaderBackgroundColorChanged's apply-immediately behavior.
 func (a *application) onReaderPageDisplayModeChanged(mode reader.PageDisplayMode) {
 	a.cfg.ReaderPageDisplayMode = int(mode)
+	if err := config.Save(a.configPath, a.cfg); err != nil {
+		dialog.ShowError(err, a.win)
+	}
+}
+
+// onReaderSpreadAutoDetectChanged persists the Reading Settings
+// "Auto-detect double-page spreads" checkbox (see internal/reader.View's
+// onSpreadAutoDetectChanged param) -- called immediately as it's
+// flipped, matching onReaderBackgroundColorChanged/
+// onReaderPageDisplayModeChanged's apply-immediately behavior.
+func (a *application) onReaderSpreadAutoDetectChanged(auto bool) {
+	a.cfg.ReaderSpreadAutoDetect = auto
 	if err := config.Save(a.configPath, a.cfg); err != nil {
 		dialog.ShowError(err, a.win)
 	}
