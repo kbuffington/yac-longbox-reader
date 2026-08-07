@@ -89,6 +89,12 @@ type View struct {
 	// config.json) -- see setPageDisplayMode.
 	onPageDisplayModeChanged func(mode PageDisplayMode)
 
+	// onToggleFullScreen is typedKey's F/Escape fullscreen handler -- see
+	// main.go's application.toggleFullScreen doc comment for why this
+	// routes through the caller rather than calling win.SetFullScreen
+	// directly.
+	onToggleFullScreen func()
+
 	busy bool // true while a page-turn/close request is in flight
 
 	topBar         *topBar
@@ -115,14 +121,14 @@ type View struct {
 // onBackgroundColorChanged is called with the new value whenever the
 // Reading Settings dialog's toggle changes it, so the caller can persist
 // it.
-func New(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode)) *View {
-	return newView(win, worker, state, c, firstPage, onBack, backgroundWhite, onBackgroundColorChanged, pageMode, onPageDisplayModeChanged, fyne.Do)
+func New(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), onToggleFullScreen func()) *View {
+	return newView(win, worker, state, c, firstPage, onBack, backgroundWhite, onBackgroundColorChanged, pageMode, onPageDisplayModeChanged, onToggleFullScreen, fyne.Do)
 }
 
 // newView is New's real constructor, taking dispatch explicitly so tests
 // can install their channel-based dispatch -- same reasoning as
 // internal/library's newView.
-func newView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), dispatch func(func())) *View {
+func newView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), onToggleFullScreen func(), dispatch func(func())) *View {
 	v := &View{
 		worker:                   worker,
 		state:                    state,
@@ -133,6 +139,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacre
 		backgroundWhite:          backgroundWhite,
 		onPageDisplayModeChanged: onPageDisplayModeChanged,
 		pageMode:                 pageMode,
+		onToggleFullScreen:       onToggleFullScreen,
 	}
 
 	v.topBar = newTopBar(comicTitle(c), v.pageMode, v.openReadingSettings, v.setPageDisplayMode)
@@ -239,35 +246,17 @@ func (v *View) typedKey(e *fyne.KeyEvent) {
 	case fyne.KeyReturn, fyne.KeyEnter:
 		v.toggleBars()
 	case fyne.KeyF:
-		v.toggleFullScreen()
+		v.onToggleFullScreen()
 	case fyne.KeyEscape:
 		switch {
 		case v.topBar.Visible():
 			v.hideBars()
 		case v.win.FullScreen():
-			v.exitFullScreen()
+			v.onToggleFullScreen()
 		default:
 			v.back()
 		}
 	}
-}
-
-// toggleFullScreen/exitFullScreen are local window state only (no Engine
-// call, no worker round trip needed). Neither touches topBar/progressBar
-// visibility -- both bars are governed solely by the show/hide
-// interaction (Enter/Return, a center-zone tap, Escape, or any tap while
-// shown -- see showBars/hideBars/toggleBars/pageAreaTapped), the same in
-// fullscreen or windowed mode.
-func (v *View) toggleFullScreen() {
-	if v.win.FullScreen() {
-		v.exitFullScreen()
-		return
-	}
-	v.win.SetFullScreen(true)
-}
-
-func (v *View) exitFullScreen() {
-	v.win.SetFullScreen(false)
 }
 
 // showSpread displays left (and right, if hasRight). Setting .Image directly 

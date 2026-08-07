@@ -98,8 +98,17 @@ func (f *fakeEngine) CloseComic() error {
 // tests that need to control or observe those.
 func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, onBack func()) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, c, firstPage, onBack, false, nil, PageDisplaySingle, nil, func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, c, firstPage, onBack, false, nil, PageDisplaySingle, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
+}
+
+// testToggleFullScreen stands in for the real onToggleFullScreen callback
+// (cmd/longbox-reader's application.toggleFullScreen, which additionally
+// works around a real-glfw-driver fullscreen-restore quirk that Fyne's
+// headless test driver doesn't exhibit) -- a plain toggle is all these
+// tests need to exercise typedKey's F/Escape handling.
+func testToggleFullScreen(win fyne.Window) func() {
+	return func() { win.SetFullScreen(!win.FullScreen()) }
 }
 
 // newTestViewWithBackground is newTestView plus explicit control over the
@@ -107,7 +116,7 @@ func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, c y
 // that exercise the Reading Settings background-color feature.
 func newTestViewWithBackground(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, backgroundWhite bool, onBackgroundColorChanged func(bool)) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, c, firstPage, func() {}, backgroundWhite, onBackgroundColorChanged, PageDisplaySingle, nil, func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, c, firstPage, func() {}, backgroundWhite, onBackgroundColorChanged, PageDisplaySingle, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -119,7 +128,7 @@ func newTestViewWithBackground(win fyne.Window, worker *engineworker.Worker, sta
 // must drainOne(t, pending) once before asserting on the initial display.
 func newTestViewWithPages(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, pageMode PageDisplayMode, onPageDisplayModeChanged func(PageDisplayMode)) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, c, firstPage, func() {}, false, nil, pageMode, onPageDisplayModeChanged, func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, c, firstPage, func() {}, false, nil, pageMode, onPageDisplayModeChanged, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 

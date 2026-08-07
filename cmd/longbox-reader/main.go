@@ -30,6 +30,11 @@ type application struct {
 	state       *enginestate.State
 	libraryView *library.View
 	quit        func()
+
+	// fsWidth/fsHeight/fsMaximized are the window's normal size (and
+	// whether it was OS-maximized) as of the last toggleFullScreen(true) call
+	fsWidth, fsHeight int
+	fsMaximized       bool
 }
 
 // openLibrary opens dir as the active library: a new enginestate.State (a
@@ -66,7 +71,7 @@ func (a *application) openLibrary(dir, name string) {
 	if err := config.Save(a.configPath, a.cfg); err != nil {
 		dialog.ShowError(err, a.win)
 	}
-	a.libraryView = library.New(a.win, a.worker, a.state, a.openSettings, a.onOpenComic, a.cfg.LastFolderPath, a.onFolderChanged, a.cfg.HideDuplicateSeriesNames, a.cfg.HideFileExtensions)
+	a.libraryView = library.New(a.win, a.worker, a.state, a.openSettings, a.onOpenComic, a.cfg.LastFolderPath, a.onFolderChanged, a.cfg.HideDuplicateSeriesNames, a.cfg.HideFileExtensions, a.toggleFullScreen)
 	a.win.SetContent(a.libraryView.CanvasObject())
 }
 
@@ -133,7 +138,7 @@ func (a *application) onOpenComic(c yacreader.Comic) {
 				dialog.ShowError(err, a.win)
 				return
 			}
-			view := reader.New(a.win, a.worker, a.state, c, result.(image.Image), a.backToLibrary, a.cfg.ReaderBackgroundWhite, a.onReaderBackgroundColorChanged, reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode), a.onReaderPageDisplayModeChanged)
+			view := reader.New(a.win, a.worker, a.state, c, result.(image.Image), a.backToLibrary, a.cfg.ReaderBackgroundWhite, a.onReaderBackgroundColorChanged, reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode), a.onReaderPageDisplayModeChanged, a.toggleFullScreen)
 			a.win.SetContent(view.CanvasObject())
 		})
 	})
@@ -174,6 +179,36 @@ func (a *application) onReaderPageDisplayModeChanged(mode reader.PageDisplayMode
 func (a *application) backToLibrary() {
 	a.libraryView.Refresh()
 	a.win.SetContent(a.libraryView.CanvasObject())
+}
+
+// toggleFullScreen is the Reader and Library views' shared F-key handler
+// (passed into reader.New/library.New as onToggleFullScreen), wrapping
+// win.SetFullScreen instead of either view calling it directly. Confirmed
+// via diagnostic logging (entering the Reader's fullscreen, going back to
+// the Library while still fullscreen, then exiting fullscreen from
+// there): Fyne's own glfw driver restores an exited fullscreen window to
+// the fullscreen monitor's own dimensions, not the size the window had
+// before entering fullscreen -- it tracks that "size to restore to" in an
+// internal field this app has no access to, and that field doesn't
+// survive intact across the trip. windowSizeAndMaximized already exists
+// for exactly this "get the window's true normal size, independent of
+// Fyne's own internal tracking" need (used at close time to persist the
+// right size regardless of current maximize state); capturing it here
+// before going fullscreen and explicitly reapplying it -- Resize, plus
+// re-maximizing if it was maximized -- after Fyne turns fullscreen back
+// off sidesteps Fyne's unreliable internal state entirely rather than
+// depending on it.
+func (a *application) toggleFullScreen() {
+	if a.win.FullScreen() {
+		a.win.SetFullScreen(false)
+		a.win.Resize(fyne.NewSize(float32(a.fsWidth), float32(a.fsHeight)))
+		if a.fsMaximized {
+			restoreMaximized()
+		}
+		return
+	}
+	a.fsWidth, a.fsHeight, a.fsMaximized = windowSizeAndMaximized(a.win)
+	a.win.SetFullScreen(true)
 }
 
 func main() {

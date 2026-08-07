@@ -171,6 +171,7 @@ type View struct {
 
 	initialFolderPath string
 	onFolderChanged   func(string)
+	onToggleFullScreen func()
 
 	root                     *Node
 	path                     []*Node
@@ -198,8 +199,8 @@ type View struct {
 // hideDuplicateSeriesNames and hideFileExtensions are those settings'
 // initial values (from config); see SetHideDuplicateSeriesNames and
 // SetHideFileExtensions to change them after construction.
-func New(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), hideDuplicateSeriesNames bool, hideFileExtensions bool) *View {
-	return newView(win, worker, state, onSettings, onOpenComic, initialFolderPath, onFolderChanged, fyne.Do, hideDuplicateSeriesNames, hideFileExtensions)
+func New(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), hideDuplicateSeriesNames bool, hideFileExtensions bool, onToggleFullScreen func()) *View {
+	return newView(win, worker, state, onSettings, onOpenComic, initialFolderPath, onFolderChanged, fyne.Do, hideDuplicateSeriesNames, hideFileExtensions, onToggleFullScreen)
 }
 
 // newView is New's real constructor, taking dispatch explicitly so tests
@@ -210,8 +211,8 @@ func New(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings 
 // caller's next line overwrites it (confirmed directly: go test -race
 // flagged exactly this when the field was mutated post-construction
 // instead).
-func newView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), dispatch func(func()), hideDuplicateSeriesNames bool, hideFileExtensions bool) *View {
-	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, covers: newCoverLoader(coverCacheCapacity, coverWorkers), onOpenComic: onOpenComic, initialFolderPath: initialFolderPath, onFolderChanged: onFolderChanged, hideDuplicateSeriesNames: hideDuplicateSeriesNames, hideFileExtensions: hideFileExtensions}
+func newView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), dispatch func(func()), hideDuplicateSeriesNames bool, hideFileExtensions bool, onToggleFullScreen func()) *View {
+	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, covers: newCoverLoader(coverCacheCapacity, coverWorkers), onOpenComic: onOpenComic, initialFolderPath: initialFolderPath, onFolderChanged: onFolderChanged, hideDuplicateSeriesNames: hideDuplicateSeriesNames, hideFileExtensions: hideFileExtensions, onToggleFullScreen: onToggleFullScreen}
 
 	unreadCheck := widget.NewCheck("Unread first", func(checked bool) {
 		v.unreadFirst = checked
@@ -243,7 +244,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, onSetti
 // content is swapped back to this view.
 func (v *View) typedKey(e *fyne.KeyEvent) {
 	if e.Name == fyne.KeyF {
-		v.win.SetFullScreen(!v.win.FullScreen())
+		v.onToggleFullScreen()
 	}
 }
 

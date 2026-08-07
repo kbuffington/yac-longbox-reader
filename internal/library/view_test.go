@@ -47,7 +47,8 @@ func (f *fakeEngine) SetRead(c yacreader.Comic, read bool) error {
 // in tests, sidestepping that limitation entirely.
 func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), hideDuplicateSeriesNames bool, hideFileExtensions bool) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, onSettings, onOpenComic, initialFolderPath, onFolderChanged, func(fn func()) { pending <- fn }, hideDuplicateSeriesNames, hideFileExtensions)
+	onToggleFullScreen := func() { win.SetFullScreen(!win.FullScreen()) }
+	v := newView(win, worker, state, onSettings, onOpenComic, initialFolderPath, onFolderChanged, func(fn func()) { pending <- fn }, hideDuplicateSeriesNames, hideFileExtensions, onToggleFullScreen)
 	return v, pending
 }
 
