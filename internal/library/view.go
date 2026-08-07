@@ -169,8 +169,8 @@ type View struct {
 
 	onOpenComic func(yacreader.Comic)
 
-	initialFolderPath string
-	onFolderChanged   func(string)
+	initialFolderPath  string
+	onFolderChanged    func(string)
 	onToggleFullScreen func()
 
 	root                     *Node
