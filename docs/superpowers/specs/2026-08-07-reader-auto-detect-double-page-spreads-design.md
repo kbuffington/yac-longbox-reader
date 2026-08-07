@@ -100,39 +100,70 @@ re-running `spreadFor` on the newly-revealed page recomputes the *same* spread i
 of the two a normal pair would), every later page's naive pairing is permanently offset by one for the
 rest of the book, making backward reconstruction from index math alone ambiguous.
 
+**Gating happens at the call site, not inside the resolution functions.** `nextPage`, `prevPage`, and
+the arbitrary-jump entry point (Home/End/slider-seek/mode-switch/open) each start with the same check:
+`v.pageMode == PageDisplaySingle || !v.autoDetectSpreads`. When true, they run **exactly today's
+existing code, completely unchanged** — `spreadFor`, `turnToSpread`, `spreadResult`, and the existing
+`hasRight && right == total-1 → MarkRead` fallback all stay exactly as they are, byte-for-byte, for
+single-page mode and for every two-page-mode reader who has auto-detect off. This is deliberate: it
+makes "no effect when the setting's off" true by construction (same code path, not a flag threaded
+through new code that has to be trusted not to diverge), and it's the reason `resolveArbitrary`/
+`resolveFrom` below never need a mode or auto-detect parameter — by the time either is called, the
+caller has already established `mode` is one of the two two-page values and auto-detect is on. When
+false, they run the new logic described below.
+
 Both `resolveArbitrary`/`resolveFrom` run on the worker goroutine (fetching is an Engine round trip),
 and their caller needs two things back together: the resolved indices/flags (to update `curSpread`/
-`spreadAnchors`, and to decide bounds for the *next* navigation call) and the already-fetched images
-(to render — re-fetching them separately would defeat the "no extra fetches" property this whole design
-leans on). Rather than a growing tuple of returns, both return one struct that subsumes today's
-`spreadResult` (currently just `{left, right image.Image; hasRight bool}`):
+`spreadAnchors`, to decide bounds for the *next* navigation call, and to run the `MarkRead` fallback —
+see below) and the already-fetched images (to render — re-fetching them separately would defeat the "no
+extra fetches" property this whole design leans on). Rather than a growing tuple of returns, both
+return one struct, used only on this new path (the unchanged old path keeps using today's
+`spreadResult`, not this):
 
 ```go
 type spreadResolution struct {
     left, right        int
-    leftImg, rightImg  image.Image // rightImg is nil when hasRight/showMore is false
+    leftImg, rightImg  image.Image // rightImg is populated whenever it was fetched (including the
+                                    // showMore case, as a side effect of the wide-check peek) but is
+                                    // only ever rendered when hasRight is true
     hasRight, showMore bool
 }
 ```
 
-Two resolution primitives replace `turnToSpread`'s single naive-index path (both reduce to exactly
-today's `spreadFor`-driven behavior, fetching the same pages in the same order, when auto-detect is
-off or the mode is single-page):
+- **`resolveArbitrary(mode PageDisplayMode, total, target int, fetchLeft, peekRight func(int)
+  (image.Image, error)) (spreadResolution, error)`** — `spreadFor(mode, total, target)`'s naive
+  candidate, then the local override described above. Used only for **arbitrary jumps**: Home/End,
+  slider-seek, mode-switch, and opening/resuming a comic — each of these resets `v.spreadAnchors` (see
+  below) to `[]int{left}`. `mode` here is always `PageDisplayTwoPage`/`PageDisplayTwoPageCover` (the
+  call-site gate above ensures this); `spreadFor` itself still needs `mode` to pick the right pairing
+  scheme between the two.
+- **`resolveFrom(mode PageDisplayMode, total, anchor int, fetchLeft, peekRight func(int) (image.Image,
+  error)) (spreadResolution, error)`** — no index-parity math: `left = anchor` unconditionally
+  (bounds-checked against `total` by the caller before this is invoked, same as today's
+  `target < 0 || target >= total` guard), then the same wide-check override applied starting there,
+  including `resolveFrom`'s own `anchor+1 >= total` bounds check on the locally-constructed candidate
+  `right` — mirroring the bounds check `spreadFor` already does internally, since there's no
+  naive-pairing math here to inherit it from. This is what makes forward stepping past an override
+  advance instead of stalling. Like `resolveArbitrary`, only ever called with `mode` already known to
+  be one of the two two-page values — it does not (and must not) special-case
+  `mode == PageDisplaySingle` itself; doing so would risk this function being reachable from
+  single-page mode in the first place, which the call-site gate above already prevents by construction.
 
-- **`resolveArbitrary(mode, total, target int, fetchLeft, peekRight func(int) (image.Image, error))
-  (spreadResolution, error)`** — `spreadFor(mode, total, target)`'s naive candidate, then the local
-  override described above. Used only for **arbitrary jumps**: Home/End, slider-seek, mode-switch, and
-  opening/resuming a comic in a two-page mode. Each of these resets `v.spreadAnchors` (see below) to
-  `[]int{left}`.
-- **`resolveFrom(mode, total, anchor int, fetchLeft, peekRight func(int) (image.Image, error))
-  (spreadResolution, error)`** — no index-parity math: `left = anchor` unconditionally (bounds-checked
-  against `total` by the caller before this is invoked, same as today's `target < 0 || target >= total`
-  guard), then the same wide-check override applied starting there, including `resolveFrom`'s own
-  `anchor+1 >= total` bounds check on the locally-constructed candidate `right` — mirroring the bounds
-  check `spreadFor` already does internally, since there's no naive-pairing math here to inherit it
-  from. This is what makes forward stepping past an override advance instead of stalling.
+**`MarkRead` fallback**: today's `turnToSpread` calls `state.MarkRead()` when `hasRight && right ==
+total-1` — a full final pair, which `SetCurrentPage(left)` alone can't auto-mark since `left < total-1`
+for any pair. This still applies on the new path whenever the wide-check concludes "neither page is
+wide, normal pair" and that pair happens to be the book's final one — it's not just an "overridden
+spread" concern (those never need the fallback at all, since each deferred page is reached via its own
+future `SetCurrentPage` call, which trips the Session's own `i == total-1` check directly). The new
+path's caller runs the identical check against `spreadResolution`'s fields
+(`result.hasRight && result.right == total-1 → MarkRead()`) after every `resolveArbitrary`/
+`resolveFrom` call — the same three-line check duplicated rather than shared with the old path's
+version, a deliberate trade-off for keeping the old path completely untouched.
 
-`View` gains two pieces of in-memory (not persisted) state:
+`View` gains two pieces of in-memory (not persisted) state, populated only on the new path — never
+read or written while running the unchanged old path (mode switches and the auto-detect checkbox both
+route through a fresh arbitrary-jump resolve whenever the reader moves *into* the new path, so nothing
+needs to be reconciled on the way in):
 
 - `spreadAnchors []int` — a stack of left-boundaries actually shown, in visiting order, cleared on
   every arbitrary jump.
@@ -142,23 +173,12 @@ off or the mode is single-page):
   spread's `right`/`hasRight`/`showMore`, which `nextPage` needs and a bare `left`-only stack can't
   provide without re-resolving.
 
-  **Single-page mode's existing "instant path"** (`newView`'s single-page branch calls
-  `v.showSpread(firstPage, nil, false)` directly, skipping a fetch entirely since `firstPage` was
-  already fetched by `enginestate.State.OpenComic` before the View exists — see the base two-page-spread
-  design) still needs `curSpread`/`spreadAnchors` seeded correctly, or a subsequent `nextPage()` call
-  would compute its anchor from a zero-valued `curSpread` instead of the resumed page. Since single-page
-  mode never runs the wide-check (auto-detect only applies to the two two-page modes) and `spreadFor`
-  trivially resolves it (`left = index, hasRight = false`), this path sets
-  `curSpread = spreadResolution{left: state.CurrentPage(), leftImg: firstPage, hasRight: false,
-  showMore: false}` and `spreadAnchors = []int{state.CurrentPage()}` directly, alongside its existing
-  `showSpread` call — no fetch added, no round trip lost.
-
-- **`nextPage()`**: computes `newAnchor` from `curSpread`, branching on whether `right` was actually
-  *shown* or merely *deferred* — this distinction is exactly where the design's first draft had a bug
-  (caught in spec review): using `rightmost + 1` uniformly skips straight over a deferred wide page
-  instead of landing on it, and if that page happens to be the book's true last page, push the anchor
-  out of bounds and make it permanently unreachable (silently breaking the `MarkRead`-on-deferred-last-
-  page case the Testing section requires).
+- **`nextPage()`** (new-path branch): computes `newAnchor` from `curSpread`, branching on whether
+  `right` was actually *shown* or merely *deferred* — this distinction is exactly where the design's
+  first draft had a bug (caught in spec review): using `rightmost + 1` uniformly skips straight over a
+  deferred wide page instead of landing on it, and if that page happens to be the book's true last
+  page, push the anchor out of bounds and make it permanently unreachable (silently breaking the
+  `MarkRead`-on-deferred-last-page case the Testing section requires).
   ```go
   var newAnchor int
   switch {
@@ -170,8 +190,8 @@ off or the mode is single-page):
       newAnchor = curSpread.left + 1
   }
   ```
-  No-op if `newAnchor >= total`; otherwise resolve via `resolveFrom(newAnchor)`, push the resolved
-  `left` onto `spreadAnchors`, and update `curSpread`.
+  No-op if `newAnchor >= total`; otherwise resolve via `resolveFrom(newAnchor)`, run the `MarkRead`
+  fallback check, push the resolved `left` onto `spreadAnchors`, and update `curSpread`.
 
   Hand-traced against the full worked example (0-based, `PageDisplayTwoPage`, page index 3 wide,
   total 6): `(0,1)` shown → next lands on `2` (index 2 not wide, index 3 wide → left-alone+indicator,
@@ -181,17 +201,17 @@ off or the mode is single-page):
   branch, `newAnchor=4` → resolves to the normal pair `(4,5)`, matching "moving forward again will
   display 5-6." Popping back via `prevPage()` from there reconstructs each of those spreads exactly,
   in reverse.
-- **`prevPage()`**: if `spreadAnchors` has more than one entry, pop the current one and re-resolve the
-  entry now on top via `resolveFrom` (cheap — those pages' wide-ness was already established moments
-  ago, so the Engine's own cache serves the fetch), updating `curSpread`. If the stack has only one
-  entry — meaning there's no history to pop, either because this is the very first spread shown after
-  a fresh jump, or because sequential `prevPage()` calls have already walked all the way back to it —
-  and `curSpread.left > 0`, fall back to `resolveArbitrary(left - 1)` and reset the stack to the new
-  result. If the stack has only one entry and `curSpread.left == 0`, it's a true no-op: there's nothing
-  before the book's first page.
-- **Home/End/slider-seek/mode-switch/open**: all resolve via `resolveArbitrary(target)`, reset the
-  stack to `[]int{left}`, and set `curSpread` to the result — unchanged in spirit from today's
-  `turnToSpread(target)`, just now content-aware.
+- **`prevPage()`** (new-path branch): if `spreadAnchors` has more than one entry, pop the current one
+  and re-resolve the entry now on top via `resolveFrom` (cheap — those pages' wide-ness was already
+  established moments ago, so the Engine's own cache serves the fetch), updating `curSpread`. If the
+  stack has only one entry — meaning there's no history to pop, either because this is the very first
+  spread shown after a fresh jump, or because sequential `prevPage()` calls have already walked all the
+  way back to it — and `curSpread.left > 0`, fall back to `resolveArbitrary(left - 1)` and reset the
+  stack to the new result. If the stack has only one entry and `curSpread.left == 0`, it's a true
+  no-op: there's nothing before the book's first page.
+- **Home/End/slider-seek/mode-switch/open** (new-path branch): all resolve via
+  `resolveArbitrary(target)`, run the `MarkRead` fallback check, reset the stack to `[]int{left}`, and
+  set `curSpread` to the result.
 
 This is exactly correct for all sequential forward-then-backward reading (the dominant reading
 pattern) since every step is either derived fresh from a known-good anchor or popped from exact
@@ -239,12 +259,17 @@ prefetch window.
 
 ## Testing
 
-- **`spread_test.go`**: table-driven tests for `resolveArbitrary` and `resolveFrom` against a fake
-  wide-check (no real image decoding needed) covering: normal pair, left wide (right never fetched),
-  right wide (indicator case), the full worked example end-to-end (1-2 → 3+indicator → 4 alone → 5-6),
-  consecutive wide pages, a wide page as the book's true last page (verifies `MarkRead` still fires
-  through the deferred path), and auto-detect off / single-page mode reducing to today's plain
-  `spreadFor` byte-for-byte.
+- **`spread_test.go`**: table-driven tests for `resolveArbitrary` and `resolveFrom`, using minimal
+  synthetic `image.Image` values with contrived `Bounds()` (e.g. `image.NewGray` sized wide vs. tall —
+  no real archive/decode needed) to drive `isWidePage`, covering: normal pair, left wide (right never
+  fetched), right wide (indicator case), the full worked example end-to-end
+  (1-2 → 3+indicator → 4 alone → 5-6), consecutive wide pages, and a wide page as the book's true last
+  page (verifies the `MarkRead` fallback fires through the deferred path) — plus the ordinary
+  non-overridden final-full-pair `MarkRead` case, to guard against regressing the base
+  two-page-spread design's existing behavior while this code is being restructured. Auto-detect-off and
+  single-page mode don't need coverage *here*, since the call-site gate means `resolveArbitrary`/
+  `resolveFrom` are never reached in either case — that's instead an assertion in `view_test.go` (below)
+  that the existing, already-covered `turnToSpread`/`spreadFor` path is what actually runs.
 - **`view_test.go`**: next/next/prev/prev sequences around a detected double-page reconstruct the
   exact same spreads going back as were shown going forward (anchor stack); a `prevPage()` with no
   stack history right after a fresh jump falls back correctly; toggling auto-detect mid-read reflows
