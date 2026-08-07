@@ -57,3 +57,49 @@ func isWidePage(img image.Image) bool {
 	b := img.Bounds()
 	return b.Dx() > b.Dy()
 }
+
+// spreadResolution bundles a resolved spread's page indices, fetched
+// images, and layout flags -- resolveArbitrary/resolveFrom fetch inline
+// (an Engine round trip), so their caller gets both the indices/flags
+// (to update View's curSpread/spreadAnchors and to drive the MarkRead
+// fallback) and the already-fetched images (to render) back together, no
+// re-fetching needed. rightImg is populated whenever peekRight was
+// called (including the showMore case, a side effect of the wide-check
+// peek) but is only ever rendered when hasRight is true.
+type spreadResolution struct {
+	left, right        int
+	leftImg, rightImg  image.Image
+	hasRight, showMore bool
+}
+
+// resolveArbitrary resolves the auto-detect-aware spread containing an
+// arbitrary raw page index target: spreadFor(mode, total, target)'s
+// naive candidate pair, then a local wide-check override (see
+// isWidePage) -- if left is wide, it's shown alone and right is never
+// fetched; if only right is wide, left is shown alone with the "more"
+// indicator (right is deferred, though it's already been fetched by the
+// wide-check itself); otherwise, the normal pair.
+//
+// Callers must only invoke this once mode is known to be
+// PageDisplayTwoPage or PageDisplayTwoPageCover and auto-detect is on --
+// see view.go's turnToSpread, which is what guarantees that.
+func resolveArbitrary(mode PageDisplayMode, total, target int, fetchLeft, peekRight func(int) (image.Image, error)) (spreadResolution, error) {
+	left, right, hasRight := spreadFor(mode, total, target)
+
+	leftImg, err := fetchLeft(left)
+	if err != nil {
+		return spreadResolution{}, err
+	}
+	if isWidePage(leftImg) || !hasRight {
+		return spreadResolution{left: left, leftImg: leftImg}, nil
+	}
+
+	rightImg, err := peekRight(right)
+	if err != nil {
+		return spreadResolution{}, err
+	}
+	if isWidePage(rightImg) {
+		return spreadResolution{left: left, right: right, leftImg: leftImg, rightImg: rightImg, showMore: true}, nil
+	}
+	return spreadResolution{left: left, right: right, leftImg: leftImg, rightImg: rightImg, hasRight: true}, nil
+}

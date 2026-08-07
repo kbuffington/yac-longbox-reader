@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"errors"
 	"image"
 	"testing"
 )
@@ -124,5 +125,81 @@ func TestSpreadFor_TwoPageCover_OddTotal_LastSpreadIsFullPair(t *testing.T) {
 	left, right, hasRight = spreadFor(PageDisplayTwoPageCover, total, 24)
 	if left != 23 || right != 24 || !hasRight {
 		t.Errorf("spreadFor(TwoPageCover, 25, 24) = (%d, %d, %v), want (23, 24, true)", left, right, hasRight)
+	}
+}
+
+// fetchTracker is a resolveArbitrary/resolveFrom fetchLeft/peekRight
+// double: pages maps a page index to the image it should "fetch," and
+// calls records every index actually requested, so tests can assert
+// exactly which pages a resolution did/didn't touch (e.g. that a wide
+// left page skips fetching its would-be right partner entirely).
+type fetchTracker struct {
+	pages map[int]image.Image
+	calls []int
+}
+
+func (f *fetchTracker) fetch(i int) (image.Image, error) {
+	f.calls = append(f.calls, i)
+	return f.pages[i], nil
+}
+
+func wideTestImage() image.Image { return image.NewGray(image.Rect(0, 0, 20, 10)) }
+func tallTestImage() image.Image { return image.NewGray(image.Rect(0, 0, 10, 20)) }
+
+func TestResolveArbitrary_NormalPair_NeitherWide(t *testing.T) {
+	f := &fetchTracker{pages: map[int]image.Image{0: tallTestImage(), 1: tallTestImage()}}
+	res, err := resolveArbitrary(PageDisplayTwoPage, 4, 0, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveArbitrary() error = %v", err)
+	}
+	if res.left != 0 || res.right != 1 || !res.hasRight || res.showMore {
+		t.Errorf("resolveArbitrary() = %+v, want left=0 right=1 hasRight=true showMore=false", res)
+	}
+}
+
+func TestResolveArbitrary_LeftWide_ShownAlone_RightNeverFetched(t *testing.T) {
+	f := &fetchTracker{pages: map[int]image.Image{0: wideTestImage(), 1: tallTestImage()}}
+	res, err := resolveArbitrary(PageDisplayTwoPage, 4, 0, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveArbitrary() error = %v", err)
+	}
+	if res.left != 0 || res.hasRight || res.showMore {
+		t.Errorf("resolveArbitrary() = %+v, want left=0 hasRight=false showMore=false", res)
+	}
+	for _, c := range f.calls {
+		if c == 1 {
+			t.Error("page 1 (right) was fetched, want it skipped since left (page 0) is already wide")
+		}
+	}
+}
+
+func TestResolveArbitrary_RightWide_ShowsIndicator_RightDeferred(t *testing.T) {
+	f := &fetchTracker{pages: map[int]image.Image{0: tallTestImage(), 1: wideTestImage()}}
+	res, err := resolveArbitrary(PageDisplayTwoPage, 4, 0, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveArbitrary() error = %v", err)
+	}
+	if res.left != 0 || res.right != 1 || res.hasRight || !res.showMore {
+		t.Errorf("resolveArbitrary() = %+v, want left=0 right=1 hasRight=false showMore=true", res)
+	}
+}
+
+func TestResolveArbitrary_SingleDanglingPage_NoRightCandidate(t *testing.T) {
+	f := &fetchTracker{pages: map[int]image.Image{4: tallTestImage()}}
+	res, err := resolveArbitrary(PageDisplayTwoPage, 5, 4, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveArbitrary() error = %v", err)
+	}
+	if res.left != 4 || res.hasRight || res.showMore {
+		t.Errorf("resolveArbitrary() = %+v, want left=4 hasRight=false showMore=false", res)
+	}
+}
+
+func TestResolveArbitrary_FetchLeftError_Propagates(t *testing.T) {
+	wantErr := errors.New("boom")
+	failFetch := func(int) (image.Image, error) { return nil, wantErr }
+	_, err := resolveArbitrary(PageDisplayTwoPage, 4, 0, failFetch, failFetch)
+	if !errors.Is(err, wantErr) {
+		t.Errorf("resolveArbitrary() error = %v, want %v", err, wantErr)
 	}
 }
