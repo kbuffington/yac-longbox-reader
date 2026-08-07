@@ -89,6 +89,21 @@ type View struct {
 	// config.json) -- see setPageDisplayMode.
 	onPageDisplayModeChanged func(mode PageDisplayMode)
 
+	// autoDetectSpreads mirrors internal/config.Config.ReaderSpreadAutoDetect
+	// -- gates nextPage/prevPage/turnToSpread between today's unchanged
+	// plain path and the auto-detect path (view_autodetect.go). onSpreadAutoDetectChanged
+	// reports a Reading Settings checkbox change to the caller, same
+	// apply-immediately pattern as onBackgroundColorChanged.
+	autoDetectSpreads         bool
+	onSpreadAutoDetectChanged func(auto bool)
+
+	// curSpread and spreadAnchors are populated only while running the
+	// auto-detect path (pageMode is two-page AND autoDetectSpreads is
+	// on) -- see view_autodetect.go. Untouched, and never read, while
+	// running the plain path.
+	curSpread     spreadResolution
+	spreadAnchors []int
+
 	// onToggleFullScreen is typedKey's F/Escape fullscreen handler -- see
 	// main.go's application.toggleFullScreen doc comment for why this
 	// routes through the caller rather than calling win.SetFullScreen
@@ -121,25 +136,27 @@ type View struct {
 // onBackgroundColorChanged is called with the new value whenever the
 // Reading Settings dialog's toggle changes it, so the caller can persist
 // it.
-func New(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), onToggleFullScreen func()) *View {
-	return newView(win, worker, state, c, firstPage, onBack, backgroundWhite, onBackgroundColorChanged, pageMode, onPageDisplayModeChanged, onToggleFullScreen, fyne.Do)
+func New(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), onToggleFullScreen func()) *View {
+	return newView(win, worker, state, c, firstPage, onBack, backgroundWhite, onBackgroundColorChanged, pageMode, onPageDisplayModeChanged, autoDetectSpreads, onSpreadAutoDetectChanged, onToggleFullScreen, fyne.Do)
 }
 
 // newView is New's real constructor, taking dispatch explicitly so tests
 // can install their channel-based dispatch -- same reasoning as
 // internal/library's newView.
-func newView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), onToggleFullScreen func(), dispatch func(func())) *View {
+func newView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), onToggleFullScreen func(), dispatch func(func())) *View {
 	v := &View{
-		worker:                   worker,
-		state:                    state,
-		win:                      win,
-		dispatch:                 dispatch,
-		onBack:                   onBack,
-		onBackgroundColorChanged: onBackgroundColorChanged,
-		backgroundWhite:          backgroundWhite,
-		onPageDisplayModeChanged: onPageDisplayModeChanged,
-		pageMode:                 pageMode,
-		onToggleFullScreen:       onToggleFullScreen,
+		worker:                    worker,
+		state:                     state,
+		win:                       win,
+		dispatch:                  dispatch,
+		onBack:                    onBack,
+		onBackgroundColorChanged:  onBackgroundColorChanged,
+		backgroundWhite:           backgroundWhite,
+		onPageDisplayModeChanged:  onPageDisplayModeChanged,
+		pageMode:                  pageMode,
+		autoDetectSpreads:         autoDetectSpreads,
+		onSpreadAutoDetectChanged: onSpreadAutoDetectChanged,
+		onToggleFullScreen:        onToggleFullScreen,
 	}
 
 	v.topBar = newTopBar(comicTitle(c), v.pageMode, v.openReadingSettings, v.setPageDisplayMode)
@@ -179,7 +196,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacre
 		// firstPage was already fetched by enginestate.State.OpenComic
 		// before this View was constructed (see this func's own doc
 		// comment), so there's nothing left to fetch.
-		v.showSpread(firstPage, nil, false)
+		v.showSpread(firstPage, nil, false, false)
 	} else {
 		// Two-page modes route the initial render through the same
 		// worker round trip every other navigation uses, so a resumed
@@ -259,16 +276,17 @@ func (v *View) typedKey(e *fyne.KeyEvent) {
 	}
 }
 
-// showSpread displays left (and right, if hasRight). Setting .Image directly 
-// rather than .Resource is
-// what actually skips canvas.Image.Refresh()'s own image.Decode call --
-// the whole point of prefetching decoded pixels instead of raw bytes is
-// wasted if Fyne just re-decodes them here anyway. pageArea.Refresh()
-// (not just the two images' own Refresh) is what makes pageSpreadLayout
-// recompute for right's new Visible() state -- same reasoning as
-// showBars' v.barsLayer.Refresh() call: a child's own Show()/Hide()
-// doesn't itself trigger its parent container's Layout.
-func (v *View) showSpread(left, right image.Image, hasRight bool) {
+// showSpread displays left (and right, if hasRight -- or the "more"
+// indicator instead of right, if showMore). Setting .Image directly
+// rather than .Resource is what actually skips canvas.Image.Refresh()'s
+// own image.Decode call -- the whole point of prefetching decoded pixels
+// instead of raw bytes is wasted if Fyne just re-decodes them here
+// anyway. pageArea.Refresh() (not just the two images' own Refresh) is
+// what makes pageSpreadLayout recompute for right's new Visible() state
+// -- same reasoning as showBars' v.barsLayer.Refresh() call: a child's
+// own Show()/Hide() doesn't itself trigger its parent container's
+// Layout.
+func (v *View) showSpread(left, right image.Image, hasRight, showMore bool) {
 	v.pageImageLeft.Image = left
 	if hasRight {
 		v.pageImageRight.Image = right
@@ -277,6 +295,7 @@ func (v *View) showSpread(left, right image.Image, hasRight bool) {
 		v.pageImageRight.Image = nil
 		v.pageImageRight.Hide()
 	}
+	v.pageArea.ShowMoreIndicator(showMore)
 	v.pageArea.Refresh()
 	v.progressBar.SetCurrentPage(v.state.CurrentPage())
 }
@@ -408,24 +427,56 @@ func (v *View) setPageDisplayMode(mode PageDisplayMode) {
 	v.turnToSpread(v.state.CurrentPage())
 }
 
-// spreadResult carries turnToSpread's worker-goroutine fetch back to its
-// UI-goroutine callback (see engineworker.Worker.Submit's any-typed
-// result convention).
+// setSpreadAutoDetect applies a Reading Settings "Auto-detect double-page
+// spreads" change immediately, reports it to the caller (persisted to
+// config.json) via onSpreadAutoDetectChanged, and reflows the display to
+// the current page under the new setting -- matching
+// setPageDisplayMode's "no need to turn a page first" behavior. Routes
+// through turnToSpread (the gated dispatcher), so the new setting takes
+// effect immediately: turning it on establishes curSpread/spreadAnchors
+// fresh; turning it off just leaves the plain path in charge, since it
+// never reads them.
+func (v *View) setSpreadAutoDetect(auto bool) {
+	v.autoDetectSpreads = auto
+	if v.onSpreadAutoDetectChanged != nil {
+		v.onSpreadAutoDetectChanged(auto)
+	}
+	v.turnToSpread(v.state.CurrentPage())
+}
+
+// turnToSpread fetches and displays the spread containing target (any
+// raw page index -- Home/End/slider-seek/mode-switch/Reading-Settings-
+// auto-detect-toggle/open all funnel through this one path).
+//
+// Single-page mode, and two-page mode with auto-detect off, run
+// turnToSpreadPlain: today's unmodified spreadFor-driven resolution,
+// completely untouched by this function. Two-page mode with auto-detect
+// on runs turnToSpreadAuto instead (view_autodetect.go), which
+// additionally checks each candidate page's aspect ratio and may show
+// fewer pages than spreadFor's naive pairing would.
+func (v *View) turnToSpread(target int) {
+	if v.pageMode == PageDisplaySingle || !v.autoDetectSpreads {
+		v.turnToSpreadPlain(target)
+		return
+	}
+	v.turnToSpreadAuto(target)
+}
+
+// spreadResult carries turnToSpreadPlain's worker-goroutine fetch back to
+// its UI-goroutine callback (see engineworker.Worker.Submit's any-typed
+// result convention). Used only by the plain path -- the auto-detect
+// path uses spread.go's spreadResolution instead (see
+// view_autodetect.go).
 type spreadResult struct {
 	left, right image.Image
 	hasRight    bool
 }
 
-// turnToSpread fetches and displays the spread containing target (any
-// raw page index -- Next/Prev/Home/End/slider-seek/mode-switch/open all
-// funnel through this one path; spreadFor resolves target to that
-// spread's boundaries, see spread.go), guarded by busy so a second call
-// before the first lands (e.g. a fast double-click, or a page turn racing
-// a slider seek) is ignored rather than queued on top of it. A no-op if
-// target is out of range, which is what makes Next at the last page (or
-// Prev at the first) a silent no-op rather than round-tripping to the
-// Engine for an out-of-range error.
-func (v *View) turnToSpread(target int) {
+// turnToSpreadPlain is today's unmodified resolution: pure
+// index-parity pairing via spreadFor, no wide-page detection. Never
+// reads or writes curSpread/spreadAnchors -- those belong exclusively to
+// the auto-detect path (see turnToSpreadAuto).
+func (v *View) turnToSpreadPlain(target int) {
 	if v.busy {
 		return
 	}
@@ -472,30 +523,41 @@ func (v *View) turnToSpread(target int) {
 				return
 			}
 			res := result.(spreadResult)
-			v.showSpread(res.left, res.right, res.hasRight)
+			v.showSpread(res.left, res.right, res.hasRight, false)
 		})
 	})
 }
 
-// nextPage/prevPage compute the target page from the CURRENT spread's
-// boundary (one past its rightmost visible page / one before its left
-// page) rather than a flat current+1/current-1. In single-page mode,
-// spreadFor always returns hasRight=false with left=index, so this
-// reduces to exactly current+1/current-1 -- unchanged from before.
+// nextPage/prevPage step from whatever's actually on screen. Single-page
+// mode, and two-page mode with auto-detect off, recompute the current
+// spread's boundary from v.state.CurrentPage() via spreadFor alone --
+// exactly today's existing behavior, unchanged, since pure index-parity
+// pairing never needs anything more than the current page number to
+// know its neighbors. Two-page mode with auto-detect on can't do that
+// (see view_autodetect.go's package doc), so it steps from
+// spreadAnchors/curSpread directly instead.
 func (v *View) nextPage() {
-	total := v.state.PageCount()
-	left, right, hasRight := spreadFor(v.pageMode, total, v.state.CurrentPage())
-	rightmost := left
-	if hasRight {
-		rightmost = right
+	if v.pageMode == PageDisplaySingle || !v.autoDetectSpreads {
+		total := v.state.PageCount()
+		left, right, hasRight := spreadFor(v.pageMode, total, v.state.CurrentPage())
+		rightmost := left
+		if hasRight {
+			rightmost = right
+		}
+		v.turnToSpreadPlain(rightmost + 1)
+		return
 	}
-	v.turnToSpread(rightmost + 1)
+	v.nextPageAuto()
 }
 
 func (v *View) prevPage() {
-	total := v.state.PageCount()
-	left, _, _ := spreadFor(v.pageMode, total, v.state.CurrentPage())
-	v.turnToSpread(left - 1)
+	if v.pageMode == PageDisplaySingle || !v.autoDetectSpreads {
+		total := v.state.PageCount()
+		left, _, _ := spreadFor(v.pageMode, total, v.state.CurrentPage())
+		v.turnToSpreadPlain(left - 1)
+		return
+	}
+	v.prevPageAuto()
 }
 
 // seekPage jumps toward page (0-based): progressBar's onSeek callback,

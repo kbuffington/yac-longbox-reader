@@ -32,6 +32,9 @@ func testPages(n int) []image.Image {
 	return pages
 }
 
+func testWidePage() image.Image { return image.NewRGBA(image.Rect(0, 0, 20, 10)) }
+func testTallPage() image.Image { return image.NewRGBA(image.Rect(0, 0, 10, 20)) }
+
 type fakeEngine struct {
 	pages          []image.Image
 	current        int
@@ -61,11 +64,22 @@ func (f *fakeEngine) PrevPage() (image.Image, error) {
 	return f.pages[f.current], nil
 }
 
+// SetCurrentPage mirrors the real Engine's own auto-mark-read-on-last-
+// page behavior (engine/comic.Session.SetCurrentPage calls
+// s.progress.SetRead(s.hash, true) internally whenever
+// i == s.PageCount()-1) at the level markReadCalled observes -- needed
+// so a wide page shown alone via the auto-detect path's resolveFrom
+// (hasRight=false, so the explicit MarkRead() fallback never fires for
+// it) still registers as read once it's actually the true last page and
+// actually reached.
 func (f *fakeEngine) SetCurrentPage(i int) (image.Image, error) {
 	if f.seekErr != nil {
 		return nil, f.seekErr
 	}
 	f.current = i
+	if i == len(f.pages)-1 {
+		f.markReadCalled = true
+	}
 	return f.pages[f.current], nil
 }
 
@@ -98,7 +112,7 @@ func (f *fakeEngine) CloseComic() error {
 // tests that need to control or observe those.
 func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, onBack func()) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, c, firstPage, onBack, false, nil, PageDisplaySingle, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, c, firstPage, onBack, false, nil, PageDisplaySingle, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -116,7 +130,7 @@ func testToggleFullScreen(win fyne.Window) func() {
 // that exercise the Reading Settings background-color feature.
 func newTestViewWithBackground(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, backgroundWhite bool, onBackgroundColorChanged func(bool)) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, c, firstPage, func() {}, backgroundWhite, onBackgroundColorChanged, PageDisplaySingle, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, c, firstPage, func() {}, backgroundWhite, onBackgroundColorChanged, PageDisplaySingle, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -128,7 +142,18 @@ func newTestViewWithBackground(win fyne.Window, worker *engineworker.Worker, sta
 // must drainOne(t, pending) once before asserting on the initial display.
 func newTestViewWithPages(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, pageMode PageDisplayMode, onPageDisplayModeChanged func(PageDisplayMode)) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, c, firstPage, func() {}, false, nil, pageMode, onPageDisplayModeChanged, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, c, firstPage, func() {}, false, nil, pageMode, onPageDisplayModeChanged, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	return v, pending
+}
+
+// newTestViewWithAutoDetect is newTestView plus explicit control over
+// pageMode and autoDetectSpreads, for tests exercising the auto-detect
+// path. Two-page modes route their initial render through the worker
+// (same as newTestViewWithPages), so callers must drainOne(t, pending)
+// once before asserting on the initial display.
+func newTestViewWithAutoDetect(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, pageMode PageDisplayMode, autoDetectSpreads bool) (*View, chan func()) {
+	pending := make(chan func(), 8)
+	v := newView(win, worker, state, c, firstPage, func() {}, false, nil, pageMode, nil, autoDetectSpreads, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -139,6 +164,229 @@ func drainOne(t *testing.T, pending chan func()) {
 		fn()
 	case <-time.After(2 * time.Second):
 		t.Fatal("expected a dispatched UI update, got none within 2s")
+	}
+}
+
+// TestView_Construction_AutoDetectOn_WideFirstPage_ShowsAlone confirms
+// the auto-detect path is actually wired up: opening a comic whose first
+// spread's naive pair has a wide right-hand page renders the indicator
+// state immediately, without needing any navigation first.
+func TestView_Construction_AutoDetectOn_WideFirstPage_ShowsAlone(t *testing.T) {
+	_ = test.NewApp()
+	pages := []image.Image{testTallPage(), testWidePage()}
+	engine := &fakeEngine{pages: pages, current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithAutoDetect(win, worker, engine, yacreader.Comic{}, pages[0], PageDisplayTwoPage, true)
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending)
+
+	if v.pageImageRight.Visible() {
+		t.Error("pageImageRight.Visible() = true, want false (right, page index 1, is wide -- indicator expected instead)")
+	}
+}
+
+// TestView_AutoDetectSpreads_WorkedExample reproduces the design doc's
+// full worked example through real Next/Prev navigation: page index 3
+// (1-based page 4) is a wide double-page spread. Also confirms the
+// anchor stack reconstructs the exact same spreads going back as were
+// shown going forward.
+func TestView_AutoDetectSpreads_WorkedExample(t *testing.T) {
+	_ = test.NewApp()
+	pages := []image.Image{testTallPage(), testTallPage(), testTallPage(), testWidePage(), testTallPage(), testTallPage()}
+	engine := &fakeEngine{pages: pages, current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithAutoDetect(win, worker, engine, yacreader.Comic{}, pages[0], PageDisplayTwoPage, true)
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending) // newView's construction-time turnToSpread
+
+	if v.curSpread.left != 0 || v.curSpread.right != 1 || !v.curSpread.hasRight {
+		t.Fatalf("initial curSpread = %+v, want left=0 right=1 hasRight=true", v.curSpread)
+	}
+
+	v.nextPage()
+	drainOne(t, pending)
+	if v.curSpread.left != 2 || v.curSpread.right != 3 || v.curSpread.hasRight || !v.curSpread.showMore {
+		t.Fatalf("after 1st Next, curSpread = %+v, want left=2 right=3 hasRight=false showMore=true", v.curSpread)
+	}
+
+	v.nextPage()
+	drainOne(t, pending)
+	if v.curSpread.left != 3 || v.curSpread.hasRight || v.curSpread.showMore {
+		t.Fatalf("after 2nd Next, curSpread = %+v, want left=3 hasRight=false showMore=false", v.curSpread)
+	}
+
+	v.nextPage()
+	drainOne(t, pending)
+	if v.curSpread.left != 4 || v.curSpread.right != 5 || !v.curSpread.hasRight {
+		t.Fatalf("after 3rd Next, curSpread = %+v, want left=4 right=5 hasRight=true", v.curSpread)
+	}
+
+	// Walk all the way back via Prev; each spread must match exactly
+	// what Next showed on the way forward.
+	v.prevPage()
+	drainOne(t, pending)
+	if v.curSpread.left != 3 || v.curSpread.hasRight || v.curSpread.showMore {
+		t.Fatalf("after 1st Prev, curSpread = %+v, want left=3 hasRight=false showMore=false", v.curSpread)
+	}
+
+	v.prevPage()
+	drainOne(t, pending)
+	if v.curSpread.left != 2 || v.curSpread.right != 3 || v.curSpread.hasRight || !v.curSpread.showMore {
+		t.Fatalf("after 2nd Prev, curSpread = %+v, want left=2 right=3 hasRight=false showMore=true", v.curSpread)
+	}
+
+	v.prevPage()
+	drainOne(t, pending)
+	if v.curSpread.left != 0 || v.curSpread.right != 1 || !v.curSpread.hasRight {
+		t.Fatalf("after 3rd Prev, curSpread = %+v, want left=0 right=1 hasRight=true", v.curSpread)
+	}
+}
+
+// TestView_AutoDetectSpreads_MarkRead_DeferredLastPage guards the exact
+// bug caught in spec review round 1: a wide page deferred by the "more"
+// indicator, which then turns out to be the book's true last page, must
+// still get marked read once actually reached -- the buggy first-draft
+// anchor formula ("rightmost + 1") would have pushed past total and made
+// this page permanently unreachable.
+func TestView_AutoDetectSpreads_MarkRead_DeferredLastPage(t *testing.T) {
+	_ = test.NewApp()
+	pages := []image.Image{testTallPage(), testTallPage(), testTallPage(), testWidePage()}
+	engine := &fakeEngine{pages: pages, current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithAutoDetect(win, worker, engine, yacreader.Comic{}, pages[0], PageDisplayTwoPage, true)
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending)
+
+	v.nextPage() // -> left=2, right=3 deferred (showMore)
+	drainOne(t, pending)
+	if engine.markReadCalled {
+		t.Fatal("markReadCalled = true after landing on the indicator spread, want false (true last page not reached yet)")
+	}
+
+	v.nextPage() // -> left=3, the deferred wide page, which IS total-1
+	drainOne(t, pending)
+	if v.curSpread.left != 3 {
+		t.Fatalf("curSpread.left = %d after 2nd Next, want 3 (must not skip past the deferred last page)", v.curSpread.left)
+	}
+	if !engine.markReadCalled {
+		t.Error("markReadCalled = false after reaching the deferred true last page, want true")
+	}
+}
+
+// TestView_AutoDetectSpreads_MarkRead_OrdinaryFinalPair guards against
+// regressing the base two-page-spread design's existing MarkRead
+// fallback while this code is restructured for auto-detect: an ordinary
+// final pair (neither page wide) still needs it, since
+// SetCurrentPage(left) alone can't auto-mark (left is always < total-1
+// for a pair).
+func TestView_AutoDetectSpreads_MarkRead_OrdinaryFinalPair(t *testing.T) {
+	_ = test.NewApp()
+	pages := []image.Image{testTallPage(), testTallPage(), testTallPage(), testTallPage()}
+	engine := &fakeEngine{pages: pages, current: 2}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithAutoDetect(win, worker, engine, yacreader.Comic{}, pages[2], PageDisplayTwoPage, true)
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending)
+
+	if v.curSpread.left != 2 || v.curSpread.right != 3 || !v.curSpread.hasRight {
+		t.Fatalf("initial curSpread = %+v, want left=2 right=3 hasRight=true", v.curSpread)
+	}
+	if !engine.markReadCalled {
+		t.Error("markReadCalled = false for a final full pair, want true (base design's existing fallback)")
+	}
+}
+
+// TestView_AutoDetectSpreads_PrevPage_NoStackHistory_FallsBack covers a
+// Prev pressed right after a fresh jump (no anchor-stack history yet):
+// falls back to resolveArbitrary on left-1 rather than doing nothing.
+func TestView_AutoDetectSpreads_PrevPage_NoStackHistory_FallsBack(t *testing.T) {
+	_ = test.NewApp()
+	pages := []image.Image{testTallPage(), testTallPage(), testTallPage(), testTallPage()}
+	engine := &fakeEngine{pages: pages, current: 2}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithAutoDetect(win, worker, engine, yacreader.Comic{}, pages[2], PageDisplayTwoPage, true)
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending) // lands on (2,3), no stack history before it
+
+	v.prevPage()
+	drainOne(t, pending)
+
+	if v.curSpread.left != 0 || v.curSpread.right != 1 || !v.curSpread.hasRight {
+		t.Fatalf("curSpread after fallback Prev = %+v, want left=0 right=1 hasRight=true", v.curSpread)
+	}
+}
+
+// TestView_AutoDetectSpreads_PrevPage_AtBookStart_NoOp confirms there's
+// truly nothing before the book's first page.
+func TestView_AutoDetectSpreads_PrevPage_AtBookStart_NoOp(t *testing.T) {
+	_ = test.NewApp()
+	pages := []image.Image{testTallPage(), testTallPage()}
+	engine := &fakeEngine{pages: pages, current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithAutoDetect(win, worker, engine, yacreader.Comic{}, pages[0], PageDisplayTwoPage, true)
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending)
+
+	v.prevPage() // no-op: already at the book's start
+
+	select {
+	case <-pending:
+		t.Fatal("expected no dispatched work from Prev at the book's start, got one")
+	default:
+	}
+}
+
+// TestView_SetSpreadAutoDetect_ReflowsImmediately mirrors
+// TestView_SetPageDisplayMode's "no need to turn a page first" behavior
+// for the new checkbox: enabling auto-detect mid-read immediately
+// reflows the current position under the new setting.
+func TestView_SetSpreadAutoDetect_ReflowsImmediately(t *testing.T) {
+	_ = test.NewApp()
+	pages := []image.Image{testTallPage(), testWidePage(), testTallPage(), testTallPage()}
+	engine := &fakeEngine{pages: pages, current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	pending := make(chan func(), 8)
+	var gotChange bool
+	v := newView(win, worker, engine, yacreader.Comic{}, pages[0], func() {}, false, nil, PageDisplayTwoPage, nil, false, func(auto bool) { gotChange = auto }, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending) // plain-path construction, auto-detect starts off: shows (0,1) normally
+
+	if !v.pageImageRight.Visible() {
+		t.Fatal("setup: right not visible before enabling auto-detect, want the plain (0,1) pair shown")
+	}
+
+	v.setSpreadAutoDetect(true)
+	drainOne(t, pending)
+
+	if !gotChange {
+		t.Error("onSpreadAutoDetectChanged was not called with true")
+	}
+	if v.curSpread.left != 0 || v.curSpread.hasRight || !v.curSpread.showMore {
+		t.Fatalf("curSpread after enabling auto-detect = %+v, want left=0 hasRight=false showMore=true (page index 1 is wide)", v.curSpread)
+	}
+	if v.pageImageRight.Visible() {
+		t.Error("right still visible after enabling auto-detect, want hidden (indicator shown instead)")
 	}
 }
 
