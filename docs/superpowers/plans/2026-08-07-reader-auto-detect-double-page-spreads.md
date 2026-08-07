@@ -74,6 +74,8 @@ Extend the struct's doc comment (after the `ReaderPageDisplayMode` paragraph) wi
 Run: `.\test.ps1 ./internal/config/... -v`
 Expected: PASS (all config tests, including the updated round-trip).
 
+Also run `gofmt -l internal/config/config.go` — the new field's struct-tag column alignment may not match gofmt's canonical width now that it sits next to `HideDuplicateSeriesNames` (the longest existing field name). If it prints the filename, run `gofmt -w internal/config/config.go` to fix it now rather than leaving it for Task 10's full `verify.ps1` pass.
+
 - [ ] **Step 5: Seed the field on brand-new installs in main.go**
 
 In `cmd/longbox-reader/main.go`, in `main()`'s brand-new-install branch (currently around line 311-324), add the new seed line next to `HideFileExtensions`:
@@ -1060,10 +1062,18 @@ func (v *View) setSpreadAutoDetect(auto bool) {
 }
 ```
 
-- [ ] **Step 4: Run tests to confirm the expected (single) failure**
+- [ ] **Step 4: Run tests to confirm the expected build failure**
 
 Run: `.\test.ps1 ./internal/reader/... -v`
-Expected: every test PASSES except `TestView_Construction_AutoDetectOn_WideFirstPage_ShowsAlone`, which FAILS to compile with `turnToSpreadAuto undefined` — confirming the rest of this task's wiring is correct. If anything else fails, stop and fix before proceeding.
+Expected: **the whole package fails to build** (an undefined identifier fails compilation for the entire test binary, not just the one test that uses it — Go doesn't report per-test pass/fail when the package itself won't compile). You'll see something like:
+
+```
+# longbox-reader/internal/reader [longbox-reader/internal/reader.test]
+./view_test.go:XXX:XX: undefined: turnToSpreadAuto
+FAIL	longbox-reader/internal/reader [build failed]
+```
+
+This is expected and correct at this point — confirm the *only* compiler error mentioned is `turnToSpreadAuto` (or the identical error from `v.turnToSpreadAuto` inside `turnToSpread`'s new branch in `view.go`, if that's what the compiler surfaces first). If you see any *other* compile error (a typo, a mismatched signature, etc.), stop and fix it now — that's a real mistake in this task's own edits, not the expected gap.
 
 - [ ] **Step 5: Update the other constructor-calling test helpers**
 
@@ -1091,10 +1101,10 @@ func newTestViewWithPages(win fyne.Window, worker *engineworker.Worker, state En
 
 > Note: this repo's `newTestView`/etc. helpers already have `testToggleFullScreen` woven in from the earlier fullscreen-sizing-bug fix — if your working tree predates that, the fourth-from-last argument in each call above is the fullscreen callback, not something this task introduces; keep whatever's already there and just insert `false, nil` in the position shown (right after the `pageMode`/`onPageDisplayModeChanged` pair).
 
-- [ ] **Step 6: Run the full package test to confirm the expected single remaining failure**
+- [ ] **Step 6: Run the full package test to confirm the same expected build failure**
 
 Run: `.\test.ps1 ./internal/reader/... -v`
-Expected: same as Step 4 — only `TestView_Construction_AutoDetectOn_WideFirstPage_ShowsAlone` fails (compile error on `turnToSpreadAuto`), everything else passes.
+Expected: same as Step 4 — the package still fails to build, still citing `turnToSpreadAuto` as the only undefined reference (this step's helper-function edits don't add any new compile dependency, so the error should be unchanged).
 
 - [ ] **Step 7: Update `cmd/longbox-reader/main.go`'s `reader.New` call site so the whole repo still builds**
 
@@ -1122,7 +1132,24 @@ This is the core of the feature: `turnToSpreadAuto`, `nextPageAuto`, `prevPageAu
 
 - [ ] **Step 1: Write the failing tests**
 
-Add to `internal/reader/view_test.go`:
+First, a prerequisite fix to `fakeEngine` itself (`internal/reader/view_test.go`): today's `fakeEngine.SetCurrentPage` just moves `f.current` and returns the page — it never mirrors the real Engine's own auto-mark-read-on-last-page behavior (`engine/comic.Session.SetCurrentPage` calls `s.progress.SetRead(s.hash, true)` internally whenever `i == s.PageCount()-1`, confirmed in `engine/comic/session.go:250`). That's fine for every existing test (they only ever reach the fallback's explicit `MarkRead()` path, never the Engine's own internal one), but the deferred-last-page test below specifically needs to observe *that* path: a wide page shown alone via `resolveFrom` has `hasRight=false`, so `markReadFallback` (view_autodetect.go) never fires for it — by design, the real Session's own internal check is what's supposed to catch it once actually reached. Update `SetCurrentPage`:
+
+```go
+func (f *fakeEngine) SetCurrentPage(i int) (image.Image, error) {
+	if f.seekErr != nil {
+		return nil, f.seekErr
+	}
+	f.current = i
+	if i == len(f.pages)-1 {
+		f.markReadCalled = true
+	}
+	return f.pages[f.current], nil
+}
+```
+
+This mirrors the real Session's contract at the level `markReadCalled` observes (both mean "the comic became read"), and doesn't change behavior for any existing test: `TestView_TwoPageCoverMode_FinalFullPair_MarksRead` (view_test.go:967) only ever calls `SetCurrentPage` with the pair's *left* index (always `< total-1`), never the true last index directly, so it still exercises the fallback path exactly as before; `TestView_KeyHomeEnd_JumpsToFirstAndLastPage` does reach the last index via `SetCurrentPage` but never asserts on `markReadCalled` either way.
+
+Now add to `internal/reader/view_test.go`:
 
 ```go
 // TestView_AutoDetectSpreads_WorkedExample reproduces the design doc's
@@ -1331,7 +1358,7 @@ func TestView_SetSpreadAutoDetect_ReflowsImmediately(t *testing.T) {
 - [ ] **Step 2: Run tests to confirm they fail**
 
 Run: `.\test.ps1 ./internal/reader/... -v`
-Expected: FAIL to compile — `turnToSpreadAuto` still undefined (same as Task 6 Step 4/6, now with more tests depending on it too).
+Expected: same package build failure as Task 6 Steps 4/6 — `turnToSpreadAuto` still undefined (more tests now reference it, but the compiler still just reports the one undefined-identifier error; it doesn't enumerate every call site).
 
 - [ ] **Step 3: Implement `view_autodetect.go`**
 
