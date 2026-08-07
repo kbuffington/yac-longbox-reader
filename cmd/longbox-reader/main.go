@@ -320,6 +320,7 @@ func main() {
 		// false) -- len(cfg.Libraries) > 0 for them skips this branch
 		// entirely, going straight to openLibrary above instead.
 		a.cfg.HideFileExtensions = true
+		a.cfg.ReaderSpreadAutoDetect = true
 		a.openSettings()
 	}
 

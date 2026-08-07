@@ -60,6 +60,17 @@ type LibraryConfig struct {
 // deliberate no-migration precedent as Load's old flat "libraryDir" field:
 // an existing "2 pages" selection silently resets to "1 page" once after
 // upgrading (see docs/superpowers/specs/2026-08-06-reader-two-page-spread-design.md).
+// ReaderSpreadAutoDetect is the Reading Settings "Auto-detect double-page
+// spreads" checkbox (see internal/reader's spread.go/view_autodetect.go):
+// natural polarity, same shape as HideFileExtensions above (not
+// ReaderBackgroundWhite's own natural-polarity choice of which state gets
+// named "the zero value") -- cmd/longbox-reader's main() seeds this one
+// to true only for a brand new install, same call site as
+// HideFileExtensions. An existing user upgrading keeps Go's zero value
+// false (the key is simply absent from their config.json) until they
+// turn it on themselves -- deliberate opt-in, not a silent behavior
+// change on upgrade (see
+// docs/superpowers/specs/2026-08-07-reader-auto-detect-double-page-spreads-design.md).
 type Config struct {
 	Libraries                []LibraryConfig `json:"libraries"`
 	WindowWidth              int             `json:"windowWidth,omitempty"`
@@ -70,6 +81,7 @@ type Config struct {
 	HideFileExtensions       bool            `json:"hideFileExtensions,omitempty"`
 	ReaderBackgroundWhite    bool            `json:"readerBackgroundWhite,omitempty"`
 	ReaderPageDisplayMode    int             `json:"readerPageDisplayMode,omitempty"`
+	ReaderSpreadAutoDetect   bool            `json:"readerSpreadAutoDetect,omitempty"`
 }
 
 // Path returns this app's config file path in the OS user-config
