@@ -463,6 +463,44 @@ func TestResolveArbitraryThenResolveFrom_WorkedExample(t *testing.T) {
 		t.Fatalf("resolveFrom(4) = %+v, want left=4 right=5 hasRight=true", res)
 	}
 }
+
+// TestResolveFrom_ConsecutiveWidePages_EachShownAloneInTurn covers two
+// adjacent double-page spreads (e.g. a multi-page foldout): stepping
+// from the first wide page must land on the second one next, each shown
+// alone on its own screen, with no attempt to pair them together (a wide
+// left page is always shown alone regardless of what its neighbor is --
+// resolveFrom/resolveArbitrary never even check a wide left's right
+// candidate).
+func TestResolveFrom_ConsecutiveWidePages_EachShownAloneInTurn(t *testing.T) {
+	f := &fetchTracker{pages: map[int]image.Image{
+		2: wideTestImage(), 3: wideTestImage(), 4: tallTestImage(),
+	}}
+	const total = 5
+
+	res, err := resolveFrom(total, 2, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveFrom(2) error = %v", err)
+	}
+	if res.left != 2 || res.hasRight || res.showMore {
+		t.Fatalf("resolveFrom(2) = %+v, want left=2 hasRight=false showMore=false (wide, shown alone)", res)
+	}
+
+	res, err = resolveFrom(total, 3, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveFrom(3) error = %v", err)
+	}
+	if res.left != 3 || res.hasRight || res.showMore {
+		t.Fatalf("resolveFrom(3) = %+v, want left=3 hasRight=false showMore=false (also wide, also shown alone)", res)
+	}
+
+	res, err = resolveFrom(total, 4, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveFrom(4) error = %v", err)
+	}
+	if res.left != 4 || res.hasRight || res.showMore {
+		t.Fatalf("resolveFrom(4) = %+v, want left=4 hasRight=false showMore=false (dangling last page, not wide)", res)
+	}
+}
 ```
 
 - [ ] **Step 2: Run tests to confirm they fail**
@@ -1116,7 +1154,7 @@ In `cmd/longbox-reader/main.go`'s `onOpenComic`:
 			view := reader.New(a.win, a.worker, a.state, c, result.(image.Image), a.backToLibrary, a.cfg.ReaderBackgroundWhite, a.onReaderBackgroundColorChanged, reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode), a.onReaderPageDisplayModeChanged, a.cfg.ReaderSpreadAutoDetect, nil, a.toggleFullScreen)
 ```
 
-This won't fully build yet either, since `turnToSpreadAuto` is still missing — that's expected and resolved in Task 7. Skip ahead to Task 7 now; do not attempt Step 8 (commit) until Task 7's implementation makes everything compile and pass together. **Tasks 6 and 7 commit together as one commit at the end of Task 7** — see Task 7's own commit step.
+This won't fully build yet either, since `turnToSpreadAuto` is still missing — that's expected and resolved in Task 7. Skip ahead to Task 7 now; **do not commit yet** — Task 6 has no commit step of its own. Tasks 6 and 7 commit together as one commit at the end of Task 7 (see Task 7's own Step 7).
 
 ---
 
