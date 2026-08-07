@@ -46,8 +46,10 @@ anything other than the single page actually being shown.
 ## Config
 
 `internal/config.Config` gains `ReaderSpreadAutoDetect bool` (`json:"readerSpreadAutoDetect,omitempty"`),
-natural polarity — same shape as `HideFileExtensions`, not `ReaderBackgroundWhite`'s inverted-polarity
-trick. `cmd/longbox-reader/main.go`'s brand-new-install branch (where `HideFileExtensions` is seeded
+natural polarity, seeded only on a brand-new install — same shape as `HideFileExtensions`, not
+`ReaderBackgroundWhite` (which is also natural-polarity; it just happens to name its `false`/zero-value
+state "black" specifically because black is the wanted default, not an inversion of anything).
+`cmd/longbox-reader/main.go`'s brand-new-install branch (where `HideFileExtensions` is seeded
 `true`) seeds this `true` too. Existing users upgrading get Go's zero value `false` (the key is simply
 absent from their `config.json`) until they turn it on themselves in Reading Settings — deliberate,
 confirmed with the user: this is an opt-in for existing installs, not a silent behavior change on
@@ -98,29 +100,58 @@ re-running `spreadFor` on the newly-revealed page recomputes the *same* spread i
 of the two a normal pair would), every later page's naive pairing is permanently offset by one for the
 rest of the book, making backward reconstruction from index math alone ambiguous.
 
-Two resolution primitives replace `turnToSpread`'s single naive-index path (both no-ops/degrade to
-exactly today's `spreadFor` behavior when auto-detect is off or the mode is single-page):
+Both `resolveArbitrary`/`resolveFrom` run on the worker goroutine (fetching is an Engine round trip),
+and their caller needs two things back together: the resolved indices/flags (to update `curSpread`/
+`spreadAnchors`, and to decide bounds for the *next* navigation call) and the already-fetched images
+(to render — re-fetching them separately would defeat the "no extra fetches" property this whole design
+leans on). Rather than a growing tuple of returns, both return one struct that subsumes today's
+`spreadResult` (currently just `{left, right image.Image; hasRight bool}`):
+
+```go
+type spreadResolution struct {
+    left, right        int
+    leftImg, rightImg  image.Image // rightImg is nil when hasRight/showMore is false
+    hasRight, showMore bool
+}
+```
+
+Two resolution primitives replace `turnToSpread`'s single naive-index path (both reduce to exactly
+today's `spreadFor`-driven behavior, fetching the same pages in the same order, when auto-detect is
+off or the mode is single-page):
 
 - **`resolveArbitrary(mode, total, target int, fetchLeft, peekRight func(int) (image.Image, error))
-  (left, right int, hasRight, showMore bool, err error)`** — `spreadFor(mode, total, target)`'s naive
-  candidate, then the local override described above. Used only for **arbitrary jumps**: Home/End,
-  slider-seek, mode-switch, and opening/resuming a comic. Each of these resets `v.spreadAnchors` (see
-  below) to `[]int{left}`.
+  (spreadResolution, error)`** — `spreadFor(mode, total, target)`'s naive candidate, then the local
+  override described above. Used only for **arbitrary jumps**: Home/End, slider-seek, mode-switch, and
+  opening/resuming a comic in a two-page mode. Each of these resets `v.spreadAnchors` (see below) to
+  `[]int{left}`.
 - **`resolveFrom(mode, total, anchor int, fetchLeft, peekRight func(int) (image.Image, error))
-  (left, right int, hasRight, showMore bool, err error)`** — no index-parity math: `left = anchor`
-  unconditionally, then the same wide-check override applied starting there. This is what makes
-  forward stepping past an override advance instead of stalling.
+  (spreadResolution, error)`** — no index-parity math: `left = anchor` unconditionally (bounds-checked
+  against `total` by the caller before this is invoked, same as today's `target < 0 || target >= total`
+  guard), then the same wide-check override applied starting there, including `resolveFrom`'s own
+  `anchor+1 >= total` bounds check on the locally-constructed candidate `right` — mirroring the bounds
+  check `spreadFor` already does internally, since there's no naive-pairing math here to inherit it
+  from. This is what makes forward stepping past an override advance instead of stalling.
 
 `View` gains two pieces of in-memory (not persisted) state:
 
 - `spreadAnchors []int` — a stack of left-boundaries actually shown, in visiting order, cleared on
   every arbitrary jump.
-- `curSpread` — the full result of the most recent `resolveArbitrary`/`resolveFrom` call (`left`,
-  `right`, `hasRight`, `showMore`), kept in sync with whatever's actually on screen. `spreadAnchors`'
-  top entry always equals `curSpread.left`, but the stack itself only needs to remember `left` values
-  (history for `prevPage`'s pop); `curSpread` additionally carries the *current* spread's `right`/
-  `hasRight`/`showMore`, which `nextPage` needs and a bare `left`-only stack can't provide without
-  re-resolving.
+- `curSpread spreadResolution` — kept in sync with whatever's actually on screen after every resolve.
+  `spreadAnchors`' top entry always equals `curSpread.left`, but the stack itself only needs to
+  remember `left` values (history for `prevPage`'s pop); `curSpread` additionally carries the *current*
+  spread's `right`/`hasRight`/`showMore`, which `nextPage` needs and a bare `left`-only stack can't
+  provide without re-resolving.
+
+  **Single-page mode's existing "instant path"** (`newView`'s single-page branch calls
+  `v.showSpread(firstPage, nil, false)` directly, skipping a fetch entirely since `firstPage` was
+  already fetched by `enginestate.State.OpenComic` before the View exists — see the base two-page-spread
+  design) still needs `curSpread`/`spreadAnchors` seeded correctly, or a subsequent `nextPage()` call
+  would compute its anchor from a zero-valued `curSpread` instead of the resumed page. Since single-page
+  mode never runs the wide-check (auto-detect only applies to the two two-page modes) and `spreadFor`
+  trivially resolves it (`left = index, hasRight = false`), this path sets
+  `curSpread = spreadResolution{left: state.CurrentPage(), leftImg: firstPage, hasRight: false,
+  showMore: false}` and `spreadAnchors = []int{state.CurrentPage()}` directly, alongside its existing
+  `showSpread` call — no fetch added, no round trip lost.
 
 - **`nextPage()`**: computes `newAnchor` from `curSpread`, branching on whether `right` was actually
   *shown* or merely *deferred* — this distinction is exactly where the design's first draft had a bug
@@ -181,9 +212,14 @@ prefetch window.
   48×48, hidden by default and added to `CreateRenderer`'s `pageSpreadLayout` object set (currently
   `{left, right, seamLine}`, becoming `{left, right, seamLine, moreIcon}`). New setter
   `ShowMoreIndicator(bool)`, called from `View.showSpread`, toggling the icon's `Show()`/`Hide()` the
-  same way `right`'s visibility is already toggled today — `pageSpreadLayout.Layout` distinguishes the
-  indicator state from a plain full-width single by checking `moreIcon.Visible()`, mirroring the
-  existing `right.Visible()` check.
+  same way `right`'s visibility is already toggled today.
+- `pageSpreadLayout.Layout`'s existing first branch (`if !right.Visible() { ...full width... return }`)
+  would also be true while the indicator is showing (`right` is hidden in that state too, not just in
+  the plain single-page case) — so the `moreIcon.Visible()` check must come **before** that catch-all,
+  not alongside/after it, or the indicator would never render and would silently fall back to a
+  full-width `left`. Order becomes: (1) indicator showing → the new branch below; (2) `right` hidden and
+  no indicator → today's existing full-width branch, unchanged; (3) `right` visible → today's existing
+  paired-layout branch, unchanged.
 - `layoutFlushAgainstSeam` starts **returning** the `displaySize` it computes for the image passed to
   it (currently void) — the actual contain-fit rendered size, letterboxing already accounted for.
 - `pageSpreadLayout.Layout` gains a third branch: when the indicator is showing, `left` is laid out
