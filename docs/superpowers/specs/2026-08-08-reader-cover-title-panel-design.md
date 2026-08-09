@@ -24,22 +24,37 @@ it. Purely informational chrome — no new interaction model.
 
 ## Layout & sizing
 
-A vertical stack, centered as one unit in the window:
+A vertical stack, centered as one unit within whatever space `coverPanel`'s layout is given.
+
+Since `coverPanel` only shows in lockstep with `topBar`/`progressBar` (see Behavior), and it's the
+center child of the same `container.NewBorder(v.topBar, v.progressBar, nil, nil, v.coverPanel)`
+those bars live in, the size its custom `fyne.Layout` actually receives at `Layout(objects, size)`
+is Border's center-slot size: full window width, and window height minus `topBar`'s and
+`progressBar`'s current heights (confirmed against `layout/borderlayout.go`'s `BorderLayout.Layout`,
+which sizes the center object to fill exactly that remaining space). "Window size" below means this
+received `size`, not a separately-threaded canvas/window reference — nothing in `coverPanel` needs
+to know about `fyne.Window` directly, matching every other layout in this package (`pagearea.go`'s
+`pageSpreadLayout`, etc.), which likewise only ever work off the `size` their `Layout` call receives.
 
 1. **Cover image** — contain-fit (aspect ratio preserved, never cropped) within a bounding box sized
-   to 60% of the window's current width/height, capped at 480×738px. The 60%/480×738 figures are
-   starting points to be tuned visually once this is running, not hard requirements.
+   to 60% of the received width/height, capped at 480×738px. The 60%/480×738 figures are starting
+   points to be tuned visually once this is running, not hard requirements.
 2. A fixed gap.
 3. **Title chip** — a dark background hugging the title text horizontally (padded, not full-width),
-   capped at ~90% of the window's current width. The chip is normally exactly as wide as the text on
-   one line; only if the title still doesn't fit at that 90% cap (a very long title, or a very
-   narrow window) does it wrap to a second line. The chip's width is **not** tied to the cover
-   image's width — most titles are wider than the cover, and that's fine.
+   capped at ~90% of the received width. The chip is normally exactly as wide as the text on one
+   line; only if the title still doesn't fit at that 90% cap (a very long title, or a very narrow
+   window) does it wrap to a second line. The chip's width is **not** tied to the cover image's
+   width — most titles are wider than the cover, and that's fine.
 
-Both the cover box and the chip's max width are recomputed against the window's current size on
-every layout pass, so resizing the window (or toggling fullscreen) while the menus are shown
-reflows the card immediately, consistent with how `pageArea`'s own layout already responds to
-resizes.
+Both the cover box and the chip's max width are recomputed against this received size on every
+layout pass, so resizing the window (or toggling fullscreen) while the menus are shown reflows the
+card immediately, consistent with how `pageArea`'s own layout already responds to resizes.
+
+Like `pageSpreadLayout.MinSize` (`pagearea.go`), `coverPanel`'s layout's `MinSize` returns
+`fyne.NewSize(0, 0)` regardless of the card's natural content size — otherwise, while the panel is
+shown, the card's size would impose an unwanted floor on `barsLayer`'s own minimum size (a hidden
+child's `MinSize` isn't consulted at all — `borderlayout.go`'s `MinSize` skips non-`Visible()`
+children, same as its `Layout`), the same pitfall `pageSpreadLayout` already avoids.
 
 ## Cover loading
 
@@ -85,8 +100,18 @@ resizes.
   ```
 
 - `onOpenComic` passes `issueDisplayName(c)` and `a.state.CoverPath(c.Hash)` into `reader.New` as two
-  new `string` parameters, placed alongside `firstPage image.Image` (mirroring where the old
-  `c yacreader.Comic` parameter used to sit, before Phase 4 removed it).
+  new `string` parameters, `title` and `coverPath` — in that order, both placed immediately before
+  `firstPage image.Image` (mirroring where the old `c yacreader.Comic` parameter used to sit, before
+  Phase 4 removed it):
+
+  ```go
+  func New(win fyne.Window, worker *engineworker.Worker, state Engine, title string, coverPath string, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), onToggleFullScreen func()) *View
+  ```
+
+  `newView` takes the same two params in the same position, plus its existing trailing `dispatch
+  func(func())`. Both being `string`-typed means a caller could swap them without a compile error;
+  callers must be written carefully (`title` first, `coverPath` second) since Go can't catch the
+  swap for us.
 
 ## Component architecture
 
@@ -98,7 +123,14 @@ resizes.
   gives its center child the full remaining space between top/bottom, which is exactly the region
   `coverPanel`'s own layout needs to center the card within.
 - `View.showBars`/`hideBars` gain one call each (`v.coverPanel.Show()`/`Hide()`), alongside the
-  existing `topBar`/`progressBar` calls — no other change to the show/hide mechanism.
+  existing `topBar`/`progressBar` calls. In `showBars`, `v.coverPanel.Show()` must be added *before*
+  the existing `v.barsLayer.Refresh()` call (in the same spot `topBar.Show()`/`progressBar.Show()`
+  already occupy) — `Refresh()` is what makes `barsLayer` recompute layout for children whose
+  `Visible()` state just changed (a child's own `Show()`/`Hide()` doesn't trigger its parent's
+  `Layout` by itself; see `showSpread`'s doc comment for the identical reasoning already documented
+  in this file), so `coverPanel` needs to be part of that same batch, not a call tacked on after.
+  `hideBars` has no equivalent `Refresh()` call to order against — `v.coverPanel.Hide()` just joins
+  `topBar.Hide()`/`progressBar.Hide()` there directly.
 - `newView` constructs `v.coverPanel = newCoverPanel(title, coverPath, v.dispatch)` and starts
   hidden, same as `topBar`/`progressBar` (`hideBars()` is already called at the end of `newView`).
 
