@@ -4,9 +4,10 @@
 // hidden; any zone just dismisses them while shown), arrow-key/spacebar
 // navigation (plus Home/End to jump straight to the first/last page,
 // unaffected by menu visibility), a top overlay bar (pages-per-screen
-// dropdown, settings cog) and a bottom overlay progress
-// bar (current page, a draggable slider, total pages) that show together
-// on Enter/Return or a center-zone tap and hide together on Escape or
+// dropdown, settings cog), a centered "now reading" card (cover
+// thumbnail + title -- see coverpanel.go) and a bottom overlay progress
+// bar (current page, a draggable slider, total pages) that all show
+// together on Enter/Return or a center-zone tap and hide together on Escape or
 // any tap while shown, with a semi-transparent overlay over the page art
 // while shown to make that clear. Auto-hide-after-a-delay exists but is
 // currently paused (see autoHideBarsEnabled), independent of
@@ -113,6 +114,7 @@ type View struct {
 
 	topBar         *topBar
 	progressBar    *progressBar
+	coverPanel     *coverPanel
 	backButton     *backButton
 	barsLayer      *fyne.Container
 	barsHideTimer  *time.Timer
@@ -127,21 +129,25 @@ type View struct {
 
 // New builds a Reader view already showing firstPage (the comic's
 // current page, already fetched by the caller via
-// enginestate.State.OpenComic). onBack is called once the comic has been
-// closed (see back), so the caller can swap window content back to the
-// Library view. backgroundWhite seeds the page area's letterbox
+// enginestate.State.OpenComic). title and coverPath feed the centered
+// "now reading" card (see coverpanel.go) -- title is the issue's display
+// name (no file extension, no app-name suffix), coverPath its cover
+// thumbnail's file path (a decode failure or empty path shows a
+// broken-cover placeholder instead). onBack is called once the comic has
+// been closed (see back), so the caller can swap window content back to
+// the Library view. backgroundWhite seeds the page area's letterbox
 // background (see internal/config.Config's ReaderBackgroundWhite, whose
 // zero value is false/black); onBackgroundColorChanged is called with
 // the new value whenever the Reading Settings dialog's toggle changes
 // it, so the caller can persist it.
-func New(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), onToggleFullScreen func()) *View {
-	return newView(win, worker, state, firstPage, onBack, backgroundWhite, onBackgroundColorChanged, pageMode, onPageDisplayModeChanged, autoDetectSpreads, onSpreadAutoDetectChanged, onToggleFullScreen, fyne.Do)
+func New(win fyne.Window, worker *engineworker.Worker, state Engine, title string, coverPath string, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), onToggleFullScreen func()) *View {
+	return newView(win, worker, state, title, coverPath, firstPage, onBack, backgroundWhite, onBackgroundColorChanged, pageMode, onPageDisplayModeChanged, autoDetectSpreads, onSpreadAutoDetectChanged, onToggleFullScreen, fyne.Do)
 }
 
 // newView is New's real constructor, taking dispatch explicitly so tests
 // can install their channel-based dispatch -- same reasoning as
 // internal/library's newView.
-func newView(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), onToggleFullScreen func(), dispatch func(func())) *View {
+func newView(win fyne.Window, worker *engineworker.Worker, state Engine, title string, coverPath string, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), onToggleFullScreen func(), dispatch func(func())) *View {
 	v := &View{
 		worker:                    worker,
 		state:                     state,
@@ -159,6 +165,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, firstPa
 
 	v.topBar = newTopBar(v.pageMode, v.openReadingSettings, v.setPageDisplayMode)
 	v.progressBar = newProgressBar(state.PageCount(), v.seekPage)
+	v.coverPanel = newCoverPanel(title, coverPath, v.dispatch)
 	v.backButton = newBackButton(backgroundWhite, v.back)
 
 	v.pageImageLeft = newReaderPageImage()
@@ -167,9 +174,9 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, firstPa
 	v.pageArea = newPageArea(v.pageImageLeft, v.pageImageRight, backgroundColor(backgroundWhite), v.pageAreaTapped)
 
 	// pageArea is the sole layer that determines the window's content
-	// size: both fading bars float over it as a single Border with no
-	// center object (top=topBar, bottom=progressBar) stacked on top, so
-	// showing/hiding either bar -- via the show/hide interaction or
+	// size: both fading bars float over it as a single Border (top=topBar,
+	// bottom=progressBar, center=coverPanel) stacked on top, so
+	// showing/hiding any of them -- via the show/hide interaction or
 	// fullscreen -- never resizes the image (last in a Stack renders/hit-tests on top --
 	// see layout.NewStackLayout's doc comment and
 	// internal/driver/util.go's FindObjectAtPositionMatching, both
@@ -180,7 +187,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, firstPa
 	// visible regardless of the other bars' fade state. Padded to match
 	// topBar's own inner padding so the button lines up with where it
 	// used to sit when it was still part of topBar.
-	v.barsLayer = container.NewBorder(v.topBar, v.progressBar, nil, nil)
+	v.barsLayer = container.NewBorder(v.topBar, v.progressBar, nil, nil, v.coverPanel)
 	backLayer := container.NewBorder(
 		container.New(layout.NewCustomPaddedLayout(progressBarPadding, progressBarPadding, progressBarPadding, progressBarPadding), container.NewHBox(v.backButton)),
 		nil, nil, nil,
@@ -303,6 +310,7 @@ func (v *View) showSpread(left, right image.Image, hasRight, showMore bool) {
 func (v *View) showBars() {
 	v.topBar.Show()
 	v.progressBar.Show()
+	v.coverPanel.Show()
 	v.pageArea.SetOverlayVisible(true)
 	// container.NewBorder's layout skips resizing top/bottom children
 	// while they're Hidden, so if the window was resized (e.g. an F
@@ -326,6 +334,7 @@ func (v *View) showBars() {
 func (v *View) hideBars() {
 	v.topBar.Hide()
 	v.progressBar.Hide()
+	v.coverPanel.Hide()
 	v.pageArea.SetOverlayVisible(false)
 	v.backButton.SetBarVisible(false)
 	if v.barsHideTimer != nil {
