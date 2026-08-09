@@ -181,16 +181,8 @@ func decodeCoverFile(path string) (image.Image, error) {
 }
 
 // coverPanelLayout centers a vertical "card" (cover image, then a fixed
-// gap, then the title chip) within whatever width it's given -- see
-// view.go's barsLayer wiring for what that width actually is (Border's
-// center slot gets the full window width unreduced, since barsLayer's
-// Border has no left/right children). Height is deliberately NOT taken
-// from that same given size, though: Border's center slot height is
-// window height minus topBar/progressBar's current heights, and
-// coverPanelHeightFraction is meant to track the window's true height
-// (so the cover's cap stays the same whether or not the bars happen to
-// be showing, even though in practice the panel is never visible
-// without them) -- win.Canvas().Size().Height is used for that instead.
+// gap, then the title chip) within whatever width/height it's given.
+// win is passed here to calculate the true height of the window
 type coverPanelLayout struct {
 	win fyne.Window
 }
