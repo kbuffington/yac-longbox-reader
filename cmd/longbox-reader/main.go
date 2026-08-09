@@ -146,26 +146,32 @@ func (a *application) onOpenComic(c yacreader.Comic) {
 				dialog.ShowError(err, a.win)
 				return
 			}
-			view := reader.New(a.win, a.worker, a.state, result.(image.Image), a.backToLibrary, a.cfg.ReaderBackgroundWhite, a.onReaderBackgroundColorChanged, reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode), a.onReaderPageDisplayModeChanged, a.cfg.ReaderSpreadAutoDetect, a.onReaderSpreadAutoDetectChanged, a.toggleFullScreen)
+			view := reader.New(a.win, a.worker, a.state, issueDisplayName(c), a.state.CoverPath(c.Hash), result.(image.Image), a.backToLibrary, a.cfg.ReaderBackgroundWhite, a.onReaderBackgroundColorChanged, reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode), a.onReaderPageDisplayModeChanged, a.cfg.ReaderSpreadAutoDetect, a.onReaderSpreadAutoDetectChanged, a.toggleFullScreen)
 			a.win.SetContent(view.CanvasObject())
 			a.win.SetTitle(windowTitleForComic(c))
 		})
 	})
 }
 
-// windowTitleForComic returns the OS title bar text to show while c is
-// open in the Reader: c.Title if YACReader has that metadata set (never
-// has a file extension baked in), else c.FileName with a trailing
-// .cbz/.cbr extension stripped -- a file extension never belongs in a
-// window title, and always suffixed with " - "+appTitle so the
-// taskbar/alt-tab entry still reads as this app, not just the issue
-// name.
-func windowTitleForComic(c yacreader.Comic) string {
-	name := c.Title
-	if name == "" {
-		name = stripKnownExtension(c.FileName)
+// issueDisplayName returns c's display name: c.Title if YACReader has
+// that metadata set (never has a file extension baked in), else
+// c.FileName with a trailing .cbz/.cbr extension stripped -- a file
+// extension never belongs in a display name. Shared by
+// windowTitleForComic (OS title bar) and onOpenComic (the Reader's
+// cover/title panel), so both always agree on the same issue name.
+func issueDisplayName(c yacreader.Comic) string {
+	if c.Title != "" {
+		return c.Title
 	}
-	return name + " - " + appTitle
+	return stripKnownExtension(c.FileName)
+}
+
+// windowTitleForComic returns the OS title bar text to show while c is
+// open in the Reader: issueDisplayName(c), always suffixed with
+// " - "+appTitle so the taskbar/alt-tab entry still reads as this app,
+// not just the issue name.
+func windowTitleForComic(c yacreader.Comic) string {
+	return issueDisplayName(c) + " - " + appTitle
 }
 
 // stripKnownExtension removes a trailing ".cbz"/".cbr" (case-insensitive)
