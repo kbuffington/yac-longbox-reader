@@ -106,7 +106,8 @@ func newCoverPanelWithDecode(title, coverPath string, decode func(path string) (
 		title:   widget.NewLabel(title),
 	}
 	p.cover.FillMode = canvas.ImageFillContain
-	p.title.Wrapping = fyne.TextWrapWord
+	// p.title.Wrapping is set dynamically by coverPanelLayout.Layout on
+	// every layout pass (see its doc comment), not fixed here.
 
 	raw := container.New(coverPanelLayout{}, p.cover, p.titleBg, p.title)
 	// overlayBarColors (progressbar.go) forces white text so the title
@@ -203,6 +204,14 @@ func (coverPanelLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	chipBg := objects[1].(*canvas.Rectangle)
 	title := objects[2].(*widget.Label)
 
+	// A degenerate (0-sized) Layout pass happens at construction time --
+	// container.NewThemeOverride's own constructor calls Refresh() on its
+	// wrapped content before this widget has ever been given real
+	// dimensions. Nothing meaningful can be laid out yet, so skip it.
+	if size.Width <= 0 || size.Height <= 0 {
+		return
+	}
+
 	boxW := size.Width * coverPanelSizeFraction
 	if boxW > coverPanelMaxWidth {
 		boxW = coverPanelMaxWidth
@@ -215,24 +224,37 @@ func (coverPanelLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 
 	chipCapWidth := size.Width * titleChipMaxWidthFraction
 
-	// Measure title's natural (unwrapped) footprint via a generously
-	// large probe box, then re-resize to whichever is narrower: that
-	// natural width, or the cap (forcing a wrap). widget.Label's own
-	// RichText renderer insets its text by theme.InnerPadding() on
-	// every side regardless of the box size it's given (see
-	// internal/library/tile.go's titleStatusGap comment for the same
-	// quirk), so MinSize()'s result already includes that inset --
-	// titleBg is sized to match it exactly, with no additional padding
-	// layered on top.
+	// Measure title's natural (unwrapped) width with Wrapping temporarily
+	// off. This isn't optional bookkeeping: Fyne's RichText (which Label
+	// renders through) only reports a real content-based MinSize().Width
+	// when Wrapping is off -- with wrapping on, wrapped text can always
+	// be squeezed into an arbitrarily narrow column one word at a time,
+	// so MinSize().Width degenerates to just 2*theme.InnerPadding()
+	// regardless of content (confirmed directly against Fyne's own
+	// source, widget/richtext.go's textRenderer.calculateMin: the
+	// content-width accumulation is inside an `if wrap == TextWrapOff`
+	// guard). MinSize().Height has no such guard and stays meaningful
+	// even with wrapping on, which is what the wrapped branch below
+	// relies on. widget.Label's own RichText renderer insets its text by
+	// theme.InnerPadding() on every side regardless of the box size it's
+	// given (see internal/library/tile.go's titleStatusGap comment for
+	// the same quirk), so both MinSize() results already include that
+	// inset -- titleBg is sized to match exactly, with no additional
+	// padding layered on top.
+	title.Wrapping = fyne.TextWrapOff
 	title.Resize(fyne.NewSize(coverPanelProbeSize, coverPanelProbeSize))
 	natural := title.MinSize()
-	labelWidth := natural.Width
-	if labelWidth > chipCapWidth {
-		labelWidth = chipCapWidth
+
+	var labelSize fyne.Size
+	if natural.Width <= chipCapWidth {
+		title.Resize(natural)
+		labelSize = natural
+	} else {
+		title.Wrapping = fyne.TextWrapWord
+		title.Resize(fyne.NewSize(chipCapWidth, coverPanelProbeSize))
+		labelSize = fyne.NewSize(chipCapWidth, title.MinSize().Height)
+		title.Resize(labelSize)
 	}
-	title.Resize(fyne.NewSize(labelWidth, coverPanelProbeSize))
-	labelSize := fyne.NewSize(labelWidth, title.MinSize().Height)
-	title.Resize(labelSize)
 
 	totalHeight := coverSize.Height + coverPanelGap + labelSize.Height
 	top := (size.Height - totalHeight) / 2

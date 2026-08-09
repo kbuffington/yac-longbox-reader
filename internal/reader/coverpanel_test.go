@@ -6,6 +6,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/theme"
 )
 
 func syncDispatch(fn func()) { fn() }
@@ -120,5 +121,78 @@ func TestCoverPanelLayout_CoverAspectPreserved(t *testing.T) {
 	want := fyne.NewSize(60, 600)
 	if got := p.cover.Size(); !sizeApproxEqual(got, want) {
 		t.Errorf("cover.Size() = %v, want %v", got, want)
+	}
+}
+
+// TestCoverPanelLayout_TitleChip_ShortTitle_HugsSingleLine confirms a
+// short title's chip exactly matches the label's own rendered size (no
+// extra padding), well under the 90%-of-window cap (proving it's
+// hugging the text, not capped) but comfortably wider than
+// 2*theme.InnerPadding() alone -- the degenerate value
+// widget.Label.MinSize().Width falls back to whenever Wrapping is left
+// on (see coverPanelLayout.Layout's doc comment); a regression back to
+// measuring width with wrapping on would still pass a bare "< cap"
+// check since that degenerate value is tiny, so this pins down that the
+// measurement is actually content-based instead.
+func TestCoverPanelLayout_TitleChip_ShortTitle_HugsSingleLine(t *testing.T) {
+	p := newCoverPanel("Foo 1", "", syncDispatch)
+	win := test.NewTempWindow(t, p)
+	win.Resize(fyne.NewSize(2000, 2000))
+	p.Resize(fyne.NewSize(2000, 2000))
+
+	if got, want := p.titleBg.Size(), p.title.Size(); got != want {
+		t.Errorf("titleBg.Size() = %v, want %v (exactly the label's own size)", got, want)
+	}
+	if cap := float32(2000) * titleChipMaxWidthFraction; p.titleBg.Size().Width >= cap {
+		t.Errorf("titleBg.Size().Width = %v, want well under the %v cap (short title should hug, not cap)", p.titleBg.Size().Width, cap)
+	}
+	if minSane := float32(30); p.titleBg.Size().Width < minSane {
+		t.Errorf("titleBg.Size().Width = %v, want > %v (content-based, not the wrapping-on degenerate minimum)", p.titleBg.Size().Width, minSane)
+	}
+}
+
+// TestCoverPanelLayout_TitleChip_LongTitle_WrapsAndCapsWidth confirms a
+// title too long to fit at the 90%-of-window cap wraps instead of
+// exceeding it: width is pinned exactly to the cap, and height grows
+// past a generous single-line bound, proving multiple lines were laid
+// out.
+func TestCoverPanelLayout_TitleChip_LongTitle_WrapsAndCapsWidth(t *testing.T) {
+	long := ""
+	for i := 0; i < 30; i++ {
+		long += "Very Long Issue Title "
+	}
+	p := newCoverPanel(long, "", syncDispatch)
+	win := test.NewTempWindow(t, p)
+	win.Resize(fyne.NewSize(300, 1000))
+	p.Resize(fyne.NewSize(300, 1000))
+
+	wantWidth := float32(300) * titleChipMaxWidthFraction
+	if got := p.titleBg.Size().Width; got != wantWidth {
+		t.Errorf("titleBg.Size().Width = %v, want exactly %v (capped)", got, wantWidth)
+	}
+	if minMultiLine := theme.TextSize() * 1.5; p.titleBg.Size().Height <= minMultiLine {
+		t.Errorf("titleBg.Size().Height = %v, want > %v (evidence of wrapping to multiple lines)", p.titleBg.Size().Height, minMultiLine)
+	}
+}
+
+// TestCoverPanelLayout_ChipBelowCoverWithGap confirms the two-piece
+// card's vertical relationship: the chip sits exactly coverPanelGap
+// below the cover's bottom edge, and both are centered on the same
+// vertical midline.
+func TestCoverPanelLayout_ChipBelowCoverWithGap(t *testing.T) {
+	p := newCoverPanel("Foo", "", syncDispatch)
+	win := test.NewTempWindow(t, p)
+	win.Resize(fyne.NewSize(800, 800))
+	p.Resize(fyne.NewSize(800, 800))
+
+	wantChipY := p.cover.Position().Y + p.cover.Size().Height + coverPanelGap
+	if got := p.titleBg.Position().Y; got != wantChipY {
+		t.Errorf("titleBg.Position().Y = %v, want %v (coverPanelGap below the cover)", got, wantChipY)
+	}
+
+	coverMid := p.cover.Position().X + p.cover.Size().Width/2
+	chipMid := p.titleBg.Position().X + p.titleBg.Size().Width/2
+	if diff := coverMid - chipMid; diff > 0.01 || diff < -0.01 {
+		t.Errorf("cover midline = %v, chip midline = %v, want equal (both centered)", coverMid, chipMid)
 	}
 }
