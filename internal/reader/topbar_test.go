@@ -7,18 +7,10 @@ import (
 	"fyne.io/fyne/v2/test"
 )
 
-func TestNewTopBar_SetsTitle(t *testing.T) {
-	tb := newTopBar("Saga 01", PageDisplaySingle, func() {}, func(PageDisplayMode) {})
-
-	if tb.titleLabel.Text != "Saga 01" {
-		t.Errorf("titleLabel.Text = %q, want %q", tb.titleLabel.Text, "Saga 01")
-	}
-}
-
 func TestTopBar_SettingsButton_InvokesOnSettings(t *testing.T) {
 	_ = test.NewApp()
 	var settingsCalled bool
-	tb := newTopBar("", PageDisplaySingle, func() { settingsCalled = true }, func(PageDisplayMode) {})
+	tb := newTopBar(PageDisplaySingle, func() { settingsCalled = true }, func(PageDisplayMode) {})
 
 	test.Tap(tb.settingsBtn)
 
@@ -40,7 +32,7 @@ func TestNewTopBar_SeedsDropdownFromInitialMode(t *testing.T) {
 		{PageDisplayTwoPageCover, 2},
 	}
 	for _, c := range cases {
-		tb := newTopBar("", c.mode, func() {}, func(PageDisplayMode) {})
+		tb := newTopBar(c.mode, func() {}, func(PageDisplayMode) {})
 		if tb.pagesDropdown.Selected != c.wantIndex {
 			t.Errorf("newTopBar(mode=%d).pagesDropdown.Selected = %d, want %d", c.mode, tb.pagesDropdown.Selected, c.wantIndex)
 		}
@@ -54,7 +46,7 @@ func TestTopBar_PagesDropdown_InvokesOnPagesChanged(t *testing.T) {
 	_ = test.NewApp()
 	var got PageDisplayMode
 	called := false
-	tb := newTopBar("", PageDisplaySingle, func() {}, func(mode PageDisplayMode) { called = true; got = mode })
+	tb := newTopBar(PageDisplaySingle, func() {}, func(mode PageDisplayMode) { called = true; got = mode })
 	_ = test.NewTempWindow(t, tb)
 
 	tb.pagesDropdown.Tapped(&fyne.PointEvent{})
@@ -71,7 +63,7 @@ func TestTopBar_PagesDropdown_ThirdOption_SelectsTwoPageCover(t *testing.T) {
 	_ = test.NewApp()
 	var got PageDisplayMode
 	called := false
-	tb := newTopBar("", PageDisplaySingle, func() {}, func(mode PageDisplayMode) { called = true; got = mode })
+	tb := newTopBar(PageDisplaySingle, func() {}, func(mode PageDisplayMode) { called = true; got = mode })
 	_ = test.NewTempWindow(t, tb)
 
 	if len(tb.pagesDropdown.Options) != 3 {

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strings"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
@@ -20,6 +21,12 @@ import (
 	"longbox-reader/internal/reader"
 	"longbox-reader/internal/settings"
 )
+
+// appTitle is this app's own name, as shown in the OS window's title bar
+// (both on its own, in the Library, and as the suffix while a comic is
+// open -- see windowTitleForComic) and passed to app.NewWindow at
+// startup.
+const appTitle = "Longbox Reader"
 
 type application struct {
 	win         fyne.Window
@@ -128,6 +135,8 @@ func (a *application) openSettings() {
 // slow) and only switches to the Reader view once that succeeds -- a
 // failure to open shows an error dialog and leaves the Library view
 // showing, rather than switching to a Reader with nothing to display.
+// Also sets the OS window's title bar to the issue being read (see
+// windowTitleForComic) -- backToLibrary resets it back to appTitle alone.
 func (a *application) onOpenComic(c yacreader.Comic) {
 	a.worker.Submit(func() (any, error) {
 		return a.state.OpenComic(c)
@@ -137,10 +146,41 @@ func (a *application) onOpenComic(c yacreader.Comic) {
 				dialog.ShowError(err, a.win)
 				return
 			}
-			view := reader.New(a.win, a.worker, a.state, c, result.(image.Image), a.backToLibrary, a.cfg.ReaderBackgroundWhite, a.onReaderBackgroundColorChanged, reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode), a.onReaderPageDisplayModeChanged, a.cfg.ReaderSpreadAutoDetect, a.onReaderSpreadAutoDetectChanged, a.toggleFullScreen)
+			view := reader.New(a.win, a.worker, a.state, result.(image.Image), a.backToLibrary, a.cfg.ReaderBackgroundWhite, a.onReaderBackgroundColorChanged, reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode), a.onReaderPageDisplayModeChanged, a.cfg.ReaderSpreadAutoDetect, a.onReaderSpreadAutoDetectChanged, a.toggleFullScreen)
 			a.win.SetContent(view.CanvasObject())
+			a.win.SetTitle(windowTitleForComic(c))
 		})
 	})
+}
+
+// windowTitleForComic returns the OS title bar text to show while c is
+// open in the Reader: c.Title if YACReader has that metadata set (never
+// has a file extension baked in), else c.FileName with a trailing
+// .cbz/.cbr extension stripped -- a file extension never belongs in a
+// window title, and always suffixed with " - "+appTitle so the
+// taskbar/alt-tab entry still reads as this app, not just the issue
+// name.
+func windowTitleForComic(c yacreader.Comic) string {
+	name := c.Title
+	if name == "" {
+		name = stripKnownExtension(c.FileName)
+	}
+	return name + " - " + appTitle
+}
+
+// stripKnownExtension removes a trailing ".cbz"/".cbr" (case-insensitive)
+// from name, if present -- the archive extensions this app's Engine
+// recognizes (see engine/archive). A no-op for names with any other or
+// no extension. Deliberately duplicated from internal/library's
+// identically-named, unexported helper rather than shared across the
+// package boundary.
+func stripKnownExtension(name string) string {
+	for _, ext := range []string{".cbz", ".cbr"} {
+		if len(name) > len(ext) && strings.EqualFold(name[len(name)-len(ext):], ext) {
+			return name[:len(name)-len(ext)]
+		}
+	}
+	return name
 }
 
 // onReaderBackgroundColorChanged persists a Reading Settings background-
@@ -190,6 +230,7 @@ func (a *application) onReaderSpreadAutoDetectChanged(auto bool) {
 func (a *application) backToLibrary() {
 	a.libraryView.Refresh()
 	a.win.SetContent(a.libraryView.CanvasObject())
+	a.win.SetTitle(appTitle)
 }
 
 // toggleFullScreen is the Reader and Library views' shared F-key handler
@@ -246,7 +287,7 @@ func main() {
 	// Fyne stores its preferences under a separate %AppData%/fyne/<ID>
 	// subtree, so there's no overlap with internal/config's own file.
 	fyneApp := app.NewWithID("longbox-reader")
-	win := fyneApp.NewWindow("Longbox Reader")
+	win := fyneApp.NewWindow(appTitle)
 
 	// Fyne windows reserve theme.Padding() around their content by
 	// default, showing the canvas's own background color (light grey/

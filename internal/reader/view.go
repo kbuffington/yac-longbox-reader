@@ -3,8 +3,8 @@
 // previous page, show the menus, next page -- while the menus are
 // hidden; any zone just dismisses them while shown), arrow-key/spacebar
 // navigation (plus Home/End to jump straight to the first/last page,
-// unaffected by menu visibility), a top overlay bar (comic title,
-// pages-per-screen dropdown, settings cog) and a bottom overlay progress
+// unaffected by menu visibility), a top overlay bar (pages-per-screen
+// dropdown, settings cog) and a bottom overlay progress
 // bar (current page, a draggable slider, total pages) that show together
 // on Enter/Return or a center-zone tap and hide together on Escape or
 // any tap while shown, with a semi-transparent overlay over the page art
@@ -29,7 +29,6 @@ import (
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/layout"
 
-	"longbox-reader/engine/yacreader"
 	"longbox-reader/internal/engineworker"
 )
 
@@ -128,22 +127,21 @@ type View struct {
 
 // New builds a Reader view already showing firstPage (the comic's
 // current page, already fetched by the caller via
-// enginestate.State.OpenComic) for comic c. onBack is called once the
-// comic has been closed (see back), so the caller can swap window
-// content back to the Library view. backgroundWhite seeds the page
-// area's letterbox background (see internal/config.Config's
-// ReaderBackgroundWhite, whose zero value is false/black);
-// onBackgroundColorChanged is called with the new value whenever the
-// Reading Settings dialog's toggle changes it, so the caller can persist
-// it.
-func New(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), onToggleFullScreen func()) *View {
-	return newView(win, worker, state, c, firstPage, onBack, backgroundWhite, onBackgroundColorChanged, pageMode, onPageDisplayModeChanged, autoDetectSpreads, onSpreadAutoDetectChanged, onToggleFullScreen, fyne.Do)
+// enginestate.State.OpenComic). onBack is called once the comic has been
+// closed (see back), so the caller can swap window content back to the
+// Library view. backgroundWhite seeds the page area's letterbox
+// background (see internal/config.Config's ReaderBackgroundWhite, whose
+// zero value is false/black); onBackgroundColorChanged is called with
+// the new value whenever the Reading Settings dialog's toggle changes
+// it, so the caller can persist it.
+func New(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), onToggleFullScreen func()) *View {
+	return newView(win, worker, state, firstPage, onBack, backgroundWhite, onBackgroundColorChanged, pageMode, onPageDisplayModeChanged, autoDetectSpreads, onSpreadAutoDetectChanged, onToggleFullScreen, fyne.Do)
 }
 
 // newView is New's real constructor, taking dispatch explicitly so tests
 // can install their channel-based dispatch -- same reasoning as
 // internal/library's newView.
-func newView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), onToggleFullScreen func(), dispatch func(func())) *View {
+func newView(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), onToggleFullScreen func(), dispatch func(func())) *View {
 	v := &View{
 		worker:                    worker,
 		state:                     state,
@@ -159,7 +157,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacre
 		onToggleFullScreen:        onToggleFullScreen,
 	}
 
-	v.topBar = newTopBar(comicTitle(c), v.pageMode, v.openReadingSettings, v.setPageDisplayMode)
+	v.topBar = newTopBar(v.pageMode, v.openReadingSettings, v.setPageDisplayMode)
 	v.progressBar = newProgressBar(state.PageCount(), v.seekPage)
 	v.backButton = newBackButton(backgroundWhite, v.back)
 
@@ -225,13 +223,6 @@ func newReaderPageImage() *canvas.Image {
 	img.FillMode = canvas.ImageFillContain
 	img.ScaleMode = canvas.ImageScaleFastest
 	return img
-}
-
-func comicTitle(c yacreader.Comic) string {
-	if c.Title != "" {
-		return c.Title
-	}
-	return c.FileName
 }
 
 // backgroundColor maps the Reading Settings "Background color" toggle's

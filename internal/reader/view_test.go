@@ -10,7 +10,6 @@ import (
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
 
-	"longbox-reader/engine/yacreader"
 	"longbox-reader/internal/engineworker"
 )
 
@@ -110,9 +109,9 @@ func (f *fakeEngine) CloseComic() error {
 // goroutine instead. backgroundWhite defaults to false (black) and
 // onBackgroundColorChanged to nil -- see newTestViewWithBackground for
 // tests that need to control or observe those.
-func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, onBack func()) (*View, chan func()) {
+func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, onBack func()) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, c, firstPage, onBack, false, nil, PageDisplaySingle, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, firstPage, onBack, false, nil, PageDisplaySingle, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -128,9 +127,9 @@ func testToggleFullScreen(win fyne.Window) func() {
 // newTestViewWithBackground is newTestView plus explicit control over the
 // background-color constructor param and its change callback, for tests
 // that exercise the Reading Settings background-color feature.
-func newTestViewWithBackground(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, backgroundWhite bool, onBackgroundColorChanged func(bool)) (*View, chan func()) {
+func newTestViewWithBackground(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, backgroundWhite bool, onBackgroundColorChanged func(bool)) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, c, firstPage, func() {}, backgroundWhite, onBackgroundColorChanged, PageDisplaySingle, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, firstPage, func() {}, backgroundWhite, onBackgroundColorChanged, PageDisplaySingle, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -140,9 +139,9 @@ func newTestViewWithBackground(win fyne.Window, worker *engineworker.Worker, sta
 // Two-page modes route their initial render through turnToSpread's async
 // worker round trip (see newView), so callers passing a non-single mode
 // must drainOne(t, pending) once before asserting on the initial display.
-func newTestViewWithPages(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, pageMode PageDisplayMode, onPageDisplayModeChanged func(PageDisplayMode)) (*View, chan func()) {
+func newTestViewWithPages(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, pageMode PageDisplayMode, onPageDisplayModeChanged func(PageDisplayMode)) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, c, firstPage, func() {}, false, nil, pageMode, onPageDisplayModeChanged, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, firstPage, func() {}, false, nil, pageMode, onPageDisplayModeChanged, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -151,9 +150,9 @@ func newTestViewWithPages(win fyne.Window, worker *engineworker.Worker, state En
 // path. Two-page modes route their initial render through the worker
 // (same as newTestViewWithPages), so callers must drainOne(t, pending)
 // once before asserting on the initial display.
-func newTestViewWithAutoDetect(win fyne.Window, worker *engineworker.Worker, state Engine, c yacreader.Comic, firstPage image.Image, pageMode PageDisplayMode, autoDetectSpreads bool) (*View, chan func()) {
+func newTestViewWithAutoDetect(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, pageMode PageDisplayMode, autoDetectSpreads bool) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, c, firstPage, func() {}, false, nil, pageMode, nil, autoDetectSpreads, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, firstPage, func() {}, false, nil, pageMode, nil, autoDetectSpreads, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -179,7 +178,7 @@ func TestView_Construction_AutoDetectOn_WideFirstPage_ShowsAlone(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestViewWithAutoDetect(win, worker, engine, yacreader.Comic{}, pages[0], PageDisplayTwoPage, true)
+	v, pending := newTestViewWithAutoDetect(win, worker, engine, pages[0], PageDisplayTwoPage, true)
 	win.SetContent(v.CanvasObject())
 	drainOne(t, pending)
 
@@ -201,7 +200,7 @@ func TestView_AutoDetectSpreads_WorkedExample(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestViewWithAutoDetect(win, worker, engine, yacreader.Comic{}, pages[0], PageDisplayTwoPage, true)
+	v, pending := newTestViewWithAutoDetect(win, worker, engine, pages[0], PageDisplayTwoPage, true)
 	win.SetContent(v.CanvasObject())
 	drainOne(t, pending) // newView's construction-time turnToSpread
 
@@ -262,7 +261,7 @@ func TestView_AutoDetectSpreads_MarkRead_DeferredLastPage(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestViewWithAutoDetect(win, worker, engine, yacreader.Comic{}, pages[0], PageDisplayTwoPage, true)
+	v, pending := newTestViewWithAutoDetect(win, worker, engine, pages[0], PageDisplayTwoPage, true)
 	win.SetContent(v.CanvasObject())
 	drainOne(t, pending)
 
@@ -296,7 +295,7 @@ func TestView_AutoDetectSpreads_MarkRead_OrdinaryFinalPair(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestViewWithAutoDetect(win, worker, engine, yacreader.Comic{}, pages[2], PageDisplayTwoPage, true)
+	v, pending := newTestViewWithAutoDetect(win, worker, engine, pages[2], PageDisplayTwoPage, true)
 	win.SetContent(v.CanvasObject())
 	drainOne(t, pending)
 
@@ -319,7 +318,7 @@ func TestView_AutoDetectSpreads_PrevPage_NoStackHistory_FallsBack(t *testing.T) 
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestViewWithAutoDetect(win, worker, engine, yacreader.Comic{}, pages[2], PageDisplayTwoPage, true)
+	v, pending := newTestViewWithAutoDetect(win, worker, engine, pages[2], PageDisplayTwoPage, true)
 	win.SetContent(v.CanvasObject())
 	drainOne(t, pending) // lands on (2,3), no stack history before it
 
@@ -341,7 +340,7 @@ func TestView_AutoDetectSpreads_PrevPage_AtBookStart_NoOp(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestViewWithAutoDetect(win, worker, engine, yacreader.Comic{}, pages[0], PageDisplayTwoPage, true)
+	v, pending := newTestViewWithAutoDetect(win, worker, engine, pages[0], PageDisplayTwoPage, true)
 	win.SetContent(v.CanvasObject())
 	drainOne(t, pending)
 
@@ -368,7 +367,7 @@ func TestView_SetSpreadAutoDetect_ReflowsImmediately(t *testing.T) {
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 	pending := make(chan func(), 8)
 	var gotChange bool
-	v := newView(win, worker, engine, yacreader.Comic{}, pages[0], func() {}, false, nil, PageDisplayTwoPage, nil, false, func(auto bool) { gotChange = auto }, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, engine, pages[0], func() {}, false, nil, PageDisplayTwoPage, nil, false, func(auto bool) { gotChange = auto }, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	win.SetContent(v.CanvasObject())
 	drainOne(t, pending) // plain-path construction, auto-detect starts off: shows (0,1) normally
 
@@ -390,20 +389,16 @@ func TestView_SetSpreadAutoDetect_ReflowsImmediately(t *testing.T) {
 	}
 }
 
-func TestView_ShowsFirstPageAndTitle(t *testing.T) {
+func TestView_ShowsFirstPage_SeedsProgressBar(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{pages: testPages(2), current: 0}
 	worker := engineworker.New()
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	comic := yacreader.Comic{Title: "Saga 01"}
-	v, _ := newTestView(win, worker, engine, comic, testPage(), func() {})
+	v, _ := newTestView(win, worker, engine, testPage(), func() {})
 	win.SetContent(v.CanvasObject())
 
-	if v.topBar.titleLabel.Text != "Saga 01" {
-		t.Errorf("topBar.titleLabel.Text = %q, want %q", v.topBar.titleLabel.Text, "Saga 01")
-	}
 	if v.progressBar.currentLabel.Text != "1" {
 		t.Errorf("progressBar.currentLabel.Text = %q, want %q", v.progressBar.currentLabel.Text, "1")
 	}
@@ -419,7 +414,7 @@ func TestView_NextPage_UpdatesProgressBar(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	v, pending := newTestView(win, worker, engine, testPage(), func() {})
 	win.SetContent(v.CanvasObject())
 
 	v.nextPage()
@@ -440,7 +435,7 @@ func TestView_PrevPage_UpdatesProgressBar(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	v, pending := newTestView(win, worker, engine, testPage(), func() {})
 	win.SetContent(v.CanvasObject())
 
 	v.prevPage()
@@ -465,7 +460,7 @@ func TestView_DraggingSlider_SeeksAndUpdatesProgressBar(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	v, pending := newTestView(win, worker, engine, testPage(), func() {})
 	win.SetContent(v.CanvasObject())
 
 	v.progressBar.slider.OnSeek(3)
@@ -486,7 +481,7 @@ func TestView_NextPage_WhileBusy_SecondCallIgnored(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	v, pending := newTestView(win, worker, engine, testPage(), func() {})
 	win.SetContent(v.CanvasObject())
 
 	v.nextPage() // busy = true, submitted to the worker
@@ -506,7 +501,7 @@ func TestView_Back_ClosesComicThenCallsOnBack(t *testing.T) {
 
 	backCalled := false
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() { backCalled = true })
+	v, pending := newTestView(win, worker, engine, testPage(), func() { backCalled = true })
 	win.SetContent(v.CanvasObject())
 
 	v.back()
@@ -527,7 +522,7 @@ func TestView_Back_ClearsKeyHandler(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	v, pending := newTestView(win, worker, engine, testPage(), func() {})
 	win.SetContent(v.CanvasObject())
 
 	if win.Canvas().OnTypedKey() == nil {
@@ -550,7 +545,7 @@ func TestView_KeyBindings_NavigateAndBack(t *testing.T) {
 
 	backCalled := false
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() { backCalled = true })
+	v, pending := newTestView(win, worker, engine, testPage(), func() { backCalled = true })
 	win.SetContent(v.CanvasObject())
 
 	handler := win.Canvas().OnTypedKey()
@@ -590,7 +585,7 @@ func TestView_KeyHomeEnd_JumpsToFirstAndLastPage(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	v, pending := newTestView(win, worker, engine, testPage(), func() {})
 	win.SetContent(v.CanvasObject())
 
 	handler := win.Canvas().OnTypedKey()
@@ -627,7 +622,7 @@ func TestView_KeyF_TogglesFullScreen(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, _ := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	v, _ := newTestView(win, worker, engine, testPage(), func() {})
 	win.SetContent(v.CanvasObject())
 
 	handler := win.Canvas().OnTypedKey()
@@ -655,7 +650,7 @@ func TestView_Escape_WhileFullScreen_ExitsFullScreenNotBack(t *testing.T) {
 
 	backCalled := false
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, _ := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() { backCalled = true })
+	v, _ := newTestView(win, worker, engine, testPage(), func() { backCalled = true })
 	win.SetContent(v.CanvasObject())
 
 	handler := win.Canvas().OnTypedKey()
@@ -694,7 +689,7 @@ func TestView_Bars_AutoHideAfterDelay(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	v, pending := newTestView(win, worker, engine, testPage(), func() {})
 	win.SetContent(v.CanvasObject())
 
 	v.showBars()
@@ -727,7 +722,7 @@ func TestView_ShowBars_ResizesToCurrentWindowSize_AfterHiddenDuringResize(t *tes
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, _ := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	v, _ := newTestView(win, worker, engine, testPage(), func() {})
 	win.SetContent(v.CanvasObject())
 	win.Resize(fyne.NewSize(400, 400))
 	v.container.Refresh()
@@ -765,7 +760,7 @@ func TestView_ProgressBar_OverlaysWithoutShrinkingPageImage(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, _ := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	v, _ := newTestView(win, worker, engine, testPage(), func() {})
 	win.SetContent(v.CanvasObject())
 	win.Resize(fyne.NewSize(400, 400))
 
@@ -797,7 +792,7 @@ func TestView_TopBar_OverlaysWithoutShrinkingPageImage(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, _ := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	v, _ := newTestView(win, worker, engine, testPage(), func() {})
 	win.SetContent(v.CanvasObject())
 	win.Resize(fyne.NewSize(400, 400))
 
@@ -825,7 +820,7 @@ func TestView_InitialBackgroundColor_FromConstructorParam(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, _ := newTestViewWithBackground(win, worker, engine, yacreader.Comic{}, testPage(), true, nil)
+	v, _ := newTestViewWithBackground(win, worker, engine, testPage(), true, nil)
 
 	if v.pageArea.bg.FillColor != color.White {
 		t.Errorf("pageArea.bg.FillColor = %v, want white (backgroundWhite=true passed to New)", v.pageArea.bg.FillColor)
@@ -847,7 +842,7 @@ func TestView_SetBackgroundWhite_UpdatesPageAreaAndCallsCallback(t *testing.T) {
 	var called bool
 	var gotWhite bool
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, _ := newTestViewWithBackground(win, worker, engine, yacreader.Comic{}, testPage(), false, func(white bool) {
+	v, _ := newTestViewWithBackground(win, worker, engine, testPage(), false, func(white bool) {
 		called = true
 		gotWhite = white
 	})
@@ -873,7 +868,7 @@ func TestView_BackButton_Tapped_TriggersBack(t *testing.T) {
 
 	backCalled := false
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() { backCalled = true })
+	v, pending := newTestView(win, worker, engine, testPage(), func() { backCalled = true })
 	win.SetContent(v.CanvasObject())
 
 	v.backButton.Tapped(&fyne.PointEvent{})
@@ -906,7 +901,7 @@ func TestView_BackButton_TracksBarVisibility_AcrossShowAndAutoHide(t *testing.T)
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestViewWithBackground(win, worker, engine, yacreader.Comic{}, testPage(), true, nil)
+	v, pending := newTestViewWithBackground(win, worker, engine, testPage(), true, nil)
 	win.SetContent(v.CanvasObject())
 
 	if v.backButton.bg.FillColor != color.White {
@@ -934,7 +929,7 @@ func TestView_SetBackgroundWhite_SyncsBackButtonPageColor(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, _ := newTestViewWithBackground(win, worker, engine, yacreader.Comic{}, testPage(), false, nil)
+	v, _ := newTestViewWithBackground(win, worker, engine, testPage(), false, nil)
 	win.SetContent(v.CanvasObject())
 
 	v.setBackgroundWhite(true)
@@ -960,7 +955,7 @@ func TestView_PageDisplayMode_SeedsDropdownAndInvokesCallback(t *testing.T) {
 	var called bool
 	var got PageDisplayMode
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestViewWithPages(win, worker, engine, yacreader.Comic{}, testPage(), PageDisplayTwoPage, func(mode PageDisplayMode) {
+	v, pending := newTestViewWithPages(win, worker, engine, testPage(), PageDisplayTwoPage, func(mode PageDisplayMode) {
 		called = true
 		got = mode
 	})
@@ -991,7 +986,7 @@ func TestView_MenusStartHidden(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, _ := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	v, _ := newTestView(win, worker, engine, testPage(), func() {})
 	win.SetContent(v.CanvasObject())
 
 	if v.topBar.Visible() {
@@ -1015,7 +1010,7 @@ func TestView_KeyEnter_TogglesBars(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, _ := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	v, _ := newTestView(win, worker, engine, testPage(), func() {})
 	win.SetContent(v.CanvasObject())
 
 	handler := win.Canvas().OnTypedKey()
@@ -1040,7 +1035,7 @@ func TestView_TapCenterZone_WhileHidden_ShowsBars(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, _ := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	v, _ := newTestView(win, worker, engine, testPage(), func() {})
 	win.SetContent(v.CanvasObject())
 
 	v.pageAreaTapped(tapZoneCenter)
@@ -1064,7 +1059,7 @@ func TestView_TapLeftAndRightZone_WhileHidden_TurnsPage(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	v, pending := newTestView(win, worker, engine, testPage(), func() {})
 	win.SetContent(v.CanvasObject())
 
 	v.pageAreaTapped(tapZoneRight)
@@ -1091,7 +1086,7 @@ func TestView_TapAnyZone_WhileShown_HidesBarsWithoutPageTurn(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, _ := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	v, _ := newTestView(win, worker, engine, testPage(), func() {})
 	win.SetContent(v.CanvasObject())
 
 	v.showBars()
@@ -1116,7 +1111,7 @@ func TestView_KeyEscape_MenusShownAndFullscreen_Precedence(t *testing.T) {
 
 	backCalled := false
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() { backCalled = true })
+	v, pending := newTestView(win, worker, engine, testPage(), func() { backCalled = true })
 	win.SetContent(v.CanvasObject())
 
 	handler := win.Canvas().OnTypedKey()
@@ -1165,7 +1160,7 @@ func TestView_TwoPageMode_NextPrev_JumpFullSpread(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestViewWithPages(win, worker, engine, yacreader.Comic{}, testPage(), PageDisplayTwoPage, nil)
+	v, pending := newTestViewWithPages(win, worker, engine, testPage(), PageDisplayTwoPage, nil)
 	win.SetContent(v.CanvasObject())
 	drainOne(t, pending) // initial turnToSpread from opening in two-page mode
 
@@ -1197,7 +1192,7 @@ func TestView_SeekPage_TwoPageMode_SnapsToContainingSpread(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestViewWithPages(win, worker, engine, yacreader.Comic{}, testPage(), PageDisplayTwoPage, nil)
+	v, pending := newTestViewWithPages(win, worker, engine, testPage(), PageDisplayTwoPage, nil)
 	win.SetContent(v.CanvasObject())
 	drainOne(t, pending) // initial turnToSpread from opening in two-page mode
 
@@ -1225,7 +1220,7 @@ func TestView_TwoPageCoverMode_FinalFullPair_MarksRead(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestViewWithPages(win, worker, engine, yacreader.Comic{}, testPage(), PageDisplayTwoPageCover, nil)
+	v, pending := newTestViewWithPages(win, worker, engine, testPage(), PageDisplayTwoPageCover, nil)
 	win.SetContent(v.CanvasObject())
 	drainOne(t, pending) // initial turnToSpread: page 0 alone (cover)
 
@@ -1254,7 +1249,7 @@ func TestView_SetPageDisplayMode_ReflowsCurrentDisplayImmediately(t *testing.T) 
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	v, pending := newTestView(win, worker, engine, testPage(), func() {})
 	win.SetContent(v.CanvasObject())
 
 	if v.pageImageRight.Visible() {
@@ -1282,7 +1277,7 @@ func TestView_NextPage_AtLastPage_IsNoOp(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, _ := newTestView(win, worker, engine, yacreader.Comic{}, testPage(), func() {})
+	v, _ := newTestView(win, worker, engine, testPage(), func() {})
 	win.SetContent(v.CanvasObject())
 
 	v.nextPage()
