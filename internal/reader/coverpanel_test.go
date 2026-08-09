@@ -1,8 +1,14 @@
 package reader
 
 import (
+	"errors"
 	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
@@ -195,4 +201,92 @@ func TestCoverPanelLayout_ChipBelowCoverWithGap(t *testing.T) {
 	if diff := coverMid - chipMid; diff > 0.01 || diff < -0.01 {
 		t.Errorf("cover midline = %v, chip midline = %v, want equal (both centered)", coverMid, chipMid)
 	}
+}
+
+func TestCoverPanel_New_SetsTitleText(t *testing.T) {
+	p := newCoverPanel("Some Issue (2024)", "", syncDispatch)
+	if got := p.title.Text; got != "Some Issue (2024)" {
+		t.Errorf("title.Text = %q, want %q", got, "Some Issue (2024)")
+	}
+}
+
+func TestCoverPanel_New_EmptyCoverPath_ShowsBrokenImmediately(t *testing.T) {
+	p := newCoverPanel("", "", syncDispatch)
+	if p.cover.Image != image.Image(coverPanelBroken) {
+		t.Error("cover.Image != coverPanelBroken with an empty coverPath")
+	}
+	if p.cover.Resource != nil {
+		t.Error("cover.Resource != nil with an empty coverPath -- coverPanel never sets Resource, see coverPanelBroken's doc comment")
+	}
+}
+
+func TestCoverPanel_Load_ValidPath_DecodesAndDisplays(t *testing.T) {
+	want := image.NewRGBA(image.Rect(0, 0, 5, 5))
+	decode := func(path string) (image.Image, error) { return want, nil }
+	pending := make(chan func(), 1)
+	p := newCoverPanelWithDecode("Title", "irrelevant-path", decode, func(fn func()) { pending <- fn })
+
+	select {
+	case fn := <-pending:
+		fn()
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected a dispatched cover update, got none within 2s")
+	}
+
+	if p.cover.Image != image.Image(want) {
+		t.Error("cover.Image not set to the decoded image after a successful load")
+	}
+}
+
+func TestCoverPanel_Load_DecodeError_ShowsBroken(t *testing.T) {
+	decode := func(path string) (image.Image, error) { return nil, errors.New("boom") }
+	pending := make(chan func(), 1)
+	p := newCoverPanelWithDecode("Title", "irrelevant-path", decode, func(fn func()) { pending <- fn })
+
+	select {
+	case fn := <-pending:
+		fn()
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected a dispatched cover update, got none within 2s")
+	}
+
+	if p.cover.Image != image.Image(coverPanelBroken) {
+		t.Error("expected coverPanelBroken after a decode error")
+	}
+}
+
+// TestDecodeCoverFile_ReadsRealFile is a thin smoke test for the default
+// decode function (as opposed to the injected fakes above), confirming
+// it actually reads and decodes image bytes from disk.
+func TestDecodeCoverFile_ReadsRealFile(t *testing.T) {
+	path := writeTestCoverFile(t, 3, 4)
+
+	img, err := decodeCoverFile(path)
+	if err != nil {
+		t.Fatalf("decodeCoverFile(%q) error = %v", path, err)
+	}
+	b := img.Bounds()
+	if b.Dx() != 3 || b.Dy() != 4 {
+		t.Errorf("decoded image bounds = %v, want 3x4", b)
+	}
+}
+
+func writeTestCoverFile(t *testing.T, w, h int) string {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.Set(x, y, color.RGBA{R: 100, G: 150, B: 200, A: 255})
+		}
+	}
+	path := filepath.Join(t.TempDir(), "cover.png")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("creating test cover file: %v", err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, img); err != nil {
+		t.Fatalf("encoding test cover file: %v", err)
+	}
+	return path
 }
