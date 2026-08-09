@@ -34,14 +34,10 @@ package reader
 
 import (
 	"image"
-	"image/color"
 	"testing"
 
 	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/canvas"
-	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/test"
-	"fyne.io/fyne/v2/widget"
 )
 
 func syncDispatch(fn func()) { fn() }
@@ -69,7 +65,7 @@ func TestCoverPanelLayout_CoverSize(t *testing.T) {
 		wantW        float32
 		wantH        float32
 	}{
-		{"below cap, scales with window", 800, 800, 480, 480},
+		{"below cap, scales with window", 600, 600, 360, 360},
 		{"capped at 480x738", 2000, 2000, 480, 738},
 	}
 	for _, c := range cases {
@@ -604,8 +600,10 @@ func writeTestCoverFile(t *testing.T, w, h int) string {
 }
 ```
 
-Update `coverpanel_test.go`'s imports to add `"errors"`, `"os"`, `"path/filepath"`, `"image/png"`,
-and `"time"`.
+Update `coverpanel_test.go`'s imports to add `"errors"`, `"image/color"`, `"os"`,
+`"path/filepath"`, `"image/png"`, and `"time"` — `"image/color"` is used by `writeTestCoverFile`'s
+`color.RGBA{...}` above, and was deliberately left out of Task 1's imports since nothing before
+this point used it.
 
 - [ ] **Step 2: Run to verify it fails**
 
@@ -715,10 +713,13 @@ to:
 
 - [ ] **Step 5: Wire `coverPanel` into `showBars`/`hideBars`**
 
-Change `showBars`:
+These are one-line insertions into the existing function bodies — leave each function's doc comment
+above it untouched; only the lines shown below change.
+
+In `showBars`, insert `v.coverPanel.Show()` right after `v.progressBar.Show()` (before
+`v.pageArea.SetOverlayVisible(true)`), so the body reads:
 
 ```go
-func (v *View) showBars() {
 	v.topBar.Show()
 	v.progressBar.Show()
 	v.coverPanel.Show()
@@ -726,13 +727,12 @@ func (v *View) showBars() {
 	v.barsLayer.Refresh()
 	v.backButton.SetBarVisible(true)
 	v.resetBarsHideTimer()
-}
 ```
 
-Change `hideBars`:
+In `hideBars`, insert `v.coverPanel.Hide()` right after `v.progressBar.Hide()` (before
+`v.pageArea.SetOverlayVisible(false)`), so the body reads:
 
 ```go
-func (v *View) hideBars() {
 	v.topBar.Hide()
 	v.progressBar.Hide()
 	v.coverPanel.Hide()
@@ -741,14 +741,14 @@ func (v *View) hideBars() {
 	if v.barsHideTimer != nil {
 		v.barsHideTimer.Stop()
 	}
-}
 ```
 
 - [ ] **Step 6: Update the four test helpers in `view_test.go`**
 
 Each helper's own body threads two empty strings through to `newView` in the new `title,
 coverPath` position — the helpers' own external signatures are unchanged, so none of their ~40
-call sites need editing.
+call sites (calls *to the helpers*) need editing. One test bypasses the helpers and calls
+`newView` directly, though — see the next step.
 
 ```go
 func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, onBack func()) (*View, chan func()) {
@@ -782,7 +782,26 @@ func newTestViewWithAutoDetect(win fyne.Window, worker *engineworker.Worker, sta
 }
 ```
 
-- [ ] **Step 7: Extend the two existing show/hide tests with `coverPanel` assertions**
+- [ ] **Step 7: Update the one test that calls `newView` directly, bypassing all four helpers**
+
+`TestView_SetSpreadAutoDetect_ReflowsImmediately` (`view_test.go`, currently around line 370) calls
+`newView` directly rather than through a helper — it's the only such call site in the file. Change:
+
+```go
+	v := newView(win, worker, engine, pages[0], func() {}, false, nil, PageDisplayTwoPage, nil, false, func(auto bool) { gotChange = auto }, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+```
+
+to:
+
+```go
+	v := newView(win, worker, engine, "", "", pages[0], func() {}, false, nil, PageDisplayTwoPage, nil, false, func(auto bool) { gotChange = auto }, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+```
+
+Before moving on, grep the file for any other direct `newView(` call to make sure this was the only
+one: `grep -n "newView(" internal/reader/view_test.go` — every match should be either one of the
+four helper definitions (already updated in Step 6) or this one line.
+
+- [ ] **Step 8: Extend the two existing show/hide tests with `coverPanel` assertions**
 
 In `TestView_MenusStartHidden`, add after the existing `progressBar.Visible()` check:
 
@@ -806,13 +825,14 @@ In `TestView_KeyEnter_TogglesBars`, change both combined conditions to include `
 	}
 ```
 
-- [ ] **Step 8: Run the whole package's tests**
+- [ ] **Step 9: Run the whole package's tests**
 
 Run: `.\test.ps1 ./internal/reader/... -v`
 Expected: PASS (every test in the package, including all the pre-existing ones — this is the step
-that would catch a signature-mismatch typo across the four helpers)
+that would catch a signature-mismatch typo across the four helpers or a missed direct `newView`
+call site)
 
-- [ ] **Step 9: Commit**
+- [ ] **Step 10: Commit**
 
 ```bash
 git add internal/reader/view.go internal/reader/view_test.go
