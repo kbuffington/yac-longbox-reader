@@ -22,17 +22,12 @@ import (
 )
 
 const (
-	// coverPanelMaxWidth/Height cap the cover's bounding box regardless
-	// of window size -- comic-cover aspect ratio (480/738 ~= 0.65), so
-	// the width and height caps rarely both bind on the same window
-	// shape.
-	coverPanelMaxWidth  float32 = 480
-	coverPanelMaxHeight float32 = 738
-	// coverPanelSizeFraction is what fraction of the space coverPanel is
-	// given (see newView's barsLayer wiring) the cover's bounding box
-	// targets, before the max-size caps above are applied. A starting
-	// point tuned visually, not a hard requirement (see the design doc).
-	coverPanelSizeFraction float32 = 0.6
+	// coverPanelMaxWidth caps the cover's bounding box width regardless
+	// of window size.
+	coverPanelMaxWidth float32 = 480
+	// coverPanelWidthFraction is the maximum space allotted for the cover
+	coverPanelWidthFraction  float32 = 0.6
+	coverPanelHeightFraction float32 = 1.0 / 3.0
 	// titleChipMaxWidthFraction is the title chip's own cap, independent
 	// of the cover's width -- most titles are wider than the cover, and
 	// that's fine (see the design doc's "Layout & sizing" section).
@@ -88,18 +83,20 @@ type coverPanel struct {
 }
 
 // newCoverPanel builds a coverPanel showing title, decoding coverPath in
-// the background (see loadCover). Starts visible -- newView's own
-// trailing hideBars() call is what actually hides it, same as
-// topBar/progressBar.
-func newCoverPanel(title, coverPath string, dispatch func(func())) *coverPanel {
-	return newCoverPanelWithDecode(title, coverPath, decodeCoverFile, dispatch)
+// the background (see loadCover). win is used only to read the true
+// window height for coverPanelLayout's height calculation (see its doc
+// comment) -- coverPanel never resizes or otherwise touches win itself.
+// Starts visible -- newView's own trailing hideBars() call is what
+// actually hides it, same as topBar/progressBar.
+func newCoverPanel(title, coverPath string, win fyne.Window, dispatch func(func())) *coverPanel {
+	return newCoverPanelWithDecode(title, coverPath, win, decodeCoverFile, dispatch)
 }
 
 // newCoverPanelWithDecode is newCoverPanel's real constructor, taking
 // decode explicitly so tests can inject a controllable fake instead of
 // touching real files -- same dependency-injection shape as
 // internal/library's coverLoader.decode field.
-func newCoverPanelWithDecode(title, coverPath string, decode func(path string) (image.Image, error), dispatch func(func())) *coverPanel {
+func newCoverPanelWithDecode(title, coverPath string, win fyne.Window, decode func(path string) (image.Image, error), dispatch func(func())) *coverPanel {
 	p := &coverPanel{
 		cover:   canvas.NewImageFromImage(coverPanelPlaceholder),
 		titleBg: canvas.NewRectangle(color.Black),
@@ -109,7 +106,7 @@ func newCoverPanelWithDecode(title, coverPath string, decode func(path string) (
 	// p.title.Wrapping is set dynamically by coverPanelLayout.Layout on
 	// every layout pass (see its doc comment), not fixed here.
 
-	raw := container.New(coverPanelLayout{}, p.cover, p.titleBg, p.title)
+	raw := container.New(coverPanelLayout{win: win}, p.cover, p.titleBg, p.title)
 	// overlayBarColors (progressbar.go) forces white text so the title
 	// reads clearly against titleBg's black background -- canvas.Image
 	// and canvas.Rectangle don't consult theme colors at all, so this
@@ -184,11 +181,19 @@ func decodeCoverFile(path string) (image.Image, error) {
 }
 
 // coverPanelLayout centers a vertical "card" (cover image, then a fixed
-// gap, then the title chip) within whatever space it's given -- see
-// view.go's barsLayer wiring for what that space actually is (Border's
-// center slot: full window width, window height minus
-// topBar/progressBar's current heights).
-type coverPanelLayout struct{}
+// gap, then the title chip) within whatever width it's given -- see
+// view.go's barsLayer wiring for what that width actually is (Border's
+// center slot gets the full window width unreduced, since barsLayer's
+// Border has no left/right children). Height is deliberately NOT taken
+// from that same given size, though: Border's center slot height is
+// window height minus topBar/progressBar's current heights, and
+// coverPanelHeightFraction is meant to track the window's true height
+// (so the cover's cap stays the same whether or not the bars happen to
+// be showing, even though in practice the panel is never visible
+// without them) -- win.Canvas().Size().Height is used for that instead.
+type coverPanelLayout struct {
+	win fyne.Window
+}
 
 // MinSize returns zero regardless of the card's natural content size,
 // same reasoning as pagearea.go's pageSpreadLayout.MinSize: while the
@@ -199,7 +204,7 @@ func (coverPanelLayout) MinSize(_ []fyne.CanvasObject) fyne.Size {
 	return fyne.NewSize(0, 0)
 }
 
-func (coverPanelLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+func (l coverPanelLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	cover := objects[0].(*canvas.Image)
 	chipBg := objects[1].(*canvas.Rectangle)
 	title := objects[2].(*widget.Label)
@@ -212,14 +217,11 @@ func (coverPanelLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 		return
 	}
 
-	boxW := size.Width * coverPanelSizeFraction
+	boxW := size.Width * coverPanelWidthFraction
 	if boxW > coverPanelMaxWidth {
 		boxW = coverPanelMaxWidth
 	}
-	boxH := size.Height * coverPanelSizeFraction
-	if boxH > coverPanelMaxHeight {
-		boxH = coverPanelMaxHeight
-	}
+	boxH := l.win.Canvas().Size().Height * coverPanelHeightFraction
 	coverSize := containFitSize(cover.Image, boxW, boxH)
 
 	chipCapWidth := size.Width * titleChipMaxWidthFraction

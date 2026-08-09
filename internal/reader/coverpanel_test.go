@@ -13,19 +13,23 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
+	"fyne.io/fyne/v2/widget"
 )
 
 func syncDispatch(fn func()) { fn() }
 
-// sizeApproxEqual compares two fyne.Sizes with a small tolerance --
-// float32 division (e.g. 738/23) doesn't always land on an exact value,
-// so tests whose expected numbers come from that kind of division can't
-// reliably use exact equality.
-func sizeApproxEqual(a, b fyne.Size) bool {
+// approxEqual/sizeApproxEqual compare floats/fyne.Sizes with a small
+// tolerance -- float32 division (e.g. 2000/3) doesn't always land on an
+// exact value, so tests whose expected numbers come from that kind of
+// division can't reliably use exact equality.
+func approxEqual(a, b float32) bool {
 	const epsilon = 0.01
-	diffW := a.Width - b.Width
-	diffH := a.Height - b.Height
-	return diffW > -epsilon && diffW < epsilon && diffH > -epsilon && diffH < epsilon
+	diff := a - b
+	return diff > -epsilon && diff < epsilon
+}
+
+func sizeApproxEqual(a, b fyne.Size) bool {
+	return approxEqual(a.Width, b.Width) && approxEqual(a.Height, b.Height)
 }
 
 func TestCoverPanelLayout_MinSize_ReturnsZero(t *testing.T) {
@@ -60,20 +64,21 @@ func TestContainFitSize(t *testing.T) {
 	}
 }
 
-// TestCoverPanelLayout_CoverSize_BelowCap_ScalesWithWindow confirms the
-// cover's bounding box scales with the window (60%) when that's smaller
-// than the 480x738 cap: a square 600x600 window gives a square 360x360
-// box, and a square source image fills it exactly.
-func TestCoverPanelLayout_CoverSize_BelowCap_ScalesWithWindow(t *testing.T) {
-	p := newCoverPanel("", "", syncDispatch)
-	p.cover.Image = image.NewRGBA(image.Rect(0, 0, 10, 10))
-	win := test.NewTempWindow(t, p)
-	win.Resize(fyne.NewSize(600, 600))
-	p.Resize(fyne.NewSize(600, 600))
+// TestCoverPanelLayout_CoverWidth_BelowCap_ScalesWithWindow confirms the
+// cover's bounding box width scales with the window (60%) when that's
+// smaller than the 480 cap. Uses a wide, short source image so the
+// result is width-constrained (proving the fraction, not the cap or
+// height's own, unrelated formula).
+func TestCoverPanelLayout_CoverWidth_BelowCap_ScalesWithWindow(t *testing.T) {
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	p := newCoverPanel("", "", win, syncDispatch)
+	p.cover.Image = image.NewRGBA(image.Rect(0, 0, 10000, 100))
+	win.SetContent(p)
+	win.Resize(fyne.NewSize(600, 2000))
+	p.Resize(fyne.NewSize(600, 2000))
 
-	want := fyne.NewSize(360, 360)
-	if got := p.cover.Size(); got != want {
-		t.Errorf("cover.Size() = %v, want %v", got, want)
+	if got, want := p.cover.Size().Width, float32(360); got != want {
+		t.Errorf("cover.Size().Width = %v, want %v (60%% of 600)", got, want)
 	}
 }
 
@@ -83,9 +88,10 @@ func TestCoverPanelLayout_CoverSize_BelowCap_ScalesWithWindow(t *testing.T) {
 // cap, well short of the 60%-of-window figure (1200) that would apply if
 // the cap weren't there.
 func TestCoverPanelLayout_CoverSize_WidthCapBinds(t *testing.T) {
-	p := newCoverPanel("", "", syncDispatch)
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	p := newCoverPanel("", "", win, syncDispatch)
 	p.cover.Image = image.NewRGBA(image.Rect(0, 0, 2000, 100))
-	win := test.NewTempWindow(t, p)
+	win.SetContent(p)
 	win.Resize(fyne.NewSize(2000, 2000))
 	p.Resize(fyne.NewSize(2000, 2000))
 
@@ -95,36 +101,51 @@ func TestCoverPanelLayout_CoverSize_WidthCapBinds(t *testing.T) {
 	}
 }
 
-// TestCoverPanelLayout_CoverSize_HeightCapBinds is
-// TestCoverPanelLayout_CoverSize_WidthCapBinds's counterpart for the 738
-// height cap: a very tall source image in a huge window is
-// height-constrained down to exactly 738.
-func TestCoverPanelLayout_CoverSize_HeightCapBinds(t *testing.T) {
-	p := newCoverPanel("", "", syncDispatch)
-	p.cover.Image = image.NewRGBA(image.Rect(0, 0, 100, 2000))
-	win := test.NewTempWindow(t, p)
-	win.Resize(fyne.NewSize(2000, 2000))
-	p.Resize(fyne.NewSize(2000, 2000))
+// TestCoverPanelLayout_CoverHeight_IsWindowHeightThird confirms the
+// cover's bounding box height is always exactly 1/3 of the window
+// height -- not a fixed pixel cap, and not the same 60% fraction width
+// uses -- checked at two different window heights to prove it's
+// proportional rather than coincidentally matching one fixed number.
+// Uses a very tall, narrow source image so the result stays
+// height-constrained (and so the box height is directly observable as
+// the cover's own rendered height) at both window sizes.
+func TestCoverPanelLayout_CoverHeight_IsWindowHeightThird(t *testing.T) {
+	cases := []struct {
+		windowH    float32
+		wantHeight float32
+	}{
+		{2000, 2000.0 / 3.0},
+		{900, 300},
+	}
+	for _, c := range cases {
+		win := test.NewTempWindow(t, widget.NewLabel(""))
+		p := newCoverPanel("", "", win, syncDispatch)
+		p.cover.Image = image.NewRGBA(image.Rect(0, 0, 100, 4000))
+		win.SetContent(p)
+		win.Resize(fyne.NewSize(2000, c.windowH))
+		p.Resize(fyne.NewSize(2000, c.windowH))
 
-	want := fyne.NewSize(float32(100)*(738.0/2000.0), 738)
-	if got := p.cover.Size(); !sizeApproxEqual(got, want) {
-		t.Errorf("cover.Size() = %v, want %v", got, want)
+		if got := p.cover.Size().Height; !approxEqual(got, c.wantHeight) {
+			t.Errorf("window height %v: cover.Size().Height = %v, want %v", c.windowH, got, c.wantHeight)
+		}
 	}
 }
 
 // TestCoverPanelLayout_CoverAspectPreserved confirms containFitSize's
 // real (non-degenerate) math applies through the whole widget: a
-// 100x1000 image contain-fit within a 180x600 box (60% of a 300x1000
-// window, both below the 480x738 cap) is height-constrained -- scale =
-// 600/1000 = 0.6, so displayed size is 60x600, not the full box.
+// 100x1000 image contain-fit within a 180x333.33 box (width: 60% of a
+// 300-wide window, below the 480 cap; height: 1000/3) is
+// height-constrained -- scale = 333.33/1000 = 1/3, so displayed size is
+// ~33.33x333.33, not the full box.
 func TestCoverPanelLayout_CoverAspectPreserved(t *testing.T) {
-	p := newCoverPanel("", "", syncDispatch)
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	p := newCoverPanel("", "", win, syncDispatch)
 	p.cover.Image = image.NewRGBA(image.Rect(0, 0, 100, 1000))
-	win := test.NewTempWindow(t, p)
+	win.SetContent(p)
 	win.Resize(fyne.NewSize(300, 1000))
 	p.Resize(fyne.NewSize(300, 1000))
 
-	want := fyne.NewSize(60, 600)
+	want := fyne.NewSize(100.0/3.0, 1000.0/3.0)
 	if got := p.cover.Size(); !sizeApproxEqual(got, want) {
 		t.Errorf("cover.Size() = %v, want %v", got, want)
 	}
@@ -141,8 +162,9 @@ func TestCoverPanelLayout_CoverAspectPreserved(t *testing.T) {
 // check since that degenerate value is tiny, so this pins down that the
 // measurement is actually content-based instead.
 func TestCoverPanelLayout_TitleChip_ShortTitle_HugsSingleLine(t *testing.T) {
-	p := newCoverPanel("Foo 1", "", syncDispatch)
-	win := test.NewTempWindow(t, p)
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	p := newCoverPanel("Foo 1", "", win, syncDispatch)
+	win.SetContent(p)
 	win.Resize(fyne.NewSize(2000, 2000))
 	p.Resize(fyne.NewSize(2000, 2000))
 
@@ -167,8 +189,9 @@ func TestCoverPanelLayout_TitleChip_LongTitle_WrapsAndCapsWidth(t *testing.T) {
 	for i := 0; i < 30; i++ {
 		long += "Very Long Issue Title "
 	}
-	p := newCoverPanel(long, "", syncDispatch)
-	win := test.NewTempWindow(t, p)
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	p := newCoverPanel(long, "", win, syncDispatch)
+	win.SetContent(p)
 	win.Resize(fyne.NewSize(300, 1000))
 	p.Resize(fyne.NewSize(300, 1000))
 
@@ -186,8 +209,9 @@ func TestCoverPanelLayout_TitleChip_LongTitle_WrapsAndCapsWidth(t *testing.T) {
 // below the cover's bottom edge, and both are centered on the same
 // vertical midline.
 func TestCoverPanelLayout_ChipBelowCoverWithGap(t *testing.T) {
-	p := newCoverPanel("Foo", "", syncDispatch)
-	win := test.NewTempWindow(t, p)
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	p := newCoverPanel("Foo", "", win, syncDispatch)
+	win.SetContent(p)
 	win.Resize(fyne.NewSize(800, 800))
 	p.Resize(fyne.NewSize(800, 800))
 
@@ -203,15 +227,19 @@ func TestCoverPanelLayout_ChipBelowCoverWithGap(t *testing.T) {
 	}
 }
 
+// A nil win is safe in the tests below: none of them ever call
+// p.Resize, so coverPanelLayout.Layout's degenerate-size guard always
+// returns before ever reaching l.win.Canvas() (see its doc comment).
+
 func TestCoverPanel_New_SetsTitleText(t *testing.T) {
-	p := newCoverPanel("Some Issue (2024)", "", syncDispatch)
+	p := newCoverPanel("Some Issue (2024)", "", nil, syncDispatch)
 	if got := p.title.Text; got != "Some Issue (2024)" {
 		t.Errorf("title.Text = %q, want %q", got, "Some Issue (2024)")
 	}
 }
 
 func TestCoverPanel_New_EmptyCoverPath_ShowsBrokenImmediately(t *testing.T) {
-	p := newCoverPanel("", "", syncDispatch)
+	p := newCoverPanel("", "", nil, syncDispatch)
 	if p.cover.Image != image.Image(coverPanelBroken) {
 		t.Error("cover.Image != coverPanelBroken with an empty coverPath")
 	}
@@ -224,7 +252,7 @@ func TestCoverPanel_Load_ValidPath_DecodesAndDisplays(t *testing.T) {
 	want := image.NewRGBA(image.Rect(0, 0, 5, 5))
 	decode := func(path string) (image.Image, error) { return want, nil }
 	pending := make(chan func(), 1)
-	p := newCoverPanelWithDecode("Title", "irrelevant-path", decode, func(fn func()) { pending <- fn })
+	p := newCoverPanelWithDecode("Title", "irrelevant-path", nil, decode, func(fn func()) { pending <- fn })
 
 	select {
 	case fn := <-pending:
@@ -241,7 +269,7 @@ func TestCoverPanel_Load_ValidPath_DecodesAndDisplays(t *testing.T) {
 func TestCoverPanel_Load_DecodeError_ShowsBroken(t *testing.T) {
 	decode := func(path string) (image.Image, error) { return nil, errors.New("boom") }
 	pending := make(chan func(), 1)
-	p := newCoverPanelWithDecode("Title", "irrelevant-path", decode, func(fn func()) { pending <- fn })
+	p := newCoverPanelWithDecode("Title", "irrelevant-path", nil, decode, func(fn func()) { pending <- fn })
 
 	select {
 	case fn := <-pending:

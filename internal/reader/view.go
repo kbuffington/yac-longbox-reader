@@ -165,7 +165,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, title s
 
 	v.topBar = newTopBar(v.pageMode, v.openReadingSettings, v.setPageDisplayMode)
 	v.progressBar = newProgressBar(state.PageCount(), v.seekPage)
-	v.coverPanel = newCoverPanel(title, coverPath, v.dispatch)
+	v.coverPanel = newCoverPanel(title, coverPath, win, v.dispatch)
 	v.backButton = newBackButton(backgroundWhite, v.back)
 
 	v.pageImageLeft = newReaderPageImage()
