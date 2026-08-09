@@ -42,6 +42,17 @@ import (
 
 func syncDispatch(fn func()) { fn() }
 
+// sizeApproxEqual compares two fyne.Sizes with a small tolerance --
+// float32 division (e.g. 738/23) doesn't always land on an exact value,
+// so tests whose expected numbers come from that kind of division can't
+// reliably use exact equality.
+func sizeApproxEqual(a, b fyne.Size) bool {
+	const epsilon = 0.01
+	diffW := a.Width - b.Width
+	diffH := a.Height - b.Height
+	return diffW > -epsilon && diffW < epsilon && diffH > -epsilon && diffH < epsilon
+}
+
 func TestCoverPanelLayout_MinSize_ReturnsZero(t *testing.T) {
 	got := coverPanelLayout{}.MinSize(nil)
 	if got != (fyne.Size{}) {
@@ -49,45 +60,98 @@ func TestCoverPanelLayout_MinSize_ReturnsZero(t *testing.T) {
 	}
 }
 
-// TestCoverPanelLayout_CoverSize covers containFitSize's two regimes via
-// the whole panel: below-cap (60% of a small-enough window) and capped
-// (60% of a window big enough that 480x738 binds instead). Both cases use
-// coverPath="" so the cover shows the broken-image state (Image == nil),
-// which containFitSize treats as "fill the box exactly" -- a clean,
-// resolution-independent way to assert the box math alone, decoupled
-// from any real image's aspect ratio (that's covered separately in
-// TestCoverPanelLayout_CoverAspectPreserved).
-func TestCoverPanelLayout_CoverSize(t *testing.T) {
+// TestContainFitSize covers containFitSize as a pure function -- no
+// widget/canvas involved. Deliberately NOT tested by setting
+// canvas.Image.Image to nil and reading it back through a real widget:
+// canvas.Image only treats Image as "our data" when Resource and File
+// are both empty. If either is ever set (as an earlier draft of
+// coverPanel's broken-cover state did, via theme.BrokenImageIcon()),
+// Fyne's own rendering resolves that Resource into Image on the next
+// paint pass -- confirmed directly, this silently overwrote a nil
+// sentinel with a rasterized icon the first time the widget was actually
+// laid out. Exercising containFitSize directly sidesteps that class of
+// bug entirely, and the widget-level tests below always set Image
+// directly (never Resource/File) for the same reason.
+func TestContainFitSize(t *testing.T) {
 	cases := []struct {
-		name         string
-		windowW      float32
-		windowH      float32
-		wantW        float32
-		wantH        float32
+		name       string
+		img        image.Image
+		maxW, maxH float32
+		want       fyne.Size
 	}{
-		{"below cap, scales with window", 600, 600, 360, 360},
-		{"capped at 480x738", 2000, 2000, 480, 738},
+		{"nil image fills box", nil, 200, 300, fyne.NewSize(200, 300)},
+		{"square image, width-constrained by a portrait box", image.NewRGBA(image.Rect(0, 0, 100, 100)), 480, 738, fyne.NewSize(480, 480)},
+		{"tall image, height-constrained", image.NewRGBA(image.Rect(0, 0, 100, 1000)), 180, 600, fyne.NewSize(60, 600)},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			p := newCoverPanel("", "", syncDispatch)
-			win := test.NewTempWindow(t, p)
-			win.Resize(fyne.NewSize(c.windowW, c.windowH))
-			p.Resize(fyne.NewSize(c.windowW, c.windowH))
-
-			got := p.cover.Size()
-			if got.Width != c.wantW || got.Height != c.wantH {
-				t.Errorf("cover.Size() = %v, want (%v, %v)", got, c.wantW, c.wantH)
+			got := containFitSize(c.img, c.maxW, c.maxH)
+			if !sizeApproxEqual(got, c.want) {
+				t.Errorf("containFitSize(...) = %v, want %v", got, c.want)
 			}
 		})
 	}
 }
 
+// TestCoverPanelLayout_CoverSize_BelowCap_ScalesWithWindow confirms the
+// cover's bounding box scales with the window (60%) when that's smaller
+// than the 480x738 cap: a square 600x600 window gives a square 360x360
+// box, and a square source image fills it exactly. p.cover.Image is set
+// directly to a real image (never via coverPath/setCoverBroken) -- see
+// TestContainFitSize's doc comment for why.
+func TestCoverPanelLayout_CoverSize_BelowCap_ScalesWithWindow(t *testing.T) {
+	p := newCoverPanel("", "", syncDispatch)
+	p.cover.Image = image.NewRGBA(image.Rect(0, 0, 10, 10))
+	win := test.NewTempWindow(t, p)
+	win.Resize(fyne.NewSize(600, 600))
+	p.Resize(fyne.NewSize(600, 600))
+
+	want := fyne.NewSize(360, 360)
+	if got := p.cover.Size(); got != want {
+		t.Errorf("cover.Size() = %v, want %v", got, want)
+	}
+}
+
+// TestCoverPanelLayout_CoverSize_WidthCapBinds confirms the 480 width cap
+// is actually applied (not just the 60% fraction): a very wide source
+// image in a huge window is width-constrained down to exactly the 480
+// cap, well short of the 60%-of-window figure (1200) that would apply if
+// the cap weren't there.
+func TestCoverPanelLayout_CoverSize_WidthCapBinds(t *testing.T) {
+	p := newCoverPanel("", "", syncDispatch)
+	p.cover.Image = image.NewRGBA(image.Rect(0, 0, 2000, 100))
+	win := test.NewTempWindow(t, p)
+	win.Resize(fyne.NewSize(2000, 2000))
+	p.Resize(fyne.NewSize(2000, 2000))
+
+	want := fyne.NewSize(480, 24)
+	if got := p.cover.Size(); got != want {
+		t.Errorf("cover.Size() = %v, want %v", got, want)
+	}
+}
+
+// TestCoverPanelLayout_CoverSize_HeightCapBinds is
+// TestCoverPanelLayout_CoverSize_WidthCapBinds's counterpart for the 738
+// height cap: a very tall source image in a huge window is
+// height-constrained down to exactly 738.
+func TestCoverPanelLayout_CoverSize_HeightCapBinds(t *testing.T) {
+	p := newCoverPanel("", "", syncDispatch)
+	p.cover.Image = image.NewRGBA(image.Rect(0, 0, 100, 2000))
+	win := test.NewTempWindow(t, p)
+	win.Resize(fyne.NewSize(2000, 2000))
+	p.Resize(fyne.NewSize(2000, 2000))
+
+	want := fyne.NewSize(float32(100)*(738.0/2000.0), 738)
+	if got := p.cover.Size(); !sizeApproxEqual(got, want) {
+		t.Errorf("cover.Size() = %v, want %v", got, want)
+	}
+}
+
 // TestCoverPanelLayout_CoverAspectPreserved confirms containFitSize's
-// real (non-degenerate) math: a 100x1000 image contain-fit within a
-// 180x600 box (60% of a 300x1000 window, both below the 480x738 cap) is
-// height-constrained -- scale = 600/1000 = 0.6, so displayed size is
-// 60x600, not the full box.
+// real (non-degenerate) math applies through the whole widget: a
+// 100x1000 image contain-fit within a 180x600 box (60% of a 300x1000
+// window, both below the 480x738 cap) is height-constrained -- scale =
+// 600/1000 = 0.6, so displayed size is 60x600, not the full box.
 func TestCoverPanelLayout_CoverAspectPreserved(t *testing.T) {
 	p := newCoverPanel("", "", syncDispatch)
 	p.cover.Image = image.NewRGBA(image.Rect(0, 0, 100, 1000))
@@ -96,18 +160,24 @@ func TestCoverPanelLayout_CoverAspectPreserved(t *testing.T) {
 	p.Resize(fyne.NewSize(300, 1000))
 
 	want := fyne.NewSize(60, 600)
-	if got := p.cover.Size(); got != want {
+	if got := p.cover.Size(); !sizeApproxEqual(got, want) {
 		t.Errorf("cover.Size() = %v, want %v", got, want)
 	}
 }
-
-func TestContainFitSize_NilImage_FillsBox(t *testing.T) {
-	got := containFitSize(nil, 200, 300)
-	if want := (fyne.NewSize(200, 300)); got != want {
-		t.Errorf("containFitSize(nil, ...) = %v, want %v", got, want)
-	}
-}
 ```
+
+**A note on why this differs from a naive first draft:** an earlier version of these tests tried to
+use `coverPath=""` (the broken-cover state) as a cheap way to get a `nil` `cover.Image`, relying on
+`containFitSize`'s "nil fills the box exactly" branch. That doesn't work: it requires the broken
+state to be represented via `canvas.Image.Resource` (e.g. `theme.BrokenImageIcon()`), and Fyne's own
+rendering resolves a set `Resource` into `Image` the first time the widget is actually laid out --
+confirmed directly, this silently overwrote the `nil` sentinel with a rasterized icon partway through
+a test, in a way that looked like the cap logic itself was broken until traced back. The fix (below,
+Step 3) is to never use `Resource`/`File` for any of coverPanel's cover states, keeping `Image`
+entirely under this code's own control -- the same convention `internal/library/tile.go`'s
+`setCoverImage` already documents and relies on. The tests above route around the whole issue by
+setting `p.cover.Image` directly (safe, since `Resource`/`File` are now never touched) or by testing
+`containFitSize` as a pure function.
 
 - [ ] **Step 2: Run to verify it fails**
 
@@ -172,6 +242,21 @@ const (
 // decoupled from internal/library, same reasoning as this package
 // duplicating stripKnownExtension instead of importing it).
 var coverPanelPlaceholder = newSolidImage(color.Gray{Y: 0xd8}, 16, 23)
+
+// coverPanelBroken is shown in the cover slot when coverPath is empty or
+// the decode fails. Deliberately a plain solid image rather than
+// theme.BrokenImageIcon() set via canvas.Image's Resource field: once
+// Resource (or File) is non-empty, Fyne's own rendering re-decodes it
+// into the Image field on every paint pass (confirmed directly -- a
+// vector icon set via Resource gets rasterized into Image the first
+// time the widget is actually laid out, clobbering whatever Image held
+// before), which breaks both containFitSize's "nil Image" sentinel and
+// this codebase's own established "set Image directly, Resource/File
+// stay empty" convention (see setCoverImage below, and
+// internal/library/tile.go's setCoverImage doc comment for the same
+// convention there). Keeping every cover state -- placeholder, broken,
+// loaded -- as a plain Image value avoids that entirely.
+var coverPanelBroken = newSolidImage(color.NRGBA{R: 0x99, G: 0x40, B: 0x40, A: 0xff}, 16, 23)
 
 func newSolidImage(c color.Color, w, h int) image.Image {
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
@@ -247,9 +332,9 @@ func (p *coverPanel) loadCover(path string, decode func(string) (image.Image, er
 	}()
 }
 
-// setCoverImage/setCoverBroken mirror internal/library/tile.go's
-// identically-shaped methods (duplicated, not shared, same reasoning as
-// coverPanelPlaceholder above).
+// setCoverImage displays img as the cover -- see coverPanelBroken's doc
+// comment for why Resource/File are always cleared rather than ever
+// used to display a state.
 func (p *coverPanel) setCoverImage(img image.Image) {
 	p.cover.Image = img
 	p.cover.Resource = nil
@@ -258,12 +343,10 @@ func (p *coverPanel) setCoverImage(img image.Image) {
 	p.Refresh()
 }
 
+// setCoverBroken shows the broken-cover placeholder -- called for an
+// empty coverPath or a decode failure.
 func (p *coverPanel) setCoverBroken() {
-	p.cover.Resource = theme.BrokenImageIcon()
-	p.cover.Image = nil
-	p.cover.File = ""
-	p.cover.Refresh()
-	p.Refresh()
+	p.setCoverImage(coverPanelBroken)
 }
 
 func (p *coverPanel) CreateRenderer() fyne.WidgetRenderer {
@@ -360,9 +443,10 @@ func (coverPanelLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 // never cropped) -- same math as pagearea.go's layoutFlushAgainstSeam,
 // but centered rather than pushed to one edge, and taking the box
 // dimensions directly rather than reading a canvas.Image's own current
-// size. A nil img (the broken-image placeholder state -- see
-// setCoverBroken) fills the box exactly, since there's no real aspect
-// ratio to preserve.
+// size. A nil img fills the box exactly, since there's no real aspect
+// ratio to preserve -- coverPanel itself never actually passes nil here
+// (see coverPanelBroken's doc comment), but this stays a defined,
+// directly-testable behavior for a nil image in general.
 func containFitSize(img image.Image, maxW, maxH float32) fyne.Size {
 	if img == nil || maxW <= 0 || maxH <= 0 {
 		return fyne.NewSize(maxW, maxH)
@@ -514,11 +598,11 @@ func TestCoverPanel_New_SetsTitleText(t *testing.T) {
 
 func TestCoverPanel_New_EmptyCoverPath_ShowsBrokenImmediately(t *testing.T) {
 	p := newCoverPanel("", "", syncDispatch)
-	if p.cover.Image != nil {
-		t.Error("cover.Image != nil with an empty coverPath, want nil (broken-image state)")
+	if p.cover.Image != image.Image(coverPanelBroken) {
+		t.Error("cover.Image != coverPanelBroken with an empty coverPath")
 	}
-	if p.cover.Resource != theme.BrokenImageIcon() {
-		t.Error("cover.Resource != theme.BrokenImageIcon() with an empty coverPath")
+	if p.cover.Resource != nil {
+		t.Error("cover.Resource != nil with an empty coverPath -- coverPanel never sets Resource, see coverPanelBroken's doc comment")
 	}
 }
 
@@ -552,8 +636,8 @@ func TestCoverPanel_Load_DecodeError_ShowsBroken(t *testing.T) {
 		t.Fatal("expected a dispatched cover update, got none within 2s")
 	}
 
-	if p.cover.Image != nil || p.cover.Resource != theme.BrokenImageIcon() {
-		t.Error("expected broken-image state after a decode error")
+	if p.cover.Image != image.Image(coverPanelBroken) {
+		t.Error("expected coverPanelBroken after a decode error")
 	}
 }
 
