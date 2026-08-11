@@ -50,6 +50,27 @@ func testBorderedPage() image.Image {
 
 var testBorderedPageCropped = image.Rect(5, 5, 25, 25)
 
+// testSensitiveDiffPage returns the same 40x40 image as borders_test.go's
+// TestCropToContent_Sensitive_RequiresStricterMatch_CropsLess: a white
+// background, a 10,12-30,28 black content rect, and one borderline-gray
+// pixel at (15,5) -- inside Standard's color tolerance (so Standard
+// crops normally) but outside Sensitive's (so Sensitive stops early).
+// Used here only to confirm showSpread forwards View's borderSensitive
+// field to cropToContent correctly; the algorithm itself is
+// borders_test.go's job.
+func testSensitiveDiffPage() image.Image {
+	img := image.NewNRGBA(image.Rect(0, 0, 40, 40))
+	draw.Draw(img, img.Bounds(), &image.Uniform{color.White}, image.Point{}, draw.Src)
+	draw.Draw(img, image.Rect(10, 12, 30, 28), &image.Uniform{color.Black}, image.Point{}, draw.Src)
+	draw.Draw(img, image.Rect(15, 5, 16, 6), &image.Uniform{color.NRGBA{237, 237, 237, 255}}, image.Point{}, draw.Src)
+	return img
+}
+
+var (
+	testSensitiveDiffPageStandard  = image.Rect(5, 7, 35, 33)
+	testSensitiveDiffPageSensitive = image.Rect(5, 0, 35, 33)
+)
+
 type fakeEngine struct {
 	pages          []image.Image
 	current        int
@@ -178,6 +199,16 @@ func newTestViewWithAutoDetect(win fyne.Window, worker *engineworker.Worker, sta
 func newTestViewWithDetectBorders(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, detectBorders bool, onDetectBordersChanged func(bool)) (*View, chan func()) {
 	pending := make(chan func(), 8)
 	v := newView(win, worker, state, "", "", firstPage, func() {}, false, nil, PageDisplaySingle, nil, false, nil, detectBorders, onDetectBordersChanged, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	return v, pending
+}
+
+// newTestViewWithBorderSensitivity is newTestView plus explicit control
+// over both detectBorders and borderSensitive (and the latter's change
+// callback), for tests exercising the "Border sensitivity" feature --
+// meaningless without detectBorders also on, so both are set together.
+func newTestViewWithBorderSensitivity(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, detectBorders, borderSensitive bool, onBorderSensitivityChanged func(bool)) (*View, chan func()) {
+	pending := make(chan func(), 8)
+	v := newView(win, worker, state, "", "", firstPage, func() {}, false, nil, PageDisplaySingle, nil, false, nil, detectBorders, nil, borderSensitive, onBorderSensitivityChanged, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -491,6 +522,39 @@ func TestView_ShowSpread_ShowMoreCase_RightStaysHiddenWhenDetectBordersOn(t *tes
 	}
 	if v.pageImageRight.Visible() {
 		t.Error("pageImageRight.Visible() = true for the showMore case, want false")
+	}
+}
+
+// TestView_ShowSpread_BorderSensitivity_AffectsCropAmount confirms
+// showSpread actually forwards v.borderSensitive to cropToContent
+// (rather than always using Standard) -- Standard crops the test page
+// all the way to its real content, Sensitive stops early at the
+// borderline-gray pixel, leaving more of the page visible. The
+// algorithm's own behavior is borders_test.go's job; this only checks
+// the View-level plumbing passes the right value through.
+func TestView_ShowSpread_BorderSensitivity_AffectsCropAmount(t *testing.T) {
+	_ = test.NewApp()
+
+	standardEngine := &fakeEngine{pages: testPages(1), current: 0}
+	standardWorker := engineworker.New()
+	defer standardWorker.Close()
+	standardWin := test.NewTempWindow(t, widget.NewLabel(""))
+	standardView, _ := newTestViewWithBorderSensitivity(standardWin, standardWorker, standardEngine, testSensitiveDiffPage(), true, false, nil)
+	standardWin.SetContent(standardView.CanvasObject())
+
+	if got := standardView.pageImageLeft.Image.Bounds(); got != testSensitiveDiffPageStandard {
+		t.Errorf("Standard: pageImageLeft.Image.Bounds() = %v, want %v", got, testSensitiveDiffPageStandard)
+	}
+
+	sensitiveEngine := &fakeEngine{pages: testPages(1), current: 0}
+	sensitiveWorker := engineworker.New()
+	defer sensitiveWorker.Close()
+	sensitiveWin := test.NewTempWindow(t, widget.NewLabel(""))
+	sensitiveView, _ := newTestViewWithBorderSensitivity(sensitiveWin, sensitiveWorker, sensitiveEngine, testSensitiveDiffPage(), true, true, nil)
+	sensitiveWin.SetContent(sensitiveView.CanvasObject())
+
+	if got := sensitiveView.pageImageLeft.Image.Bounds(); got != testSensitiveDiffPageSensitive {
+		t.Errorf("Sensitive: pageImageLeft.Image.Bounds() = %v, want %v (should crop less than Standard)", got, testSensitiveDiffPageSensitive)
 	}
 }
 
