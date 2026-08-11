@@ -67,17 +67,18 @@ func TestLoad_OldFlatLibraryDirField_ReturnsNotOK(t *testing.T) {
 func TestSave_ThenLoad_RoundTrips(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "config.json")
 	want := Config{
-		Libraries:                []LibraryConfig{{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}},
-		WindowWidth:              1280,
-		WindowHeight:             800,
-		WindowMaximized:          true,
-		LastFolderPath:           "/Image/Saga",
-		HideDuplicateSeriesNames: true,
-		HideFileExtensions:       true,
-		ReaderBackgroundWhite:    true,
-		ReaderPageDisplayMode:    2,
-		ReaderSpreadAutoDetect:   true,
-		ReaderDetectBorders:      true,
+		Libraries:                      []LibraryConfig{{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}},
+		WindowWidth:                    1280,
+		WindowHeight:                   800,
+		WindowMaximized:                true,
+		LastFolderPath:                 "/Image/Saga",
+		HideDuplicateSeriesNames:       true,
+		HideFileExtensions:             true,
+		ReaderBackgroundWhite:          true,
+		ReaderPageDisplayMode:          2,
+		ReaderSpreadAutoDetect:         true,
+		ReaderDetectBorders:            true,
+		ReaderBorderDetectionSensitive: true,
 	}
 
 	if err := Save(path, want); err != nil {

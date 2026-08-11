@@ -78,18 +78,28 @@ type LibraryConfig struct {
 // brand-new-install seeding -- Go's own zero value already is the
 // wanted default, for both new installs and existing users upgrading
 // (see docs/superpowers/specs/2026-08-11-reader-detect-page-borders-design.md).
+// ReaderBorderDetectionSensitive is the Reading Settings "Border
+// sensitivity" Standard/Sensitive toggle (see internal/reader's
+// borders.go/readingsettings.go): zero value false = Standard, matching
+// ReaderDetectBorders' cropping behavior exactly as it shipped -- no
+// seeding needed, same reasoning as ReaderDetectBorders itself. true =
+// Sensitive, a stricter color-tolerance/match-fraction preset that
+// requires much stronger evidence before cropping, trading some
+// under-cropping on ambiguous pages for much less risk of cropping into
+// real art.
 type Config struct {
-	Libraries                []LibraryConfig `json:"libraries"`
-	WindowWidth              int             `json:"windowWidth,omitempty"`
-	WindowHeight             int             `json:"windowHeight,omitempty"`
-	WindowMaximized          bool            `json:"windowMaximized,omitempty"`
-	LastFolderPath           string          `json:"lastFolderPath,omitempty"`
-	HideDuplicateSeriesNames bool            `json:"hideDuplicateSeriesNames,omitempty"`
-	HideFileExtensions       bool            `json:"hideFileExtensions,omitempty"`
-	ReaderBackgroundWhite    bool            `json:"readerBackgroundWhite,omitempty"`
-	ReaderPageDisplayMode    int             `json:"readerPageDisplayMode,omitempty"`
-	ReaderSpreadAutoDetect   bool            `json:"readerSpreadAutoDetect,omitempty"`
-	ReaderDetectBorders      bool            `json:"readerDetectBorders,omitempty"`
+	Libraries                      []LibraryConfig `json:"libraries"`
+	WindowWidth                    int             `json:"windowWidth,omitempty"`
+	WindowHeight                   int             `json:"windowHeight,omitempty"`
+	WindowMaximized                bool            `json:"windowMaximized,omitempty"`
+	LastFolderPath                 string          `json:"lastFolderPath,omitempty"`
+	HideDuplicateSeriesNames       bool            `json:"hideDuplicateSeriesNames,omitempty"`
+	HideFileExtensions             bool            `json:"hideFileExtensions,omitempty"`
+	ReaderBackgroundWhite          bool            `json:"readerBackgroundWhite,omitempty"`
+	ReaderPageDisplayMode          int             `json:"readerPageDisplayMode,omitempty"`
+	ReaderSpreadAutoDetect         bool            `json:"readerSpreadAutoDetect,omitempty"`
+	ReaderDetectBorders            bool            `json:"readerDetectBorders,omitempty"`
+	ReaderBorderDetectionSensitive bool            `json:"readerBorderDetectionSensitive,omitempty"`
 }
 
 // Path returns this app's config file path in the OS user-config
