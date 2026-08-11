@@ -295,8 +295,14 @@ func (v *View) typedKey(e *fyne.KeyEvent) {
 // own Show()/Hide() doesn't itself trigger its parent container's
 // Layout.
 func (v *View) showSpread(left, right image.Image, hasRight, showMore bool) {
+	if v.detectBorders {
+		left = cropToContent(left)
+	}
 	v.pageImageLeft.Image = left
 	if hasRight {
+		if v.detectBorders {
+			right = cropToContent(right)
+		}
 		v.pageImageRight.Image = right
 		v.pageImageRight.Show()
 	} else {

@@ -3,6 +3,7 @@ package reader
 import (
 	"image"
 	"image/color"
+	"image/draw"
 	"testing"
 	"time"
 
@@ -33,6 +34,21 @@ func testPages(n int) []image.Image {
 
 func testWidePage() image.Image { return image.NewRGBA(image.Rect(0, 0, 20, 10)) }
 func testTallPage() image.Image { return image.NewRGBA(image.Rect(0, 0, 10, 20)) }
+
+// testBorderedPage returns a 30x30 image: a white background with a
+// 10x10 black square at (10,10)-(20,20). cropToContent detects that
+// square as content and, padded by borderPadding (5), crops to
+// testBorderedPageCropped -- hand-verified against borders.go's
+// algorithm; borders_test.go covers the detection algorithm itself in
+// depth, this is only used to confirm showSpread's crop *gating*.
+func testBorderedPage() image.Image {
+	img := image.NewNRGBA(image.Rect(0, 0, 30, 30))
+	draw.Draw(img, img.Bounds(), &image.Uniform{color.White}, image.Point{}, draw.Src)
+	draw.Draw(img, image.Rect(10, 10, 20, 20), &image.Uniform{color.Black}, image.Point{}, draw.Src)
+	return img
+}
+
+var testBorderedPageCropped = image.Rect(5, 5, 25, 25)
 
 type fakeEngine struct {
 	pages          []image.Image
@@ -153,6 +169,15 @@ func newTestViewWithPages(win fyne.Window, worker *engineworker.Worker, state En
 func newTestViewWithAutoDetect(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, pageMode PageDisplayMode, autoDetectSpreads bool) (*View, chan func()) {
 	pending := make(chan func(), 8)
 	v := newView(win, worker, state, "", "", firstPage, func() {}, false, nil, pageMode, nil, autoDetectSpreads, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	return v, pending
+}
+
+// newTestViewWithDetectBorders is newTestView plus explicit control
+// over the detectBorders constructor param and its change callback,
+// for tests exercising the "Detect page borders" feature.
+func newTestViewWithDetectBorders(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, detectBorders bool, onDetectBordersChanged func(bool)) (*View, chan func()) {
+	pending := make(chan func(), 8)
+	v := newView(win, worker, state, "", "", firstPage, func() {}, false, nil, PageDisplaySingle, nil, false, nil, detectBorders, onDetectBordersChanged, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -386,6 +411,86 @@ func TestView_SetSpreadAutoDetect_ReflowsImmediately(t *testing.T) {
 	}
 	if v.pageImageRight.Visible() {
 		t.Error("right still visible after enabling auto-detect, want hidden (indicator shown instead)")
+	}
+}
+
+// TestView_ShowSpread_CropsLeftPage_WhenDetectBordersOn confirms
+// showSpread applies cropToContent to the left page image when the
+// "Detect page borders" setting is on.
+func TestView_ShowSpread_CropsLeftPage_WhenDetectBordersOn(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithDetectBorders(win, worker, engine, testBorderedPage(), true, nil)
+	win.SetContent(v.CanvasObject())
+
+	if got := v.pageImageLeft.Image.Bounds(); got != testBorderedPageCropped {
+		t.Errorf("pageImageLeft.Image.Bounds() = %v, want %v (cropped)", got, testBorderedPageCropped)
+	}
+}
+
+// TestView_ShowSpread_LeavesLeftPageUncropped_WhenDetectBordersOff
+// confirms the page is displayed at full size when the setting is off.
+func TestView_ShowSpread_LeavesLeftPageUncropped_WhenDetectBordersOff(t *testing.T) {
+	_ = test.NewApp()
+	page := testBorderedPage()
+	engine := &fakeEngine{pages: []image.Image{page}, current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithDetectBorders(win, worker, engine, page, false, nil)
+	win.SetContent(v.CanvasObject())
+
+	if got := v.pageImageLeft.Image.Bounds(); got != page.Bounds() {
+		t.Errorf("pageImageLeft.Image.Bounds() = %v, want %v (unchanged)", got, page.Bounds())
+	}
+}
+
+// TestView_ShowSpread_CropsRightPage_WhenHasRightAndDetectBordersOn
+// confirms both halves of a two-page spread are cropped independently.
+func TestView_ShowSpread_CropsRightPage_WhenHasRightAndDetectBordersOn(t *testing.T) {
+	_ = test.NewApp()
+	pages := []image.Image{testBorderedPage(), testBorderedPage()}
+	engine := &fakeEngine{pages: pages, current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	pending := make(chan func(), 8)
+	v := newView(win, worker, engine, "", "", pages[0], func() {}, false, nil, PageDisplayTwoPage, nil, false, nil, true, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending) // initial turnToSpread from opening in two-page mode
+
+	if got := v.pageImageRight.Image.Bounds(); got != testBorderedPageCropped {
+		t.Errorf("pageImageRight.Image.Bounds() = %v, want %v (cropped)", got, testBorderedPageCropped)
+	}
+}
+
+// TestView_ShowSpread_ShowMoreCase_RightStaysHiddenWhenDetectBordersOn
+// guards against a naive gate that crops right regardless of hasRight:
+// the deferred "more content" page must never be displayed (or need
+// cropping) even when the setting is on.
+func TestView_ShowSpread_ShowMoreCase_RightStaysHiddenWhenDetectBordersOn(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithDetectBorders(win, worker, engine, testBorderedPage(), true, nil)
+	win.SetContent(v.CanvasObject())
+
+	v.showSpread(testBorderedPage(), testBorderedPage(), false, true)
+
+	if v.pageImageRight.Image != nil {
+		t.Error("pageImageRight.Image != nil for the showMore case, want nil (right is deferred, never displayed)")
+	}
+	if v.pageImageRight.Visible() {
+		t.Error("pageImageRight.Visible() = true for the showMore case, want false")
 	}
 }
 
