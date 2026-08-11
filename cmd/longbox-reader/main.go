@@ -146,7 +146,7 @@ func (a *application) onOpenComic(c yacreader.Comic) {
 				dialog.ShowError(err, a.win)
 				return
 			}
-			view := reader.New(a.win, a.worker, a.state, issueDisplayName(c), a.state.CoverPath(c.Hash), result.(image.Image), a.backToLibrary, a.cfg.ReaderBackgroundWhite, a.onReaderBackgroundColorChanged, reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode), a.onReaderPageDisplayModeChanged, a.cfg.ReaderSpreadAutoDetect, a.onReaderSpreadAutoDetectChanged, a.cfg.ReaderDetectBorders, a.onReaderDetectBordersChanged, a.cfg.ReaderBorderDetectionSensitive, nil, a.toggleFullScreen)
+			view := reader.New(a.win, a.worker, a.state, issueDisplayName(c), a.state.CoverPath(c.Hash), result.(image.Image), a.backToLibrary, a.cfg.ReaderBackgroundWhite, a.onReaderBackgroundColorChanged, reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode), a.onReaderPageDisplayModeChanged, a.cfg.ReaderSpreadAutoDetect, a.onReaderSpreadAutoDetectChanged, a.cfg.ReaderDetectBorders, a.onReaderDetectBordersChanged, a.cfg.ReaderBorderDetectionSensitive, a.onReaderBorderSensitivityChanged, a.toggleFullScreen)
 			a.win.SetContent(view.CanvasObject())
 			a.win.SetTitle(windowTitleForComic(c))
 		})
@@ -229,6 +229,18 @@ func (a *application) onReaderSpreadAutoDetectChanged(auto bool) {
 // matching onReaderSpreadAutoDetectChanged's apply-immediately pattern.
 func (a *application) onReaderDetectBordersChanged(detect bool) {
 	a.cfg.ReaderDetectBorders = detect
+	if err := config.Save(a.configPath, a.cfg); err != nil {
+		dialog.ShowError(err, a.win)
+	}
+}
+
+// onReaderBorderSensitivityChanged persists the Reading Settings
+// "Border sensitivity" Standard/Sensitive toggle (see
+// internal/reader.View's onBorderSensitivityChanged param) -- called
+// immediately as it's flipped, matching
+// onReaderDetectBordersChanged's apply-immediately pattern.
+func (a *application) onReaderBorderSensitivityChanged(sensitive bool) {
+	a.cfg.ReaderBorderDetectionSensitive = sensitive
 	if err := config.Save(a.configPath, a.cfg); err != nil {
 		dialog.ShowError(err, a.win)
 	}
