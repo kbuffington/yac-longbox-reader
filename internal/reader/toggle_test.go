@@ -7,6 +7,12 @@ import (
 	"fyne.io/fyne/v2/test"
 )
 
+// toggleRenderer returns sw's renderer, cast to its concrete type, for
+// tests that need to inspect its rendered colors directly.
+func toggleRenderer(sw *toggleSwitch) *toggleSwitchRenderer {
+	return test.WidgetRenderer(sw).(*toggleSwitchRenderer)
+}
+
 func TestNewToggleSwitch_InitialState(t *testing.T) {
 	_ = test.NewApp()
 
@@ -76,5 +82,41 @@ func TestToggleSwitch_SetToggled_DifferentValue_UpdatesAndFiresOnChanged(t *test
 	}
 	if !called || !got {
 		t.Errorf("OnChanged called = %v with %v, want true with true", called, got)
+	}
+}
+
+// TestToggleSwitch_Disabled_RendersDistinctColors guards a real gap: the
+// widget already blocks interaction while Disabled() (see Tapped/
+// TypedRune/FocusGained's existing checks), but its renderer painted
+// the exact same colors either way -- a disabled control that looks
+// identical to an enabled one reads as a bug, not a feature, to anyone
+// looking at it (e.g. the Reading Settings "Border sensitivity" toggle,
+// disabled whenever "Detect page borders" is off).
+func TestToggleSwitch_Disabled_RendersDistinctColors(t *testing.T) {
+	_ = test.NewApp()
+
+	sw := newToggleSwitch(true, nil)
+	enabledColor := toggleRenderer(sw).bg.FillColor
+
+	sw.Disable()
+
+	if got := toggleRenderer(sw).bg.FillColor; got == enabledColor {
+		t.Errorf("bg.FillColor while disabled = %v, want different from the enabled color %v", got, enabledColor)
+	}
+}
+
+// TestToggleSwitch_Disabled_MouseIn_DoesNotShowHover confirms a
+// disabled toggle doesn't hint interactivity via hover feedback --
+// mirrors Tapped/TypedRune/FocusGained's existing Disabled() guard.
+func TestToggleSwitch_Disabled_MouseIn_DoesNotShowHover(t *testing.T) {
+	_ = test.NewApp()
+
+	sw := newToggleSwitch(false, nil)
+	sw.Disable()
+
+	sw.MouseIn(nil)
+
+	if sw.hovered {
+		t.Error("hovered = true after MouseIn on a disabled toggle, want false")
 	}
 }

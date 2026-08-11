@@ -79,6 +79,9 @@ func (t *toggleSwitch) FocusLost() {
 }
 
 func (t *toggleSwitch) MouseIn(_ *desktop.MouseEvent) {
+	if t.Disabled() {
+		return
+	}
 	t.hovered = true
 	t.Refresh()
 }
@@ -144,6 +147,14 @@ func (r *toggleSwitchRenderer) Refresh() {
 func (r *toggleSwitchRenderer) applyColors() {
 	th := r.toggle.Theme()
 	v := fyne.CurrentApp().Settings().ThemeVariant()
+
+	if r.toggle.Disabled() {
+		r.bg.FillColor = th.Color(theme.ColorNameDisabledButton, v)
+		r.bg.StrokeColor = th.Color(theme.ColorNameDisabled, v)
+		r.bg.StrokeWidth = th.Size(theme.SizeNameInputBorder)
+		r.indicator.FillColor = th.Color(theme.ColorNameDisabled, v)
+		return
+	}
 
 	if r.toggle.Toggled {
 		r.bg.FillColor = th.Color(theme.ColorNamePrimary, v)
