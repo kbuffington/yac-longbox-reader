@@ -85,11 +85,18 @@ Steps:
    color. Deliberately a single global reference rather than a separate one per edge — see the
    fail-safe note below.
 2. **Scan inward from each of the 4 edges independently**: for the top edge, walk rows from `Min.Y`
-   downward; for each row, compute the fraction of its pixels within a fixed per-channel color-distance
-   tolerance of the reference color. While that fraction is ≥ 97%, the row still counts as border and
-   scanning continues inward; the first row that falls below 97% is that edge's content boundary.
-   Bottom/left/right scan symmetrically from their respective edges. Each edge is independent, so a page
-   with a border on only two sides crops only those two sides.
+   downward; for each row, compute the fraction of its pixels within a per-channel color-distance
+   tolerance of 24 (out of 255, checked independently per R/G/B channel — a row counts as matching only
+   if all three channels are within tolerance) of the reference color. While that fraction is ≥ 97%, the
+   row still counts as border and scanning continues inward; the first row that falls below 97% is that
+   edge's content boundary, and becomes the new rectangle's `Min.Y` directly (Go's `image.Rectangle.Min`
+   is inclusive, so no adjustment needed). Bottom/right scan the mirror image: walking upward/leftward
+   from `Max.Y`/`Max.X`, the first (from that direction) non-border row/column's index *plus one* becomes
+   the new rectangle's `Max.Y`/`Max.X`, since `image.Rectangle.Max` is exclusive — this +1 is easy to get
+   wrong (this codebase has a documented history with exactly this class of off-by-one, see CLAUDE.md's
+   1-based/0-based `currentPage` note) and must be handled explicitly, not left implicit. Left scans
+   `Min.X` the same way top scans `Min.Y`. Each edge is independent, so a page with a border on only two
+   sides crops only those two sides.
 3. **Pad and clamp**: expand the resulting content box by `borderPadding` (5px) on all sides, then clamp
    to img's original `Bounds()`.
 4. **Safety nets** (return `img` unchanged):
@@ -109,9 +116,16 @@ blended reference is less likely to closely match any single real edge, so that 
 under-cropped rather than risking a cut into actual art. When in doubt, the algorithm crops less, never
 more.
 
-Tolerance and the 97% threshold are unexported constants, not user-exposed — reasonable starting values
-for typical JPEG scan noise around a solid margin, adjustable later if real-world scans show they need
-tuning.
+Tolerance (24/255 per channel) and the 97% threshold are unexported constants, not user-exposed —
+reasonable starting values for typical JPEG scan noise around a solid margin, adjustable later if
+real-world scans show they need tuning.
+
+**Known limitation**: the fail-safe described above only catches the *corners disagreeing with each
+other* case. It does not catch a page whose corners all happen to sample the same color as real
+content elsewhere on the page (e.g. a flat-color splash panel that happens to match the page's actual
+margin color) — that page isn't blank, so the "whole page reads as background" safety net doesn't fire,
+and the algorithm could crop into what is actually intended art. Accepted as a known edge case for v1,
+not solved here; not expected to be common in practice for typical comic-page layouts.
 
 ## Rendering
 
@@ -134,8 +148,10 @@ tuning.
 
 `cmd/longbox-reader/main.go` gains `onReaderDetectBordersChanged(detect bool)`, mirroring
 `onReaderSpreadAutoDetectChanged` exactly (persist `detect` to `a.cfg.ReaderDetectBorders`, save
-`config.json`, no other side effect) — threaded into the `reader.New(...)` call site alongside the
-existing params.
+`config.json`, no other side effect) — threaded into the `reader.New(...)` call site as
+`a.cfg.ReaderDetectBorders, a.onReaderDetectBordersChanged`, inserted immediately after the existing
+`a.cfg.ReaderSpreadAutoDetect, a.onReaderSpreadAutoDetectChanged` pair and before `a.toggleFullScreen`
+(matching `New`'s own param ordering above).
 
 ## Performance
 
@@ -169,9 +185,11 @@ page, apply via `SubImage` on every subsequent display). Reasoning:
   clamped correctly), asymmetric borders (only some edges have margin), a black (non-white) uniform
   border (verifies color auto-detection, not a white-only check), a blank/solid-color page (safety net:
   returned unchanged), a small image where padding would otherwise push the box past the original bounds
-  (clamping holds), and a scan-noise case (a few stray off-color pixels within an otherwise uniform
+  (clamping holds), a scan-noise case (a few stray off-color pixels within an otherwise uniform
   border don't prevent the crop, verifying the 97%-fraction threshold rather than a "some pixels" strict
-  check).
+  check), disagreeing corners (verifies the fail-safe under-crops rather than cropping into content when
+  the blended background reference doesn't closely match any single edge), and an image type that
+  doesn't implement `SubImage` (verifies the unchanged-image fallback).
 - **`view_test.go`**: `showSpread` crops `left`/`right` when `detectBorders` is true and leaves them
   untouched when false; `right` is not cropped in the `showMore` (deferred page) case; toggling
   `detectBorders` mid-read reflows the current page immediately.
