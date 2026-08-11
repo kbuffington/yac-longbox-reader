@@ -127,7 +127,7 @@ func (f *fakeEngine) CloseComic() error {
 // tests that need to control or observe those.
 func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, onBack func()) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, "", "", firstPage, onBack, false, nil, PageDisplaySingle, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, "", "", firstPage, onBack, false, nil, PageDisplaySingle, nil, false, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -145,7 +145,7 @@ func testToggleFullScreen(win fyne.Window) func() {
 // that exercise the Reading Settings background-color feature.
 func newTestViewWithBackground(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, backgroundWhite bool, onBackgroundColorChanged func(bool)) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, "", "", firstPage, func() {}, backgroundWhite, onBackgroundColorChanged, PageDisplaySingle, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, "", "", firstPage, func() {}, backgroundWhite, onBackgroundColorChanged, PageDisplaySingle, nil, false, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -157,7 +157,7 @@ func newTestViewWithBackground(win fyne.Window, worker *engineworker.Worker, sta
 // must drainOne(t, pending) once before asserting on the initial display.
 func newTestViewWithPages(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, pageMode PageDisplayMode, onPageDisplayModeChanged func(PageDisplayMode)) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, "", "", firstPage, func() {}, false, nil, pageMode, onPageDisplayModeChanged, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, "", "", firstPage, func() {}, false, nil, pageMode, onPageDisplayModeChanged, false, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -168,7 +168,7 @@ func newTestViewWithPages(win fyne.Window, worker *engineworker.Worker, state En
 // once before asserting on the initial display.
 func newTestViewWithAutoDetect(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, pageMode PageDisplayMode, autoDetectSpreads bool) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, "", "", firstPage, func() {}, false, nil, pageMode, nil, autoDetectSpreads, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, "", "", firstPage, func() {}, false, nil, pageMode, nil, autoDetectSpreads, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -177,7 +177,7 @@ func newTestViewWithAutoDetect(win fyne.Window, worker *engineworker.Worker, sta
 // for tests exercising the "Detect page borders" feature.
 func newTestViewWithDetectBorders(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, detectBorders bool, onDetectBordersChanged func(bool)) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, "", "", firstPage, func() {}, false, nil, PageDisplaySingle, nil, false, nil, detectBorders, onDetectBordersChanged, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, "", "", firstPage, func() {}, false, nil, PageDisplaySingle, nil, false, nil, detectBorders, onDetectBordersChanged, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -392,7 +392,7 @@ func TestView_SetSpreadAutoDetect_ReflowsImmediately(t *testing.T) {
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 	pending := make(chan func(), 8)
 	var gotChange bool
-	v := newView(win, worker, engine, "", "", pages[0], func() {}, false, nil, PageDisplayTwoPage, nil, false, func(auto bool) { gotChange = auto }, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, engine, "", "", pages[0], func() {}, false, nil, PageDisplayTwoPage, nil, false, func(auto bool) { gotChange = auto }, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	win.SetContent(v.CanvasObject())
 	drainOne(t, pending) // plain-path construction, auto-detect starts off: shows (0,1) normally
 
@@ -461,7 +461,7 @@ func TestView_ShowSpread_CropsRightPage_WhenHasRightAndDetectBordersOn(t *testin
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 	pending := make(chan func(), 8)
-	v := newView(win, worker, engine, "", "", pages[0], func() {}, false, nil, PageDisplayTwoPage, nil, false, nil, true, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, engine, "", "", pages[0], func() {}, false, nil, PageDisplayTwoPage, nil, false, nil, true, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	win.SetContent(v.CanvasObject())
 	drainOne(t, pending) // initial turnToSpread from opening in two-page mode
 

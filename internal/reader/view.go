@@ -112,6 +112,17 @@ type View struct {
 	detectBorders          bool
 	onDetectBordersChanged func(detect bool)
 
+	// borderSensitive mirrors internal/config.Config.ReaderBorderDetectionSensitive
+	// -- selects cropToContent's stricter Sensitive preset over Standard
+	// (see borders.go's borderDetectionParams) whenever detectBorders is
+	// also on. Meaningless on its own when detectBorders is off (the crop
+	// step in showSpread is skipped entirely in that case), but still
+	// persisted/reported independently, same shape as every other Reading
+	// Settings field. onBorderSensitivityChanged reports a change to the
+	// caller, same apply-immediately pattern as onDetectBordersChanged.
+	borderSensitive            bool
+	onBorderSensitivityChanged func(sensitive bool)
+
 	// onToggleFullScreen is typedKey's F/Escape fullscreen handler -- see
 	// main.go's application.toggleFullScreen doc comment for why this
 	// routes through the caller rather than calling win.SetFullScreen
@@ -148,29 +159,31 @@ type View struct {
 // zero value is false/black); onBackgroundColorChanged is called with
 // the new value whenever the Reading Settings dialog's toggle changes
 // it, so the caller can persist it.
-func New(win fyne.Window, worker *engineworker.Worker, state Engine, title string, coverPath string, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), detectBorders bool, onDetectBordersChanged func(detect bool), onToggleFullScreen func()) *View {
-	return newView(win, worker, state, title, coverPath, firstPage, onBack, backgroundWhite, onBackgroundColorChanged, pageMode, onPageDisplayModeChanged, autoDetectSpreads, onSpreadAutoDetectChanged, detectBorders, onDetectBordersChanged, onToggleFullScreen, fyne.Do)
+func New(win fyne.Window, worker *engineworker.Worker, state Engine, title string, coverPath string, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), detectBorders bool, onDetectBordersChanged func(detect bool), borderSensitive bool, onBorderSensitivityChanged func(sensitive bool), onToggleFullScreen func()) *View {
+	return newView(win, worker, state, title, coverPath, firstPage, onBack, backgroundWhite, onBackgroundColorChanged, pageMode, onPageDisplayModeChanged, autoDetectSpreads, onSpreadAutoDetectChanged, detectBorders, onDetectBordersChanged, borderSensitive, onBorderSensitivityChanged, onToggleFullScreen, fyne.Do)
 }
 
 // newView is New's real constructor, taking dispatch explicitly so tests
 // can install their channel-based dispatch -- same reasoning as
 // internal/library's newView.
-func newView(win fyne.Window, worker *engineworker.Worker, state Engine, title string, coverPath string, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), detectBorders bool, onDetectBordersChanged func(detect bool), onToggleFullScreen func(), dispatch func(func())) *View {
+func newView(win fyne.Window, worker *engineworker.Worker, state Engine, title string, coverPath string, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), detectBorders bool, onDetectBordersChanged func(detect bool), borderSensitive bool, onBorderSensitivityChanged func(sensitive bool), onToggleFullScreen func(), dispatch func(func())) *View {
 	v := &View{
-		worker:                    worker,
-		state:                     state,
-		win:                       win,
-		dispatch:                  dispatch,
-		onBack:                    onBack,
-		onBackgroundColorChanged:  onBackgroundColorChanged,
-		backgroundWhite:           backgroundWhite,
-		onPageDisplayModeChanged:  onPageDisplayModeChanged,
-		pageMode:                  pageMode,
-		autoDetectSpreads:         autoDetectSpreads,
-		onSpreadAutoDetectChanged: onSpreadAutoDetectChanged,
-		detectBorders:             detectBorders,
-		onDetectBordersChanged:    onDetectBordersChanged,
-		onToggleFullScreen:        onToggleFullScreen,
+		worker:                     worker,
+		state:                      state,
+		win:                        win,
+		dispatch:                   dispatch,
+		onBack:                     onBack,
+		onBackgroundColorChanged:   onBackgroundColorChanged,
+		backgroundWhite:            backgroundWhite,
+		onPageDisplayModeChanged:   onPageDisplayModeChanged,
+		pageMode:                   pageMode,
+		autoDetectSpreads:          autoDetectSpreads,
+		onSpreadAutoDetectChanged:  onSpreadAutoDetectChanged,
+		detectBorders:              detectBorders,
+		onDetectBordersChanged:     onDetectBordersChanged,
+		borderSensitive:            borderSensitive,
+		onBorderSensitivityChanged: onBorderSensitivityChanged,
+		onToggleFullScreen:         onToggleFullScreen,
 	}
 
 	v.topBar = newTopBar(v.pageMode, v.openReadingSettings, v.setPageDisplayMode)
