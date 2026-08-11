@@ -146,7 +146,7 @@ func (a *application) onOpenComic(c yacreader.Comic) {
 				dialog.ShowError(err, a.win)
 				return
 			}
-			view := reader.New(a.win, a.worker, a.state, issueDisplayName(c), a.state.CoverPath(c.Hash), result.(image.Image), a.backToLibrary, a.cfg.ReaderBackgroundWhite, a.onReaderBackgroundColorChanged, reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode), a.onReaderPageDisplayModeChanged, a.cfg.ReaderSpreadAutoDetect, a.onReaderSpreadAutoDetectChanged, a.toggleFullScreen)
+			view := reader.New(a.win, a.worker, a.state, issueDisplayName(c), a.state.CoverPath(c.Hash), result.(image.Image), a.backToLibrary, a.cfg.ReaderBackgroundWhite, a.onReaderBackgroundColorChanged, reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode), a.onReaderPageDisplayModeChanged, a.cfg.ReaderSpreadAutoDetect, a.onReaderSpreadAutoDetectChanged, a.cfg.ReaderDetectBorders, nil, a.toggleFullScreen)
 			a.win.SetContent(view.CanvasObject())
 			a.win.SetTitle(windowTitleForComic(c))
 		})

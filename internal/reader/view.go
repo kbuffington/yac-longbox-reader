@@ -104,6 +104,14 @@ type View struct {
 	curSpread     spreadResolution
 	spreadAnchors []int
 
+	// detectBorders mirrors internal/config.Config.ReaderDetectBorders --
+	// gates whether showSpread crops each displayed page to its detected
+	// content box (see borders.go's cropToContent). onDetectBordersChanged
+	// reports a Reading Settings checkbox change to the caller, same
+	// apply-immediately pattern as onSpreadAutoDetectChanged.
+	detectBorders          bool
+	onDetectBordersChanged func(detect bool)
+
 	// onToggleFullScreen is typedKey's F/Escape fullscreen handler -- see
 	// main.go's application.toggleFullScreen doc comment for why this
 	// routes through the caller rather than calling win.SetFullScreen
@@ -140,14 +148,14 @@ type View struct {
 // zero value is false/black); onBackgroundColorChanged is called with
 // the new value whenever the Reading Settings dialog's toggle changes
 // it, so the caller can persist it.
-func New(win fyne.Window, worker *engineworker.Worker, state Engine, title string, coverPath string, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), onToggleFullScreen func()) *View {
-	return newView(win, worker, state, title, coverPath, firstPage, onBack, backgroundWhite, onBackgroundColorChanged, pageMode, onPageDisplayModeChanged, autoDetectSpreads, onSpreadAutoDetectChanged, onToggleFullScreen, fyne.Do)
+func New(win fyne.Window, worker *engineworker.Worker, state Engine, title string, coverPath string, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), detectBorders bool, onDetectBordersChanged func(detect bool), onToggleFullScreen func()) *View {
+	return newView(win, worker, state, title, coverPath, firstPage, onBack, backgroundWhite, onBackgroundColorChanged, pageMode, onPageDisplayModeChanged, autoDetectSpreads, onSpreadAutoDetectChanged, detectBorders, onDetectBordersChanged, onToggleFullScreen, fyne.Do)
 }
 
 // newView is New's real constructor, taking dispatch explicitly so tests
 // can install their channel-based dispatch -- same reasoning as
 // internal/library's newView.
-func newView(win fyne.Window, worker *engineworker.Worker, state Engine, title string, coverPath string, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), onToggleFullScreen func(), dispatch func(func())) *View {
+func newView(win fyne.Window, worker *engineworker.Worker, state Engine, title string, coverPath string, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), detectBorders bool, onDetectBordersChanged func(detect bool), onToggleFullScreen func(), dispatch func(func())) *View {
 	v := &View{
 		worker:                    worker,
 		state:                     state,
@@ -160,6 +168,8 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, title s
 		pageMode:                  pageMode,
 		autoDetectSpreads:         autoDetectSpreads,
 		onSpreadAutoDetectChanged: onSpreadAutoDetectChanged,
+		detectBorders:             detectBorders,
+		onDetectBordersChanged:    onDetectBordersChanged,
 		onToggleFullScreen:        onToggleFullScreen,
 	}
 
