@@ -146,7 +146,7 @@ func (a *application) onOpenComic(c yacreader.Comic) {
 				dialog.ShowError(err, a.win)
 				return
 			}
-			view := reader.New(a.win, a.worker, a.state, issueDisplayName(c), a.state.CoverPath(c.Hash), result.(image.Image), a.backToLibrary, a.cfg.ReaderBackgroundWhite, a.onReaderBackgroundColorChanged, reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode), a.onReaderPageDisplayModeChanged, a.cfg.ReaderSpreadAutoDetect, a.onReaderSpreadAutoDetectChanged, a.cfg.ReaderDetectBorders, nil, a.toggleFullScreen)
+			view := reader.New(a.win, a.worker, a.state, issueDisplayName(c), a.state.CoverPath(c.Hash), result.(image.Image), a.backToLibrary, a.cfg.ReaderBackgroundWhite, a.onReaderBackgroundColorChanged, reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode), a.onReaderPageDisplayModeChanged, a.cfg.ReaderSpreadAutoDetect, a.onReaderSpreadAutoDetectChanged, a.cfg.ReaderDetectBorders, a.onReaderDetectBordersChanged, a.toggleFullScreen)
 			a.win.SetContent(view.CanvasObject())
 			a.win.SetTitle(windowTitleForComic(c))
 		})
@@ -218,6 +218,17 @@ func (a *application) onReaderPageDisplayModeChanged(mode reader.PageDisplayMode
 // onReaderPageDisplayModeChanged's apply-immediately behavior.
 func (a *application) onReaderSpreadAutoDetectChanged(auto bool) {
 	a.cfg.ReaderSpreadAutoDetect = auto
+	if err := config.Save(a.configPath, a.cfg); err != nil {
+		dialog.ShowError(err, a.win)
+	}
+}
+
+// onReaderDetectBordersChanged persists the Reading Settings "Detect
+// page borders" checkbox (see internal/reader.View's
+// onDetectBordersChanged param) -- called immediately as it's flipped,
+// matching onReaderSpreadAutoDetectChanged's apply-immediately pattern.
+func (a *application) onReaderDetectBordersChanged(detect bool) {
+	a.cfg.ReaderDetectBorders = detect
 	if err := config.Save(a.configPath, a.cfg); err != nil {
 		dialog.ShowError(err, a.win)
 	}
