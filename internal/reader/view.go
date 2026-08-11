@@ -296,12 +296,12 @@ func (v *View) typedKey(e *fyne.KeyEvent) {
 // Layout.
 func (v *View) showSpread(left, right image.Image, hasRight, showMore bool) {
 	if v.detectBorders {
-		left = cropToContent(left)
+		left = cropToContent(left, false)
 	}
 	v.pageImageLeft.Image = left
 	if hasRight {
 		if v.detectBorders {
-			right = cropToContent(right)
+			right = cropToContent(right, false)
 		}
 		v.pageImageRight.Image = right
 		v.pageImageRight.Show()

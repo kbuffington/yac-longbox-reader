@@ -10,35 +10,47 @@ import "image"
 
 // borderPadding is the fixed number of pixels of margin left around a
 // page's detected content box after cropping -- not user-configurable
-// (kept simple per design), tunable by changing this constant if real
-// scans ever show it needs adjusting.
+// (kept simple per design), and the same in both Standard and Sensitive
+// modes: only the color-matching knobs below differ between the two.
 const borderPadding = 5
-
-// borderColorTolerance is the maximum per-channel (R, G, B) difference,
-// out of 255, for a pixel to still count as matching the page's
-// detected background color -- tuned for typical JPEG scan noise
-// around a solid margin.
-const borderColorTolerance = 24
-
-// borderRowFractionThreshold is the fraction of a row's (or column's)
-// pixels that must match the background color for that row/column to
-// still count as border -- less than 1.0 so a handful of scan-noise/
-// dust pixels don't prevent a crop.
-const borderRowFractionThreshold = 0.97
 
 // cornerSampleSize is the side length, in pixels, of the square patch
 // sampled at each of a page's 4 corners to estimate its background
-// color -- clamped down for images smaller than this.
+// color -- clamped down for images smaller than this. Same in both
+// Standard and Sensitive modes.
 const cornerSampleSize = 8
+
+// borderDetectionParams bundles the two knobs that differ between the
+// "Detect page borders" feature's Standard and Sensitive presets (see
+// the Reading Settings "Border sensitivity" toggle in
+// readingsettings.go): colorTolerance is the maximum per-channel (R, G,
+// B) difference, out of 255, for a pixel to still count as matching the
+// page's detected background color; rowFractionThreshold is the
+// fraction of a row's (or column's) pixels that must match for that
+// row/column to still count as border (less than 1.0 so a handful of
+// scan-noise/dust pixels don't prevent a crop). Sensitive raises the
+// bar on both: a tighter tolerance and a higher required match
+// fraction, so real page-adjacent noise is far more likely to look like
+// "maybe content" and stop the crop early -- trading some under-
+// cropping on ambiguous pages for much less risk of cropping into real
+// art.
+type borderDetectionParams struct {
+	colorTolerance       int
+	rowFractionThreshold float64
+}
+
+var standardBorderParams = borderDetectionParams{colorTolerance: 24, rowFractionThreshold: 0.97}
+var sensitiveBorderParams = borderDetectionParams{colorTolerance: 12, rowFractionThreshold: 0.995}
 
 // cropToContent returns img cropped to its detected content box (the
 // smallest rectangle enclosing everything that isn't the page's own
 // background margin), padded by borderPadding pixels on all sides and
-// clamped to img's own bounds. nil-safe. Returns img unchanged (not a
-// copy) if no border is detected on any edge, if the detected box is
-// degenerate (e.g. a blank/solid page), or if img's concrete type
-// doesn't support SubImage.
-func cropToContent(img image.Image) image.Image {
+// clamped to img's own bounds. sensitive selects the stricter Sensitive
+// preset (see borderDetectionParams) over the default Standard preset.
+// nil-safe. Returns img unchanged (not a copy) if no border is detected
+// on any edge, if the detected box is degenerate (e.g. a blank/solid
+// page), or if img's concrete type doesn't support SubImage.
+func cropToContent(img image.Image, sensitive bool) image.Image {
 	if img == nil {
 		return nil
 	}
@@ -47,12 +59,17 @@ func cropToContent(img image.Image) image.Image {
 		return img
 	}
 
+	params := standardBorderParams
+	if sensitive {
+		params = sensitiveBorderParams
+	}
+
 	bg := sampleBackgroundColor(img, b)
 
-	top := scanTop(img, b, bg)
-	bottom := scanBottom(img, b, bg)
-	left := scanLeft(img, b, bg)
-	right := scanRight(img, b, bg)
+	top := scanTop(img, b, bg, params)
+	bottom := scanBottom(img, b, bg, params)
+	left := scanLeft(img, b, bg, params)
+	right := scanRight(img, b, bg, params)
 	if top >= bottom || left >= right {
 		return img // whole page reads as background
 	}
@@ -124,12 +141,12 @@ func sampleBackgroundColor(img image.Image, b image.Rectangle) rgb {
 }
 
 // matches reports whether the pixel at (x, y) in img is within
-// borderColorTolerance of bg on every channel.
-func (bg rgb) matches(img image.Image, x, y int) bool {
+// tolerance of bg on every channel.
+func (bg rgb) matches(img image.Image, x, y int, tolerance int) bool {
 	r, g, b, _ := img.At(x, y).RGBA()
-	return absDiff(int(r>>8), bg.r) <= borderColorTolerance &&
-		absDiff(int(g>>8), bg.g) <= borderColorTolerance &&
-		absDiff(int(b>>8), bg.b) <= borderColorTolerance
+	return absDiff(int(r>>8), bg.r) <= tolerance &&
+		absDiff(int(g>>8), bg.g) <= tolerance &&
+		absDiff(int(b>>8), bg.b) <= tolerance
 }
 
 func absDiff(a, b int) int {
@@ -140,35 +157,36 @@ func absDiff(a, b int) int {
 }
 
 // rowIsBorder reports whether row y (within b) still counts as border:
-// at least borderRowFractionThreshold of its pixels match bg.
-func rowIsBorder(img image.Image, b image.Rectangle, bg rgb, y int) bool {
+// at least params.rowFractionThreshold of its pixels match bg within
+// params.colorTolerance.
+func rowIsBorder(img image.Image, b image.Rectangle, bg rgb, y int, params borderDetectionParams) bool {
 	matchCount := 0
 	for x := b.Min.X; x < b.Max.X; x++ {
-		if bg.matches(img, x, y) {
+		if bg.matches(img, x, y, params.colorTolerance) {
 			matchCount++
 		}
 	}
-	return float64(matchCount)/float64(b.Dx()) >= borderRowFractionThreshold
+	return float64(matchCount)/float64(b.Dx()) >= params.rowFractionThreshold
 }
 
 // colIsBorder is rowIsBorder's column counterpart.
-func colIsBorder(img image.Image, b image.Rectangle, bg rgb, x int) bool {
+func colIsBorder(img image.Image, b image.Rectangle, bg rgb, x int, params borderDetectionParams) bool {
 	matchCount := 0
 	for y := b.Min.Y; y < b.Max.Y; y++ {
-		if bg.matches(img, x, y) {
+		if bg.matches(img, x, y, params.colorTolerance) {
 			matchCount++
 		}
 	}
-	return float64(matchCount)/float64(b.Dy()) >= borderRowFractionThreshold
+	return float64(matchCount)/float64(b.Dy()) >= params.rowFractionThreshold
 }
 
 // scanTop returns the content rectangle's Min.Y: the first row,
 // scanning downward from b.Min.Y, that is not border (image.Rectangle's
 // Min is inclusive, so no adjustment is needed). Returns b.Max.Y if
 // every row is border.
-func scanTop(img image.Image, b image.Rectangle, bg rgb) int {
+func scanTop(img image.Image, b image.Rectangle, bg rgb, params borderDetectionParams) int {
 	for y := b.Min.Y; y < b.Max.Y; y++ {
-		if !rowIsBorder(img, b, bg, y) {
+		if !rowIsBorder(img, b, bg, y, params) {
 			return y
 		}
 	}
@@ -179,9 +197,9 @@ func scanTop(img image.Image, b image.Rectangle, bg rgb) int {
 // border row's index, scanning upward from b.Max.Y-1, plus one, since
 // image.Rectangle's Max is exclusive. Returns b.Min.Y if every row is
 // border.
-func scanBottom(img image.Image, b image.Rectangle, bg rgb) int {
+func scanBottom(img image.Image, b image.Rectangle, bg rgb, params borderDetectionParams) int {
 	for y := b.Max.Y - 1; y >= b.Min.Y; y-- {
-		if !rowIsBorder(img, b, bg, y) {
+		if !rowIsBorder(img, b, bg, y, params) {
 			return y + 1
 		}
 	}
@@ -189,9 +207,9 @@ func scanBottom(img image.Image, b image.Rectangle, bg rgb) int {
 }
 
 // scanLeft is scanTop's column counterpart (Min.X).
-func scanLeft(img image.Image, b image.Rectangle, bg rgb) int {
+func scanLeft(img image.Image, b image.Rectangle, bg rgb, params borderDetectionParams) int {
 	for x := b.Min.X; x < b.Max.X; x++ {
-		if !colIsBorder(img, b, bg, x) {
+		if !colIsBorder(img, b, bg, x, params) {
 			return x
 		}
 	}
@@ -199,9 +217,9 @@ func scanLeft(img image.Image, b image.Rectangle, bg rgb) int {
 }
 
 // scanRight is scanBottom's column counterpart (Max.X).
-func scanRight(img image.Image, b image.Rectangle, bg rgb) int {
+func scanRight(img image.Image, b image.Rectangle, bg rgb, params borderDetectionParams) int {
 	for x := b.Max.X - 1; x >= b.Min.X; x-- {
-		if !colIsBorder(img, b, bg, x) {
+		if !colIsBorder(img, b, bg, x, params) {
 			return x + 1
 		}
 	}
