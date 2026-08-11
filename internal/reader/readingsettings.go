@@ -16,18 +16,27 @@ type readingSettingsDialog struct {
 	toggle             *toggleSwitch
 	autoDetectCheck    *widget.Check
 	detectBordersCheck *widget.Check
+	sensitivityToggle  *toggleSwitch
 	closeBtn           *widget.Button
 }
 
 // showReadingSettings displays the modal Reading Settings dialog over
 // win: the "Background color" white/black toggle (seeded from
 // backgroundWhite), the "Auto-detect double-page spreads" checkbox
-// (seeded from autoDetectSpreads), and the "Detect page borders"
-// checkbox (seeded from detectBorders). Like the background toggle,
-// there's no Save/Cancel staging -- every onChanged callback fires
-// immediately as its control is flipped, so changes apply live (see
-// View.setBackgroundWhite/setSpreadAutoDetect/setDetectBorders), and the
-// dialog just has a single Close button.
+// (seeded from autoDetectSpreads), the "Detect page borders" checkbox
+// (seeded from detectBorders), and the "Border sensitivity"
+// Standard/Sensitive toggle (seeded from borderSensitive). Like the
+// background toggle, there's no Save/Cancel staging -- every onChanged
+// callback fires immediately as its control is flipped, so changes
+// apply live (see
+// View.setBackgroundWhite/setSpreadAutoDetect/setDetectBorders/setBorderSensitivity),
+// and the dialog just has a single Close button.
+//
+// sensitivityToggle is always visible but disabled (non-interactive,
+// visually dimmed -- see toggle.go's applyColors) whenever border
+// detection is off, since it has no effect on its own: seeded disabled
+// at construction when detectBorders starts false, and kept in sync
+// live as detectBordersCheck is flipped within the same dialog session.
 //
 // autoDetectCheck/detectBordersCheck are seeded by setting Checked
 // directly (not via SetChecked, which fires OnChanged as a side effect
@@ -35,21 +44,35 @@ type readingSettingsDialog struct {
 // see readingsettings_test.go's seeding-doesn't-fire-OnChanged tests) --
 // mirrors newToggleSwitch's identical reasoning for seeding Toggled via
 // its own struct literal instead of SetToggled.
-func showReadingSettings(win fyne.Window, backgroundWhite bool, onChanged func(white bool), autoDetectSpreads bool, onAutoDetectChanged func(auto bool), detectBorders bool, onDetectBordersChanged func(detect bool)) *readingSettingsDialog {
+func showReadingSettings(win fyne.Window, backgroundWhite bool, onChanged func(white bool), autoDetectSpreads bool, onAutoDetectChanged func(auto bool), detectBorders bool, onDetectBordersChanged func(detect bool), borderSensitive bool, onBorderSensitivityChanged func(sensitive bool)) *readingSettingsDialog {
 	d := &readingSettingsDialog{}
 	d.toggle = newToggleSwitch(backgroundWhite, onChanged)
 
 	d.autoDetectCheck = widget.NewCheck("", onAutoDetectChanged)
 	d.autoDetectCheck.Checked = autoDetectSpreads
 
-	d.detectBordersCheck = widget.NewCheck("", onDetectBordersChanged)
+	d.sensitivityToggle = newToggleSwitch(borderSensitive, onBorderSensitivityChanged)
+	if !detectBorders {
+		d.sensitivityToggle.Disable()
+	}
+
+	d.detectBordersCheck = widget.NewCheck("", func(detect bool) {
+		if detect {
+			d.sensitivityToggle.Enable()
+		} else {
+			d.sensitivityToggle.Disable()
+		}
+		onDetectBordersChanged(detect)
+	})
 	d.detectBordersCheck.Checked = detectBorders
 
 	bgRow := container.NewHBox(widget.NewLabel("Black"), d.toggle, widget.NewLabel("White"))
+	sensitivityRow := container.NewHBox(widget.NewLabel("Standard"), d.sensitivityToggle, widget.NewLabel("Sensitive"))
 	content := widget.NewForm(
 		widget.NewFormItem("Background color", bgRow),
 		widget.NewFormItem("Auto-detect double-page spreads", d.autoDetectCheck),
 		widget.NewFormItem("Detect page borders", d.detectBordersCheck),
+		widget.NewFormItem("Border sensitivity", sensitivityRow),
 	)
 
 	d.dialog = dialog.NewCustomWithoutButtons("Reading Settings", content, win)
