@@ -71,6 +71,13 @@ type LibraryConfig struct {
 // turn it on themselves -- deliberate opt-in, not a silent behavior
 // change on upgrade (see
 // docs/superpowers/specs/2026-08-07-reader-auto-detect-double-page-spreads-design.md).
+// ReaderDetectBorders is the Reading Settings "Detect page borders"
+// checkbox (see internal/reader's borders.go/view.go): zero value false
+// = off, matching the requested default, so unlike
+// ReaderSpreadAutoDetect/HideFileExtensions this field needs no
+// brand-new-install seeding -- Go's own zero value already is the
+// wanted default, for both new installs and existing users upgrading
+// (see docs/superpowers/specs/2026-08-11-reader-detect-page-borders-design.md).
 type Config struct {
 	Libraries                []LibraryConfig `json:"libraries"`
 	WindowWidth              int             `json:"windowWidth,omitempty"`
@@ -82,6 +89,7 @@ type Config struct {
 	ReaderBackgroundWhite    bool            `json:"readerBackgroundWhite,omitempty"`
 	ReaderPageDisplayMode    int             `json:"readerPageDisplayMode,omitempty"`
 	ReaderSpreadAutoDetect   bool            `json:"readerSpreadAutoDetect,omitempty"`
+	ReaderDetectBorders      bool            `json:"readerDetectBorders,omitempty"`
 }
 
 // Path returns this app's config file path in the OS user-config

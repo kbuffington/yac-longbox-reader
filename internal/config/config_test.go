@@ -77,6 +77,7 @@ func TestSave_ThenLoad_RoundTrips(t *testing.T) {
 		ReaderBackgroundWhite:    true,
 		ReaderPageDisplayMode:    2,
 		ReaderSpreadAutoDetect:   true,
+		ReaderDetectBorders:      true,
 	}
 
 	if err := Save(path, want); err != nil {
