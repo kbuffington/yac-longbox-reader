@@ -409,10 +409,11 @@ func (v *View) pageAreaTapped(zone tapZone) {
 
 // openReadingSettings shows the Reading Settings dialog (the settings
 // cog's only action -- see topbar.go), seeded with the current
-// background-color/auto-detect state and wired to apply changes
-// immediately via setBackgroundWhite/setSpreadAutoDetect.
+// background-color/auto-detect/detect-borders state and wired to apply
+// changes immediately via
+// setBackgroundWhite/setSpreadAutoDetect/setDetectBorders.
 func (v *View) openReadingSettings() {
-	showReadingSettings(v.win, v.backgroundWhite, v.setBackgroundWhite, v.autoDetectSpreads, v.setSpreadAutoDetect)
+	showReadingSettings(v.win, v.backgroundWhite, v.setBackgroundWhite, v.autoDetectSpreads, v.setSpreadAutoDetect, v.detectBorders, v.setDetectBorders)
 }
 
 // setBackgroundWhite applies a Reading Settings background-color change
@@ -456,6 +457,19 @@ func (v *View) setSpreadAutoDetect(auto bool) {
 	v.autoDetectSpreads = auto
 	if v.onSpreadAutoDetectChanged != nil {
 		v.onSpreadAutoDetectChanged(auto)
+	}
+	v.turnToSpread(v.state.CurrentPage())
+}
+
+// setDetectBorders applies a Reading Settings "Detect page borders"
+// change immediately, reports it to the caller (persisted to
+// config.json) via onDetectBordersChanged, and reflows the display to
+// the current page under the new setting -- matching
+// setSpreadAutoDetect's "no need to turn a page first" behavior.
+func (v *View) setDetectBorders(detect bool) {
+	v.detectBorders = detect
+	if v.onDetectBordersChanged != nil {
+		v.onDetectBordersChanged(detect)
 	}
 	v.turnToSpread(v.state.CurrentPage())
 }

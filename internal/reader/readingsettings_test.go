@@ -11,7 +11,7 @@ func TestShowReadingSettings_SeedsToggleFromCurrentValue(t *testing.T) {
 	_ = test.NewApp()
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 
-	d := showReadingSettings(win, true, func(bool) {}, false, func(bool) {})
+	d := showReadingSettings(win, true, func(bool) {}, false, func(bool) {}, false, func(bool) {})
 
 	if !d.toggle.Toggled {
 		t.Error("toggle.Toggled = false, want true (seeded from backgroundWhite=true)")
@@ -27,7 +27,7 @@ func TestShowReadingSettings_ToggleChange_AppliesImmediately(t *testing.T) {
 
 	var called bool
 	var got bool
-	d := showReadingSettings(win, false, func(white bool) { called = true; got = white }, false, func(bool) {})
+	d := showReadingSettings(win, false, func(white bool) { called = true; got = white }, false, func(bool) {}, false, func(bool) {})
 
 	test.Tap(d.toggle)
 
@@ -40,7 +40,7 @@ func TestShowReadingSettings_SeedsAutoDetectCheckFromCurrentValue(t *testing.T) 
 	_ = test.NewApp()
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 
-	d := showReadingSettings(win, false, func(bool) {}, true, func(bool) {})
+	d := showReadingSettings(win, false, func(bool) {}, true, func(bool) {}, false, func(bool) {})
 
 	if !d.autoDetectCheck.Checked {
 		t.Error("autoDetectCheck.Checked = false, want true (seeded from autoDetectSpreads=true)")
@@ -58,7 +58,7 @@ func TestShowReadingSettings_SeedingAutoDetectCheck_DoesNotFireOnChanged(t *test
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 
 	var called bool
-	showReadingSettings(win, false, func(bool) {}, true, func(bool) { called = true })
+	showReadingSettings(win, false, func(bool) {}, true, func(bool) { called = true }, false, func(bool) {})
 
 	if called {
 		t.Error("onAutoDetectChanged was called during construction/seeding, want it to only fire on real user interaction")
@@ -71,11 +71,49 @@ func TestShowReadingSettings_AutoDetectCheckChange_AppliesImmediately(t *testing
 
 	var called bool
 	var got bool
-	d := showReadingSettings(win, false, func(bool) {}, false, func(auto bool) { called = true; got = auto })
+	d := showReadingSettings(win, false, func(bool) {}, false, func(auto bool) { called = true; got = auto }, false, func(bool) {})
 
 	test.Tap(d.autoDetectCheck)
 
 	if !called || !got {
 		t.Errorf("onAutoDetectChanged called = %v with %v, want true with true", called, got)
+	}
+}
+
+func TestShowReadingSettings_SeedsDetectBordersCheckFromCurrentValue(t *testing.T) {
+	_ = test.NewApp()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+
+	d := showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, true, func(bool) {})
+
+	if !d.detectBordersCheck.Checked {
+		t.Error("detectBordersCheck.Checked = false, want true (seeded from detectBorders=true)")
+	}
+}
+
+func TestShowReadingSettings_SeedingDetectBordersCheck_DoesNotFireOnChanged(t *testing.T) {
+	_ = test.NewApp()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+
+	var called bool
+	showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, true, func(bool) { called = true })
+
+	if called {
+		t.Error("onDetectBordersChanged was called during construction/seeding, want it to only fire on real user interaction")
+	}
+}
+
+func TestShowReadingSettings_DetectBordersCheckChange_AppliesImmediately(t *testing.T) {
+	_ = test.NewApp()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+
+	var called bool
+	var got bool
+	d := showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, false, func(detect bool) { called = true; got = detect })
+
+	test.Tap(d.detectBordersCheck)
+
+	if !called || !got {
+		t.Errorf("onDetectBordersChanged called = %v with %v, want true with true", called, got)
 	}
 }

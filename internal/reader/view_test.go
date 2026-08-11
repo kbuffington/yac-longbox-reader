@@ -494,6 +494,33 @@ func TestView_ShowSpread_ShowMoreCase_RightStaysHiddenWhenDetectBordersOn(t *tes
 	}
 }
 
+// TestView_SetDetectBorders_ReflowsImmediately mirrors
+// TestView_SetSpreadAutoDetect_ReflowsImmediately for the new checkbox:
+// enabling border detection mid-read immediately reflows the current
+// page under the new setting.
+func TestView_SetDetectBorders_ReflowsImmediately(t *testing.T) {
+	_ = test.NewApp()
+	page := testBorderedPage()
+	engine := &fakeEngine{pages: []image.Image{page}, current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	var gotChange bool
+	v, pending := newTestViewWithDetectBorders(win, worker, engine, page, false, func(detect bool) { gotChange = detect })
+	win.SetContent(v.CanvasObject())
+
+	v.setDetectBorders(true)
+	drainOne(t, pending)
+
+	if !gotChange {
+		t.Error("onDetectBordersChanged was not called with true")
+	}
+	if got := v.pageImageLeft.Image.Bounds(); got != testBorderedPageCropped {
+		t.Errorf("pageImageLeft.Image.Bounds() = %v after enabling detect-borders, want %v (cropped)", got, testBorderedPageCropped)
+	}
+}
+
 func TestView_ShowsFirstPage_SeedsProgressBar(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{pages: testPages(2), current: 0}
