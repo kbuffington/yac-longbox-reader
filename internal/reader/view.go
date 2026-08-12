@@ -283,6 +283,8 @@ func (v *View) typedKey(e *fyne.KeyEvent) {
 		v.seekPage(v.state.PageCount() - 1)
 	case fyne.KeyReturn, fyne.KeyEnter:
 		v.toggleBars()
+	case fyne.KeyBackspace:
+		v.back()
 	case fyne.KeyF:
 		v.onToggleFullScreen()
 	case fyne.KeyEscape:
@@ -487,7 +489,7 @@ func (v *View) setDetectBorders(detect bool) {
 }
 
 // setBorderSensitivity applies a Reading Settings "Border sensitivity"
-// change immediately, reports it to the caller via onBorderSensitivityChanged, 
+// change immediately, reports it to the caller via onBorderSensitivityChanged,
 // and reflows the display to the current page under the new setting.
 func (v *View) setBorderSensitivity(sensitive bool) {
 	v.borderSensitive = sensitive

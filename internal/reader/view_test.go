@@ -711,6 +711,38 @@ func TestView_Back_ClosesComicThenCallsOnBack(t *testing.T) {
 	}
 }
 
+// TestView_KeyBackspace_GoesBackToLibrary confirms Backspace closes the
+// comic and returns to the Library view immediately -- unlike Escape,
+// which first dismisses menus/exits fullscreen before going back (see
+// TestView_KeyEscape_MenusShownAndFullscreen_Precedence), Backspace
+// mirrors the always-visible back button's own unconditional behavior
+// (see TestView_BackButton_Tapped_TriggersBack): it goes back regardless
+// of whatever else is currently shown, which is why this test
+// deliberately shows the bars first.
+func TestView_KeyBackspace_GoesBackToLibrary(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	backCalled := false
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, testPage(), func() { backCalled = true })
+	win.SetContent(v.CanvasObject())
+	v.showBars()
+
+	handler := win.Canvas().OnTypedKey()
+	handler(&fyne.KeyEvent{Name: fyne.KeyBackspace})
+	drainOne(t, pending)
+
+	if !engine.closeCalled {
+		t.Error("CloseComic() was not called")
+	}
+	if !backCalled {
+		t.Error("onBack callback was not invoked")
+	}
+}
+
 func TestView_Back_ClearsKeyHandler(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{pages: testPages(1), current: 0}
