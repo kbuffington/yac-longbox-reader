@@ -32,8 +32,7 @@ type readingSettingsDialog struct {
 // View.setBackgroundWhite/setSpreadAutoDetect/setDetectBorders/setBorderSensitivity),
 // and the dialog just has a single Close button.
 //
-// sensitivityToggle is always visible but disabled (non-interactive,
-// visually dimmed -- see toggle.go's applyColors) whenever border
+// sensitivityToggle is always visible but disabled whenever border
 // detection is off, since it has no effect on its own: seeded disabled
 // at construction when detectBorders starts false, and kept in sync
 // live as detectBordersCheck is flipped within the same dialog session.

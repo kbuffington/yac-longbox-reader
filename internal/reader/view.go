@@ -421,9 +421,8 @@ func (v *View) pageAreaTapped(zone tapZone) {
 }
 
 // openReadingSettings shows the Reading Settings dialog (the settings
-// cog's only action -- see topbar.go), seeded with the current
-// background-color/auto-detect/detect-borders/border-sensitivity state
-// and wired to apply changes immediately via
+// cog's only action -- see topbar.go), seeded with the current settings
+// state and wired to apply changes immediately via
 // setBackgroundWhite/setSpreadAutoDetect/setDetectBorders/setBorderSensitivity.
 func (v *View) openReadingSettings() {
 	showReadingSettings(v.win, v.backgroundWhite, v.setBackgroundWhite, v.autoDetectSpreads, v.setSpreadAutoDetect, v.detectBorders, v.setDetectBorders, v.borderSensitive, v.setBorderSensitivity)
@@ -488,14 +487,8 @@ func (v *View) setDetectBorders(detect bool) {
 }
 
 // setBorderSensitivity applies a Reading Settings "Border sensitivity"
-// change immediately, reports it to the caller (persisted to
-// config.json) via onBorderSensitivityChanged, and reflows the display
-// to the current page under the new setting -- matching
-// setDetectBorders' "no need to turn a page first" behavior. Reachable
-// even while detectBorders is off (the dialog's toggle is merely
-// disabled then, not removed), in which case this still records/
-// persists the preference -- it simply has no visible effect until
-// detectBorders is also turned on.
+// change immediately, reports it to the caller via onBorderSensitivityChanged, 
+// and reflows the display to the current page under the new setting.
 func (v *View) setBorderSensitivity(sensitive bool) {
 	v.borderSensitive = sensitive
 	if v.onBorderSensitivityChanged != nil {
