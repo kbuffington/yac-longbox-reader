@@ -55,6 +55,10 @@ type gridItem struct {
 
 const gridPadding = 15
 
+// breadcrumbPadding is the left/right inset applied to the breadcrumb
+// and toolbar row
+const breadcrumbPadding = 10
+
 // buildItems returns the current folder's (path's last entry) child
 // folders followed by its comics, folders alphabetical by name, comics
 // either alphabetical by title (falling back to file name if title is
@@ -225,8 +229,10 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, onSetti
 	v.grid = widget.NewGridWrap(v.itemCount, v.createItem, v.updateItem)
 	v.gridContainer = container.New(layout.NewCustomPaddedLayout(0, 0, gridPadding, 0), container.NewThemeOverride(v.grid, noShadowTheme{theme.DefaultTheme()}))
 
+	topRow := container.New(layout.NewCustomPaddedLayout(0, 0, breadcrumbPadding, breadcrumbPadding), container.NewVBox(v.breadcrumbRow, toolbar))
+
 	v.container = container.NewBorder(
-		container.NewVBox(v.breadcrumbRow, toolbar),
+		topRow,
 		nil, nil, nil,
 		v.gridContainer,
 	)
