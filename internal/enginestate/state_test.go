@@ -164,6 +164,87 @@ func TestSetRead_MarksReadAndChecksPointsToLibrary(t *testing.T) {
 	}
 }
 
+// TestOpenComic_UsesFolderPathAndFileName_NotComicPathColumn reproduces a
+// real YACReaderLibrary quirk found against a live library.ydb:
+// comic_info's own path column can diverge from the comic's actual
+// on-disk location -- e.g. a comic "Marvel Tales 030.cbz" inside folder
+// "/!Misc" had its path column stored as "/!Misc Tales 030.cbz" (the
+// "Marvel" word and the "/" separator both dropped), while the real file
+// sits at "/!Misc/Marvel Tales 030.cbz" (folder.Path + "/" + fileName).
+// OpenComic must resolve the real file from the folder's own path and the
+// comic's fileName, not trust the comic table's own path column.
+func TestOpenComic_UsesFolderPathAndFileName_NotComicPathColumn(t *testing.T) {
+	root := t.TempDir()
+	libraryDir := filepath.Join(root, ".yacreaderlibrary")
+	if err := os.MkdirAll(libraryDir, 0o755); err != nil {
+		t.Fatalf("create library dir: %v", err)
+	}
+	dbPath := filepath.Join(libraryDir, "library.ydb")
+	setupDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open() error = %v", err)
+	}
+	defer setupDB.Close()
+	if _, err := setupDB.Exec(`
+		CREATE TABLE comic_info (
+			id INTEGER PRIMARY KEY,
+			title TEXT,
+			numPages INTEGER,
+			hash TEXT UNIQUE NOT NULL,
+			currentPage INTEGER DEFAULT 1,
+			read BOOLEAN DEFAULT 0,
+			hasBeenOpened BOOLEAN DEFAULT 0,
+			lastTimeOpened INTEGER DEFAULT 0
+		);
+		CREATE TABLE folder (
+			id INTEGER PRIMARY KEY,
+			parentId INTEGER NOT NULL,
+			name TEXT NOT NULL,
+			path TEXT NOT NULL
+		);
+		CREATE TABLE comic (
+			id INTEGER PRIMARY KEY,
+			parentId INTEGER NOT NULL,
+			comicInfoId INTEGER NOT NULL,
+			fileName TEXT NOT NULL,
+			path TEXT
+		);
+		INSERT INTO folder (id, parentId, name, path) VALUES (1, 1, 'root', '/');
+		INSERT INTO folder (id, parentId, name, path) VALUES (2, 1, '!Misc', '/!Misc');
+		INSERT INTO comic_info (id, title, numPages, hash, currentPage, read) VALUES (1, 'Marvel Tales 030', 5, 'marvel-tales-030-hash', 1, 0);
+		INSERT INTO comic (id, parentId, comicInfoId, fileName, path) VALUES (1, 2, 1, 'Marvel Tales 030.cbz', '/!Misc Tales 030.cbz');
+	`); err != nil {
+		t.Fatalf("create schema: %v", err)
+	}
+
+	miscDir := filepath.Join(root, "!Misc")
+	if err := os.MkdirAll(miscDir, 0o755); err != nil {
+		t.Fatalf("create !Misc dir: %v", err)
+	}
+	data, err := os.ReadFile("../../engine/archive/testdata/sample.cbz")
+	if err != nil {
+		t.Fatalf("read sample.cbz fixture: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(miscDir, "Marvel Tales 030.cbz"), data, 0o644); err != nil {
+		t.Fatalf("write sample.cbz fixture: %v", err)
+	}
+
+	s, err := Open(libraryDir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	comics, err := s.ComicsInFolder(2)
+	if err != nil || len(comics) != 1 {
+		t.Fatalf("ComicsInFolder() = %+v, %v", comics, err)
+	}
+
+	if _, err := s.OpenComic(comics[0]); err != nil {
+		t.Fatalf("OpenComic() error = %v, want nil -- the file exists on disk at folder.Path+fileName even though comic_info's own path column is stale/mismatched", err)
+	}
+}
+
 func TestOpenComic_ReturnsFirstPage(t *testing.T) {
 	dir := newTestLibrary(t)
 	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))

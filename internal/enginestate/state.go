@@ -102,18 +102,23 @@ func (s *State) SetRead(c yacreader.Comic, read bool) error {
 }
 
 // OpenComic opens c's archive for reading and returns its current page's
-// decoded pixels. c.Path is library-relative (e.g. "/Saga/Saga 01.cbz");
-// the absolute path is resolved from libraryDir's parent, the directory
-// containing the .yacreaderlibrary folder (mirrors cmd/enginecli's own
-// resolution). Only one comic can be open at a time -- opening a second
-// one without closing the first would leak the first Session's archive
-// handle, so it's an error instead.
+// decoded pixels. The absolute path is built from c.FolderID's real
+// on-disk folder path (via yacreader.DB.FolderPath, not c.Path -- see its
+// doc comment for why that column can't be trusted) joined with
+// c.FileName, resolved from libraryDir's parent, the directory containing
+// the .yacreaderlibrary folder. Only one comic can be open at a time --
+// opening a second one without closing the first would leak the first
+// Session's archive handle, so it's an error instead.
 func (s *State) OpenComic(c yacreader.Comic) (image.Image, error) {
 	if s.session != nil {
 		return nil, fmt.Errorf("a comic is already open (close it first)")
 	}
+	folderPath, err := s.db.FolderPath(c.FolderID)
+	if err != nil {
+		return nil, err
+	}
 	libraryRoot := filepath.Dir(s.libraryDir)
-	path := filepath.Join(libraryRoot, c.Path)
+	path := filepath.Join(libraryRoot, folderPath, c.FileName)
 	sess, err := comic.Open(path, c.Hash, c.CurrentPage, c.Read, s.progress, s.writer)
 	if err != nil {
 		return nil, err

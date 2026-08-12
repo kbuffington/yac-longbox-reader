@@ -17,6 +17,13 @@ type Comic struct {
 	ID       int64
 	FolderID int64
 	FileName string
+	// Path is comic_info's own path column, as YACReaderLibrary wrote it.
+	// Confirmed against a live library.ydb that this can diverge from the
+	// comic's real on-disk location -- e.g. YACReaderLibrary appears to
+	// strip a recognized word from it, storing "/!Misc Tales 030.cbz"
+	// here for a file that's actually at "/!Misc/Marvel Tales 030.cbz".
+	// Don't use this to resolve a filesystem path; use DB.FolderPath(c.FolderID)
+	// joined with FileName instead (see enginestate.State.OpenComic).
 	Path     string
 	Hash     string
 	Title    string
@@ -117,6 +124,23 @@ func (db *DB) ComicsInFolder(folderID int64) ([]Comic, error) {
 		return nil, wrapQueryErr("query comics", err)
 	}
 	return comics, nil
+}
+
+// FolderPath returns the library-relative path of the folder with the
+// given ID (e.g. "/Saga"), read directly from the folder table's own path
+// column. Unlike comic_info's path column (see Comic.Path's doc comment),
+// this is trusted as-is -- use this combined with a comic's FileName to
+// resolve its real on-disk location, not Comic.Path.
+func (db *DB) FolderPath(folderID int64) (string, error) {
+	var path string
+	err := db.sql.QueryRow(`SELECT path FROM folder WHERE id = ?`, folderID).Scan(&path)
+	if err == sql.ErrNoRows {
+		return "", fmt.Errorf("folder %d not found", folderID)
+	}
+	if err != nil {
+		return "", wrapQueryErr(fmt.Sprintf("query folder %d", folderID), err)
+	}
+	return path, nil
 }
 
 // CoverPath returns the expected path to a comic's pre-generated cover

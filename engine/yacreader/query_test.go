@@ -126,6 +126,23 @@ func TestComicsInFolderWithNulls(t *testing.T) {
 	}
 }
 
+func TestFolderPath(t *testing.T) {
+	db := newTestDB(t)
+	defer db.Close()
+
+	path, err := db.FolderPath(2)
+	if err != nil {
+		t.Fatalf("FolderPath(2) error = %v", err)
+	}
+	if path != "/Saga" {
+		t.Errorf("FolderPath(2) = %q, want \"/Saga\"", path)
+	}
+
+	if _, err := db.FolderPath(999); err == nil {
+		t.Error("FolderPath(999) error = nil, want non-nil for a nonexistent folder")
+	}
+}
+
 func TestYacToZeroBasedPage(t *testing.T) {
 	cases := []struct {
 		raw  int
