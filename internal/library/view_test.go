@@ -951,6 +951,91 @@ func TestView_KeyUpDown_MovesSelectionByColumnCount(t *testing.T) {
 	}
 }
 
+// TestView_KeyPageUpDown_MovesSelectionByVisibleRowCount mirrors
+// TestView_KeyUpDown_MovesSelectionByColumnCount's approach: assert
+// against values read live from the test itself (v.grid.ColumnCount()
+// and the same row-height math pageRowDelta uses) rather than hardcoded
+// numbers, so the test isn't coupled to a specific window/tile size --
+// but still forces a large enough window that PageDown's delta is
+// meaningfully more than a single Down press would move.
+func TestView_KeyPageUpDown_MovesSelectionByVisibleRowCount(t *testing.T) {
+	_ = test.NewApp()
+	comics := make([]yacreader.Comic, 200)
+	for i := range comics {
+		comics[i] = yacreader.Comic{ID: int64(i + 1), FolderID: 1, Hash: fmt.Sprintf("h%d", i), FileName: fmt.Sprintf("%03d.cbz", i)}
+	}
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics:  map[int64][]yacreader.Comic{1: comics},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+	win.Resize(fyne.NewSize(1200, 800))
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	cols := v.grid.ColumnCount()
+	if cols <= 1 {
+		t.Fatalf("ColumnCount() = %d in this test environment, want > 1 -- widen the window resize above", cols)
+	}
+	wantDelta := v.pageRowDelta()
+	if wantDelta <= cols {
+		t.Fatalf("pageRowDelta() = %d, want more than one row's worth (%d) -- heighten the window resize above", wantDelta, cols)
+	}
+
+	handler := win.Canvas().OnTypedKey()
+
+	handler(&fyne.KeyEvent{Name: fyne.KeyPageDown}) // nothing selected yet -> 0, same rule as every other movement key
+	if v.selected != 0 {
+		t.Fatalf("v.selected = %d after first PageDown (nothing selected), want 0", v.selected)
+	}
+
+	handler(&fyne.KeyEvent{Name: fyne.KeyPageDown})
+	if v.selected != wantDelta {
+		t.Fatalf("v.selected = %d after second PageDown, want %d (pageRowDelta())", v.selected, wantDelta)
+	}
+
+	handler(&fyne.KeyEvent{Name: fyne.KeyPageUp})
+	if v.selected != 0 {
+		t.Fatalf("v.selected = %d after PageUp, want 0", v.selected)
+	}
+}
+
+func TestView_KeyPageDown_ClampsAtLastIndex(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {
+				{ID: 1, FolderID: 1, Hash: "h1", FileName: "a.cbz"},
+				{ID: 2, FolderID: 1, Hash: "h2", FileName: "b.cbz"},
+			},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	handler := win.Canvas().OnTypedKey()
+	handler(&fyne.KeyEvent{Name: fyne.KeyPageDown}) // nothing selected -> 0
+	handler(&fyne.KeyEvent{Name: fyne.KeyPageDown}) // would overshoot -> clamps to the last index
+
+	if v.selected != 1 {
+		t.Fatalf("v.selected = %d after PageDown past the end, want 1 (clamped to last index)", v.selected)
+	}
+}
+
 func TestView_KeyEnter_ActivatesSelectedItem(t *testing.T) {
 	_ = test.NewApp()
 	var opened *yacreader.Comic

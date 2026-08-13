@@ -279,12 +279,13 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, onSetti
 }
 
 // typedKey handles F (toggle fullscreen), Backspace (go up one folder
-// level, a no-op at the library root), Left/Right/Up/Down/Home/End
-// (move the selection cursor), and Enter/Return (activate the selected
-// item) -- the Library view's key bindings. Reinstalled by Refresh (see
-// its doc comment) since reader.View.back() explicitly clears the
-// window's key handler when leaving the Reader, and nothing else would
-// restore it once the window content is swapped back to this view.
+// level, a no-op at the library root), Left/Right/Up/Down/PageUp/
+// PageDown/Home/End (move the selection cursor), and Enter/Return
+// (activate the selected item) -- the Library view's key bindings.
+// Reinstalled by Refresh (see its doc comment) since reader.View.back()
+// explicitly clears the window's key handler when leaving the Reader,
+// and nothing else would restore it once the window content is swapped
+// back to this view.
 func (v *View) typedKey(e *fyne.KeyEvent) {
 	switch e.Name {
 	case fyne.KeyF:
@@ -301,6 +302,10 @@ func (v *View) typedKey(e *fyne.KeyEvent) {
 		v.moveSelection(-v.grid.ColumnCount())
 	case fyne.KeyDown:
 		v.moveSelection(v.grid.ColumnCount())
+	case fyne.KeyPageUp:
+		v.moveSelection(-v.pageRowDelta())
+	case fyne.KeyPageDown:
+		v.moveSelection(v.pageRowDelta())
 	case fyne.KeyHome:
 		v.selectIndex(0)
 	case fyne.KeyEnd:
@@ -308,6 +313,22 @@ func (v *View) typedKey(e *fyne.KeyEvent) {
 	case fyne.KeyReturn, fyne.KeyEnter:
 		v.activateItem(v.selected)
 	}
+}
+
+// pageRowDelta returns how many grid indices one "page" (roughly the
+// currently visible row count) represents, for Page Up/Down. Mirrors
+// widget.GridWrap's own per-row height measurement -- a template tile's
+// MinSize(), the same value GridWrap itself measures once and caches as
+// itemMin (see its own CreateRenderer) -- plus the same padding it adds
+// between rows, so a page's worth of rows lines up with what's actually
+// visible on screen rather than an arbitrary fixed count.
+func (v *View) pageRowDelta() int {
+	rowHeight := v.createItem().MinSize().Height + theme.Padding()
+	visibleRows := int(v.grid.Size().Height / rowHeight)
+	if visibleRows < 1 {
+		visibleRows = 1
+	}
+	return visibleRows * v.grid.ColumnCount()
 }
 
 // moveSelection shifts the selection cursor by delta -- a flat index
