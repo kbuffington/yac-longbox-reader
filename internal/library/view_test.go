@@ -633,6 +633,166 @@ func TestView_KeyBackspace_AtRoot_DoesNothing(t *testing.T) {
 	}
 }
 
+func TestSelectIndex_ClampsIntoRange(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {
+				{ID: 1, FolderID: 1, Hash: "h1", FileName: "a.cbz"},
+				{ID: 2, FolderID: 1, Hash: "h2", FileName: "b.cbz"},
+			},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	v.selectIndex(-5)
+	if v.selected != 0 {
+		t.Errorf("selectIndex(-5) -> v.selected = %d, want 0 (clamped)", v.selected)
+	}
+	v.selectIndex(99)
+	if v.selected != 1 {
+		t.Errorf("selectIndex(99) -> v.selected = %d, want 1 (clamped to last index)", v.selected)
+	}
+}
+
+func TestSelectIndex_NoOpOnEmptyFolder(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}}}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	v.selectIndex(0)
+	if v.selected != -1 {
+		t.Errorf("v.selected = %d after selectIndex on empty folder, want -1 (unchanged)", v.selected)
+	}
+}
+
+func TestClearSelection_ResetsToMinusOne(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {{ID: 1, FolderID: 1, Hash: "h1", FileName: "a.cbz"}},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	v.selectIndex(0)
+	v.clearSelection()
+	if v.selected != -1 {
+		t.Errorf("v.selected = %d after clearSelection(), want -1", v.selected)
+	}
+}
+
+func TestActivateItem_OutOfRange_NoOp(t *testing.T) {
+	_ = test.NewApp()
+	opened := false
+	engine := &fakeEngine{folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}}}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) { opened = true }, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	v.activateItem(-1)
+	v.activateItem(0) // empty folder -- index 0 is out of range too
+
+	if opened {
+		t.Error("onOpenComic was called, want no-op for out-of-range activateItem")
+	}
+	if v.selected != -1 {
+		t.Errorf("v.selected = %d, want -1 (unchanged by an out-of-range activateItem)", v.selected)
+	}
+}
+
+func TestActivateItem_Comic_SelectsAndInvokesOnOpenComic(t *testing.T) {
+	_ = test.NewApp()
+	var opened *yacreader.Comic
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {{ID: 1, FolderID: 1, Hash: "h1", Title: "A Comic", FileName: "a.cbz"}},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(c yacreader.Comic) { opened = &c }, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	v.activateItem(0)
+
+	if opened == nil || opened.Hash != "h1" {
+		t.Fatalf("opened = %+v, want the activated comic (hash h1)", opened)
+	}
+	if v.selected != 0 {
+		t.Errorf("v.selected = %d after activateItem, want 0", v.selected)
+	}
+}
+
+func TestActivateItem_Folder_SelectsAndDescends(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "Saga", Path: "/Saga"},
+		},
+		comics: map[int64][]yacreader.Comic{},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	if len(v.cachedItems) != 1 || v.cachedItems[0].folder == nil {
+		t.Fatalf("cachedItems = %+v, want one folder item (Saga)", v.cachedItems)
+	}
+
+	v.activateItem(0)
+	drainOne(t, pending) // comics load kicked off by the descend
+
+	if len(v.path) != 2 || v.path[1].Name != "Saga" {
+		t.Fatalf("v.path = %+v, want [root Saga] after activateItem on the Saga folder", v.path)
+	}
+}
+
 // TestView_Refresh_ReinstallsKeyHandler is the regression test for F not
 // working after returning from the Reader: reader.View.back() explicitly
 // clears the window's key handler (SetOnTypedKey(nil)) so the Reader

@@ -185,6 +185,16 @@ type View struct {
 	hideFileExtensions       bool
 	cachedItems              []gridItem
 
+	// selected is the keyboard/mouse selection cursor: an index into
+	// cachedItems, or -1 if nothing is selected. folderChildMemory maps a
+	// parent folder's ID to the ID of the child folder last descended
+	// into from it, so ascending (Backspace or a breadcrumb click) can
+	// restore that folder's highlight -- see selectIndex/clearSelection/
+	// activateItem below and refreshGrid/refreshComicsAndGrid further
+	// down. Both are session-only state, never persisted.
+	selected          int
+	folderChildMemory map[int64]int64
+
 	breadcrumbRow *fyne.Container
 	grid          *widget.GridWrap
 	gridContainer *fyne.Container
@@ -216,7 +226,7 @@ func New(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings 
 // flagged exactly this when the field was mutated post-construction
 // instead).
 func newView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), dispatch func(func()), hideDuplicateSeriesNames bool, hideFileExtensions bool, onToggleFullScreen func()) *View {
-	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, covers: newCoverLoader(coverCacheCapacity, coverWorkers), onOpenComic: onOpenComic, initialFolderPath: initialFolderPath, onFolderChanged: onFolderChanged, hideDuplicateSeriesNames: hideDuplicateSeriesNames, hideFileExtensions: hideFileExtensions, onToggleFullScreen: onToggleFullScreen}
+	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, covers: newCoverLoader(coverCacheCapacity, coverWorkers), onOpenComic: onOpenComic, initialFolderPath: initialFolderPath, onFolderChanged: onFolderChanged, hideDuplicateSeriesNames: hideDuplicateSeriesNames, hideFileExtensions: hideFileExtensions, onToggleFullScreen: onToggleFullScreen, selected: -1, folderChildMemory: make(map[int64]int64)}
 
 	unreadCheck := widget.NewCheck("Unread first", func(checked bool) {
 		v.unreadFirst = checked
@@ -333,6 +343,55 @@ func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
 		t.onTappedSecondary = func(e *fyne.PointEvent) { v.showComicMenu(c, e) }
 	}
 	t.Refresh()
+}
+
+// selectIndex sets the selection cursor to idx, clamped into
+// [0, len(cachedItems)-1] (a no-op if cachedItems is empty), and paints
+// GridWrap's own persistent highlight to match -- Select also scrolls
+// the item into view, so no separate scroll call is needed.
+func (v *View) selectIndex(idx int) {
+	count := len(v.cachedItems)
+	if count == 0 {
+		return
+	}
+	if idx < 0 {
+		idx = 0
+	}
+	if idx >= count {
+		idx = count - 1
+	}
+	v.selected = idx
+	v.grid.Select(idx)
+}
+
+// clearSelection marks nothing as selected. Must be called explicitly
+// whenever selection should be empty: widget.GridWrap tracks its own
+// selected index internally (independent of v.selected), and rebuilding
+// cachedItems doesn't touch it on its own -- skipping this call would
+// leave GridWrap painting whatever tile now happens to occupy its
+// previous numeric index.
+func (v *View) clearSelection() {
+	v.selected = -1
+	v.grid.UnselectAll()
+}
+
+// activateItem opens the item at idx -- a folder descends into it, a
+// comic opens it in the Reader -- after first moving the selection
+// cursor there, so mouse taps and Enter share one cursor. A no-op if idx
+// is out of range: deliberately its own bounds check, not delegated to
+// selectIndex's clamping, since Enter with nothing selected (idx == -1)
+// must do nothing, not clamp up to 0 and open whatever sits there.
+func (v *View) activateItem(idx int) {
+	if idx < 0 || idx >= len(v.cachedItems) {
+		return
+	}
+	v.selectIndex(idx)
+	item := v.cachedItems[idx]
+	if item.folder != nil {
+		v.openFolder(item.folder)
+	} else {
+		v.onOpenComic(*item.comic)
+	}
 }
 
 // setTileCover shows hash's cover on t: immediately from v.covers'
