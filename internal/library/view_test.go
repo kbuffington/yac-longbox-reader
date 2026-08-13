@@ -1249,6 +1249,42 @@ func TestView_MarkReadViaContextMenu_PreservesSelectionAfterReorder(t *testing.T
 	})
 }
 
+func TestView_UpdateItem_SetsSelectionOutlineForSelectedTile(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {
+				{ID: 1, FolderID: 1, Hash: "h1", FileName: "a.cbz"},
+				{ID: 2, FolderID: 1, Hash: "h2", FileName: "b.cbz"},
+			},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	v.selectIndex(0)
+
+	tl0 := v.createItem().(*tile)
+	v.updateItem(0, tl0)
+	tl1 := v.createItem().(*tile)
+	v.updateItem(1, tl1)
+
+	if tl0.selectionOutline.Hidden {
+		t.Error("tile 0 (the selected item) should show its selection outline")
+	}
+	if !tl1.selectionOutline.Hidden {
+		t.Error("tile 1 (not selected) should not show its selection outline")
+	}
+}
+
 // TestView_Refresh_ReinstallsKeyHandler is the regression test for F not
 // working after returning from the Reader: reader.View.back() explicitly
 // clears the window's key handler (SetOnTypedKey(nil)) so the Reader

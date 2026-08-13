@@ -19,18 +19,25 @@ import (
 	"longbox-reader/internal/seriesname"
 )
 
-// noShadowTheme suppresses GridWrap's built-in scroll-edge "more content"
-// shadow. That shadow is sized to the grid widget's own width, which is
-// narrower than the window once the grid is padded, so it visibly stops
-// short of the window's true edges. Delegates every other color (and all
-// fonts/icons/sizes, via the embedded Theme) unchanged, so nothing else
-// in the app is affected.
-type noShadowTheme struct {
+// gridThemeOverride suppresses two of GridWrap's own built-in visual
+// effects, both replaced elsewhere by this app's own styling:
+//   - ColorNameShadow: the scroll-edge "more content" shadow, sized to
+//     the grid widget's own width, which is narrower than the window
+//     once the grid is padded, so it visibly stops short of the window's
+//     true edges.
+//   - ColorNameSelection: the filled background GridWrap paints behind a
+//     selected item, replaced by tile's own thinner selectionOutline
+//     (see tile.go) -- a full-background fill read as too heavy against
+//     a whole cover tile.
+//
+// Delegates every other color (and all fonts/icons/sizes, via the
+// embedded Theme) unchanged, so nothing else in the app is affected.
+type gridThemeOverride struct {
 	fyne.Theme
 }
 
-func (n noShadowTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) color.Color {
-	if name == theme.ColorNameShadow {
+func (n gridThemeOverride) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) color.Color {
+	if name == theme.ColorNameShadow || name == theme.ColorNameSelection {
 		return color.Transparent
 	}
 	return n.Theme.Color(name, variant)
@@ -255,7 +262,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, onSetti
 
 	v.breadcrumbRow = container.NewHBox()
 	v.grid = widget.NewGridWrap(v.itemCount, v.createItem, v.updateItem)
-	v.gridContainer = container.New(layout.NewCustomPaddedLayout(0, 0, gridPadding, 0), container.NewThemeOverride(v.grid, noShadowTheme{theme.DefaultTheme()}))
+	v.gridContainer = container.New(layout.NewCustomPaddedLayout(0, 0, gridPadding, 0), container.NewThemeOverride(v.grid, gridThemeOverride{theme.DefaultTheme()}))
 
 	topRow := container.New(layout.NewCustomPaddedLayout(0, 0, breadcrumbPadding, breadcrumbPadding), container.NewVBox(v.breadcrumbRow, toolbar))
 
@@ -389,6 +396,7 @@ func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
 		t.onTapped = func() { v.activateItem(id) }
 		t.onTappedSecondary = func(e *fyne.PointEvent) { v.showComicMenu(c, e) }
 	}
+	t.setSelected(id == v.selected)
 	t.Refresh()
 }
 

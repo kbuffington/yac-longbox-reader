@@ -17,6 +17,14 @@ import (
 // instead of touching edge to edge.
 const tilePadding = 5
 
+// selectionOutlineWidth is the stroke width of the border drawn around
+// the tile currently holding the keyboard/mouse selection cursor (see
+// View.selected) -- a thin outline rather than widget.GridWrap's own
+// default filled-background selection style (suppressed via
+// gridThemeOverride -- see view.go), which read as too heavy against a
+// whole cover tile.
+const selectionOutlineWidth = 1
+
 // tileImageWidth/tileImageHeight set every grid cell's size (roughly a
 // comic-cover aspect ratio). widget.GridWrap measures its per-cell size
 // exactly once, from the MinSize() of the very first item CreateItem()
@@ -43,8 +51,8 @@ const tileLabelLines = 2
 // inactive controls, not secondary-but-still-legible text like the
 // status line. PlaceHolder's color (#888888 light / #b2b2b2 dark) is
 // still visibly muted but stays readable. Delegates every other
-// color/size/font/icon lookup unchanged, same pattern as noShadowTheme
-// in view.go.
+// color/size/font/icon lookup unchanged, same pattern as
+// gridThemeOverride in view.go.
 type mutedTheme struct {
 	fyne.Theme
 }
@@ -71,6 +79,7 @@ type tile struct {
 	label             *widget.Label
 	statusLabel       *widget.Label
 	content           fyne.CanvasObject
+	selectionOutline  *canvas.Rectangle
 	onTapped          func()
 	onTappedSecondary func(*fyne.PointEvent)
 
@@ -122,9 +131,29 @@ func newTile() *tile {
 	border := container.NewBorder(nil, labelBox, nil, nil, img)
 	padded := container.New(layout.NewCustomPaddedLayout(tilePadding, tilePadding, tilePadding, tilePadding), border)
 
-	t := &tile{image: img, label: label, statusLabel: statusLabel, content: padded}
+	selectionOutline := canvas.NewRectangle(color.Transparent)
+	selectionOutline.StrokeColor = theme.Color(theme.ColorNamePrimary)
+	selectionOutline.StrokeWidth = selectionOutlineWidth
+	selectionOutline.Hide()
+
+	t := &tile{image: img, label: label, statusLabel: statusLabel, content: container.NewStack(padded, selectionOutline), selectionOutline: selectionOutline}
 	t.ExtendBaseWidget(t)
 	return t
+}
+
+// setSelected shows or hides the tile's selection outline -- called from
+// View.updateItem with whether this tile's current item is the
+// keyboard/mouse selection cursor (View.selected). StrokeColor is
+// recomputed on every call (not just once in newTile) so it stays
+// correct if the app's theme variant changes between selections.
+func (t *tile) setSelected(selected bool) {
+	if selected {
+		t.selectionOutline.StrokeColor = theme.Color(theme.ColorNamePrimary)
+		t.selectionOutline.Show()
+	} else {
+		t.selectionOutline.Hide()
+	}
+	t.selectionOutline.Refresh()
 }
 
 func (t *tile) CreateRenderer() fyne.WidgetRenderer {

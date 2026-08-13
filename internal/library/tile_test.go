@@ -192,6 +192,23 @@ func TestTile_SetCoverBroken_ShowsBrokenImageIconWithNoFileOrImage(t *testing.T)
 	}
 }
 
+func TestTile_SetSelected_TogglesOutlineVisibility(t *testing.T) {
+	tl := newTile()
+	if !tl.selectionOutline.Hidden {
+		t.Fatal("selectionOutline should start hidden")
+	}
+
+	tl.setSelected(true)
+	if tl.selectionOutline.Hidden {
+		t.Error("setSelected(true) did not show the outline")
+	}
+
+	tl.setSelected(false)
+	if !tl.selectionOutline.Hidden {
+		t.Error("setSelected(false) did not hide the outline")
+	}
+}
+
 // TestCoverPlaceholder_MatchesTileCoverAspectRatio is the regression
 // test for a real mistake caught during review: img.FillMode is
 // ImageFillContain (preserves source aspect ratio), so a placeholder
