@@ -984,6 +984,95 @@ func TestView_KeyEnter_ActivatesSelectedItem(t *testing.T) {
 	}
 }
 
+func TestRefreshGrid_PreservesSelectionAcrossUnreadFirstReorder(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {
+				{ID: 1, FolderID: 1, Hash: "h1", FileName: "a.cbz", Read: true},
+				{ID: 2, FolderID: 1, Hash: "h2", FileName: "b.cbz", Read: false},
+			},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	// Alphabetical, unreadFirst off: a.cbz (h1) at 0, b.cbz (h2) at 1.
+	v.selectIndex(0)
+	if v.cachedItems[v.selected].comic.Hash != "h1" {
+		t.Fatalf("selected comic hash = %q, want h1", v.cachedItems[v.selected].comic.Hash)
+	}
+
+	v.unreadFirst = true
+	v.refreshGrid() // h2 (unread) now sorts before h1 (read)
+
+	if v.selected != 1 || v.cachedItems[v.selected].comic.Hash != "h1" {
+		t.Fatalf("after unreadFirst reorder: v.selected = %d, cachedItems[selected].Hash = %q, want index 1 still holding h1",
+			v.selected, v.cachedItems[v.selected].comic.Hash)
+	}
+}
+
+func TestRefreshGrid_PreservesSelectionAcrossRelabel(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {{ID: 1, FolderID: 1, Hash: "h1", FileName: "Saga 01.cbz"}},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	v.selectIndex(0)
+	v.SetHideFileExtensions(true) // relabels "Saga 01.cbz" -> "Saga 01", same underlying comic
+
+	if v.selected != 0 || v.cachedItems[0].comic.Hash != "h1" {
+		t.Fatalf("v.selected = %d after relabel, want 0 (still the same comic h1)", v.selected)
+	}
+}
+
+func TestRefreshGrid_NothingSelected_StaysUnselected(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {{ID: 1, FolderID: 1, Hash: "h1", FileName: "a.cbz"}},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	if v.selected != -1 {
+		t.Fatalf("v.selected = %d before any interaction, want -1", v.selected)
+	}
+	v.refreshGrid()
+	if v.selected != -1 {
+		t.Errorf("v.selected = %d after refreshGrid with no prior selection, want -1", v.selected)
+	}
+}
+
 // TestView_Refresh_ReinstallsKeyHandler is the regression test for F not
 // working after returning from the Reader: reader.View.back() explicitly
 // clears the window's key handler (SetOnTypedKey(nil)) so the Reader

@@ -53,6 +53,24 @@ type gridItem struct {
 	displayLabel string // comics only; folders use folder.Name directly
 }
 
+// selectedItemKey identifies a gridItem across a rebuild of cachedItems
+// -- a folder's ID, or a comic's Hash -- so selection can be restored by
+// identity rather than raw index (which unreadFirst can invalidate: see
+// refreshGrid and refreshComicsAndGrid below). Comparable via ==, since
+// every field is a plain scalar.
+type selectedItemKey struct {
+	isFolder bool
+	folderID int64
+	hash     string
+}
+
+func keyOf(item gridItem) selectedItemKey {
+	if item.folder != nil {
+		return selectedItemKey{isFolder: true, folderID: item.folder.ID}
+	}
+	return selectedItemKey{hash: item.comic.Hash}
+}
+
 const gridPadding = 15
 
 // breadcrumbPadding is the left/right inset applied to the breadcrumb
@@ -515,8 +533,35 @@ func (v *View) refreshComicsAndGrid() {
 }
 
 func (v *View) refreshGrid() {
+	priorKey, hadSelection := v.selectedKey()
 	v.cachedItems = buildItems(v.path, v.comics, v.unreadFirst, v.hideDuplicateSeriesNames, v.hideFileExtensions)
+	v.clearSelection()
+	if hadSelection {
+		if idx, ok := v.findItemIndex(priorKey); ok {
+			v.selectIndex(idx)
+		}
+	}
 	v.grid.Refresh()
+}
+
+// selectedKey returns the currently selected item's identity key, if
+// v.selected points at a real item.
+func (v *View) selectedKey() (selectedItemKey, bool) {
+	if v.selected < 0 || v.selected >= len(v.cachedItems) {
+		return selectedItemKey{}, false
+	}
+	return keyOf(v.cachedItems[v.selected]), true
+}
+
+// findItemIndex returns the index of the first item in cachedItems whose
+// identity matches key.
+func (v *View) findItemIndex(key selectedItemKey) (int, bool) {
+	for i, item := range v.cachedItems {
+		if keyOf(item) == key {
+			return i, true
+		}
+	}
+	return 0, false
 }
 
 func (v *View) refreshBreadcrumb() {
