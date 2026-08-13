@@ -504,6 +504,8 @@ func (v *View) notifyFolderChanged() {
 }
 
 func (v *View) openFolder(n *Node) {
+	current := v.path[len(v.path)-1]
+	v.folderChildMemory[current.ID] = n.ID
 	v.path = append(v.path, n)
 	v.notifyFolderChanged()
 	v.refreshComicsAndGrid()
@@ -527,9 +529,28 @@ func (v *View) refreshComicsAndGrid() {
 			}
 			v.comics = result.([]yacreader.Comic)
 			v.refreshGrid()
+			if v.selected < 0 {
+				v.restoreRememberedChild(current.ID)
+			}
 			v.refreshBreadcrumb()
 		})
 	})
+}
+
+// restoreRememberedChild selects the child folder last descended into
+// from parentID, if any -- consulted only when refreshGrid's own
+// same-folder identity preserve found nothing (v.selected < 0), which in
+// practice means the current folder just changed. A no-op if nothing was
+// ever remembered for parentID, or if the remembered child no longer
+// appears in the newly built cachedItems.
+func (v *View) restoreRememberedChild(parentID int64) {
+	childID, ok := v.folderChildMemory[parentID]
+	if !ok {
+		return
+	}
+	if idx, ok := v.findItemIndex(selectedItemKey{isFolder: true, folderID: childID}); ok {
+		v.selectIndex(idx)
+	}
 }
 
 func (v *View) refreshGrid() {

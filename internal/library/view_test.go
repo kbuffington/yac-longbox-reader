@@ -1073,6 +1073,182 @@ func TestRefreshGrid_NothingSelected_StaysUnselected(t *testing.T) {
 	}
 }
 
+func TestView_Backspace_RestoresLastDescendedFolder(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "Saga", Path: "/Saga"},
+		},
+		comics: map[int64][]yacreader.Comic{},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	v.activateItem(0) // descend into Saga (root's only child)
+	drainOne(t, pending)
+
+	handler := win.Canvas().OnTypedKey()
+	handler(&fyne.KeyEvent{Name: fyne.KeyBackspace})
+	drainOne(t, pending)
+
+	if v.selected != 0 || v.cachedItems[0].folder == nil || v.cachedItems[0].folder.Name != "Saga" {
+		t.Fatalf("after Backspace, selected item = %+v, want folder Saga restored-selected", v.cachedItems)
+	}
+}
+
+func TestView_BreadcrumbClick_RestoresFolder_AcrossMultipleLevels(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "A", Path: "/A"},
+			{ID: 3, ParentID: 2, Name: "B", Path: "/A/B"},
+		},
+		comics: map[int64][]yacreader.Comic{},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	v.activateItem(0) // descend into A
+	drainOne(t, pending)
+	v.activateItem(0) // descend into B
+	drainOne(t, pending)
+
+	// Jump straight back to root via the breadcrumb (index 0), skipping A.
+	v.openBreadcrumb(0)
+	drainOne(t, pending)
+
+	if v.selected != 0 || v.cachedItems[0].folder == nil || v.cachedItems[0].folder.Name != "A" {
+		t.Fatalf("after jumping to root via breadcrumb, selected item = %+v, want folder A restored-selected", v.cachedItems)
+	}
+}
+
+// TestView_DescendIntoNeverVisitedFolder_ClearsSelection is the
+// regression test for the bug the spec review caught: without an
+// explicit clearSelection() call, widget.GridWrap keeps painting
+// whatever tile now occupies its previously-selected numeric index,
+// even after cachedItems has been rebuilt for an entirely different
+// folder. v.selected == -1 alone doesn't fully prove GridWrap's own
+// internal state was cleared (that field is unexported), so this also
+// checks that the next arrow key establishes a fresh cursor at index 0
+// rather than moving relative to a stale leftover index.
+func TestView_DescendIntoNeverVisitedFolder_ClearsSelection(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "A", Path: "/A"},
+		},
+		comics: map[int64][]yacreader.Comic{
+			2: {
+				{ID: 1, FolderID: 2, Hash: "a1", FileName: "a1.cbz"},
+				{ID: 2, FolderID: 2, Hash: "a2", FileName: "a2.cbz"},
+			},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	v.activateItem(0) // descend into A, a folder never visited before
+	drainOne(t, pending)
+
+	if v.selected != -1 {
+		t.Fatalf("v.selected = %d after descending into a never-visited folder, want -1", v.selected)
+	}
+
+	handler := win.Canvas().OnTypedKey()
+	handler(&fyne.KeyEvent{Name: fyne.KeyRight})
+	if v.selected != 0 {
+		t.Errorf("v.selected = %d after Right with nothing selected, want 0", v.selected)
+	}
+}
+
+func TestView_Refresh_RestoresOpenedComicSelectionAfterReorder(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {
+				{ID: 1, FolderID: 1, Hash: "h1", FileName: "a.cbz", Read: false},
+				{ID: 2, FolderID: 1, Hash: "h2", FileName: "b.cbz", Read: false},
+			},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+	v.unreadFirst = true
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	// Both unread -> alphabetical order: a.cbz (h1) at 0, b.cbz (h2) at 1.
+	v.activateItem(0) // "opens" h1 (onOpenComic is a no-op stub here)
+
+	// Simulate having read it while the Reader was showing: now Read, so
+	// unreadFirst sorts it after the still-unread h2.
+	engine.comics[1][0].Read = true
+
+	v.Refresh() // what main.go calls when swapping content back from the Reader
+	drainUntil(t, pending, func() bool {
+		return v.selected >= 0 && v.cachedItems[v.selected].comic.Hash == "h1"
+	})
+}
+
+func TestView_MarkReadViaContextMenu_PreservesSelectionAfterReorder(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {
+				{ID: 1, FolderID: 1, Hash: "h1", FileName: "a.cbz", Read: false},
+				{ID: 2, FolderID: 1, Hash: "h2", FileName: "b.cbz", Read: false},
+			},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+	v.unreadFirst = true
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	v.selectIndex(0) // a.cbz (h1)
+	v.setRead(*v.cachedItems[0].comic, true)
+	drainUntil(t, pending, func() bool {
+		return v.selected >= 0 && v.cachedItems[v.selected].comic.Hash == "h1"
+	})
+}
+
 // TestView_Refresh_ReinstallsKeyHandler is the regression test for F not
 // working after returning from the Reader: reader.View.back() explicitly
 // clears the window's key handler (SetOnTypedKey(nil)) so the Reader
