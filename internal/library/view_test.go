@@ -793,6 +793,37 @@ func TestActivateItem_Folder_SelectsAndDescends(t *testing.T) {
 	}
 }
 
+func TestView_TappingTile_MovesSelectionCursor(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {{ID: 1, FolderID: 1, Hash: "h1", Title: "A Comic", FileName: "a.cbz"}},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	if v.selected != -1 {
+		t.Fatalf("v.selected = %d before any tap, want -1", v.selected)
+	}
+
+	tl := v.createItem().(*tile)
+	v.updateItem(0, tl)
+	tl.onTapped()
+
+	if v.selected != 0 {
+		t.Errorf("v.selected = %d after tapping the only tile, want 0", v.selected)
+	}
+}
+
 // TestView_Refresh_ReinstallsKeyHandler is the regression test for F not
 // working after returning from the Reader: reader.View.back() explicitly
 // clears the window's key handler (SetOnTypedKey(nil)) so the Reader

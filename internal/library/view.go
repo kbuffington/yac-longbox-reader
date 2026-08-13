@@ -332,14 +332,14 @@ func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
 		t.image.Refresh()
 		t.label.SetText(folder.Name)
 		t.statusLabel.SetText("")
-		t.onTapped = func() { v.openFolder(folder) }
+		t.onTapped = func() { v.activateItem(id) }
 		t.onTappedSecondary = nil
 	} else {
 		c := *item.comic
 		v.setTileCover(t, c.Hash)
 		t.label.SetText(item.displayLabel)
 		t.statusLabel.SetText(statusText(c))
-		t.onTapped = func() { v.onOpenComic(c) }
+		t.onTapped = func() { v.activateItem(id) }
 		t.onTappedSecondary = func(e *fyne.PointEvent) { v.showComicMenu(c, e) }
 	}
 	t.Refresh()
