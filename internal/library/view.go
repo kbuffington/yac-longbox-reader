@@ -243,14 +243,20 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, onSetti
 	return v
 }
 
-// typedKey handles F (toggle fullscreen) -- the Library view's only key
-// binding. Reinstalled by Refresh (see its doc comment) since
+// typedKey handles F (toggle fullscreen) and Backspace (go up one folder
+// level, a no-op at the library root) -- the Library view's only key
+// bindings. Reinstalled by Refresh (see its doc comment) since
 // reader.View.back() explicitly clears the window's key handler when
 // leaving the Reader, and nothing else would restore it once the window
 // content is swapped back to this view.
 func (v *View) typedKey(e *fyne.KeyEvent) {
-	if e.Name == fyne.KeyF {
+	switch e.Name {
+	case fyne.KeyF:
 		v.onToggleFullScreen()
+	case fyne.KeyBackspace:
+		if len(v.path) > 1 {
+			v.openBreadcrumb(len(v.path) - 2)
+		}
 	}
 }
 

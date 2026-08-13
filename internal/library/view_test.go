@@ -560,6 +560,79 @@ func TestView_KeyF_TogglesFullScreen(t *testing.T) {
 	}
 }
 
+func TestView_KeyBackspace_GoesUpOneFolderLevel(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "Saga", Path: "/Saga"},
+		},
+		comics: map[int64][]yacreader.Comic{},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	var notified []string
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(p string) { notified = append(notified, p) }, false, false)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending) // folder tree load -- also fires the initial notify (root)
+	drainOne(t, pending) // comics load
+
+	v.openFolder(v.root.Children[0])
+	drainOne(t, pending) // comics load kicked off by openFolder
+
+	if len(v.path) != 2 {
+		t.Fatalf("v.path = %+v, want 2 entries (root, Saga) before Backspace", v.path)
+	}
+
+	handler := win.Canvas().OnTypedKey()
+	if handler == nil {
+		t.Fatal("OnTypedKey() = nil, want the Library's key handler installed")
+	}
+	handler(&fyne.KeyEvent{Name: fyne.KeyBackspace})
+	drainOne(t, pending) // comics load kicked off by Backspace's folder-up navigation
+
+	if len(v.path) != 1 || v.path[0].Name != "root" {
+		t.Fatalf("v.path = %+v after Backspace, want just [root]", v.path)
+	}
+	if len(notified) != 3 || notified[2] != "/" {
+		t.Fatalf("notified = %v, want a third notification of \"/\" after Backspace", notified)
+	}
+}
+
+func TestView_KeyBackspace_AtRoot_DoesNothing(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics:  map[int64][]yacreader.Comic{},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	var notified []string
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(p string) { notified = append(notified, p) }, false, false)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending) // folder tree load
+	drainOne(t, pending) // comics load
+
+	handler := win.Canvas().OnTypedKey()
+	handler(&fyne.KeyEvent{Name: fyne.KeyBackspace})
+
+	// No further worker submission happens -- assert synchronously rather
+	// than draining, since drainOne would just hang waiting for a
+	// dispatch that Backspace must not have triggered at the root.
+	if len(v.path) != 1 || v.path[0].Name != "root" {
+		t.Fatalf("v.path = %+v after Backspace at root, want unchanged [root]", v.path)
+	}
+	if len(notified) != 1 {
+		t.Fatalf("notified = %v, want just the initial root notification (Backspace at root should be a no-op)", notified)
+	}
+}
+
 // TestView_Refresh_ReinstallsKeyHandler is the regression test for F not
 // working after returning from the Reader: reader.View.back() explicitly
 // clears the window's key handler (SetOnTypedKey(nil)) so the Reader
