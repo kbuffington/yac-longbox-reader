@@ -373,26 +373,47 @@ func (v *View) createItem() fyne.CanvasObject {
 	return newTile()
 }
 
+// updateItem populates t for the item at id. Every field write here is
+// guarded by a comparison against the value already displayed, not
+// applied unconditionally: widget.GridWrap re-invokes this for *every*
+// currently visible tile on *any* Refresh/Select/UnselectAll call (see
+// the widget's own gridWrapLayout.updateGrid, called with newOnly=false
+// from Refresh -- it re-runs setupGridItem, and so UpdateItem, across
+// every visible item, not just the ones that actually changed), and
+// this View calls Select/UnselectAll on every single keyboard-navigation
+// keypress just to move the selection highlight.
 func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
 	t := obj.(*tile)
 	item := v.cachedItems[id]
 
 	if item.folder != nil {
 		folder := item.folder
-		t.coverHash = ""
-		t.image.Resource = theme.FolderIcon()
-		t.image.Image = nil
-		t.image.File = ""
-		t.image.Refresh()
-		t.label.SetText(folder.Name)
-		t.statusLabel.SetText("")
+		if t.coverHash != "" { // was showing a comic cover -- switch to the folder icon
+			t.coverHash = ""
+			t.image.Resource = theme.FolderIcon()
+			t.image.Image = nil
+			t.image.File = ""
+			t.image.Refresh()
+		}
+		if t.label.Text != folder.Name {
+			t.label.SetText(folder.Name)
+		}
+		if t.statusLabel.Text != "" {
+			t.statusLabel.SetText("")
+		}
 		t.onTapped = func() { v.activateItem(id) }
 		t.onTappedSecondary = nil
 	} else {
 		c := *item.comic
-		v.setTileCover(t, c.Hash)
-		t.label.SetText(item.displayLabel)
-		t.statusLabel.SetText(statusText(c))
+		if t.coverHash != c.Hash {
+			v.setTileCover(t, c.Hash)
+		}
+		if t.label.Text != item.displayLabel {
+			t.label.SetText(item.displayLabel)
+		}
+		if status := statusText(c); t.statusLabel.Text != status {
+			t.statusLabel.SetText(status)
+		}
 		t.onTapped = func() { v.activateItem(id) }
 		t.onTappedSecondary = func(e *fyne.PointEvent) { v.showComicMenu(c, e) }
 	}

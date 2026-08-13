@@ -80,6 +80,7 @@ type tile struct {
 	statusLabel       *widget.Label
 	content           fyne.CanvasObject
 	selectionOutline  *canvas.Rectangle
+	selected          bool
 	onTapped          func()
 	onTappedSecondary func(*fyne.PointEvent)
 
@@ -98,6 +99,7 @@ func newTile() *tile {
 	img := canvas.NewImageFromResource(theme.FolderIcon())
 	img.FillMode = canvas.ImageFillContain
 	img.SetMinSize(fyne.NewSize(tileImageWidth, tileImageHeight))
+	img.ScaleMode = canvas.ImageScaleFastest
 
 	label := widget.NewLabel("")
 	label.Wrapping = fyne.TextWrapWord
@@ -142,11 +144,18 @@ func newTile() *tile {
 }
 
 // setSelected shows or hides the tile's selection outline -- called from
-// View.updateItem with whether this tile's current item is the
-// keyboard/mouse selection cursor (View.selected). StrokeColor is
-// recomputed on every call (not just once in newTile) so it stays
-// correct if the app's theme variant changes between selections.
+// View.updateItem, on every visible tile, on every selection-cursor
+// move (widget.GridWrap's Refresh/Select/UnselectAll all re-invoke
+// UpdateItem for every currently visible item, not just the ones whose
+// selection changed -- see updateItem's own doc comment). A no-op when
+// selected already matches the tile's current state, so the (cheap but
+// nonzero) outline Refresh only actually happens for the one or two
+// tiles whose highlight is genuinely changing, not all of them.
 func (t *tile) setSelected(selected bool) {
+	if t.selected == selected {
+		return
+	}
+	t.selected = selected
 	if selected {
 		t.selectionOutline.StrokeColor = theme.Color(theme.ColorNamePrimary)
 		t.selectionOutline.Show()

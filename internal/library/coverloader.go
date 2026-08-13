@@ -171,8 +171,10 @@ func scaleToFit(img image.Image, maxW, maxH int) image.Image {
 		newH = 1
 	}
 
+	// ApproxBiLinear, not the higher-quality CatmullRom (bicubic) this
+	// used originally to speed up caching.
 	dst := image.NewRGBA(image.Rect(0, 0, newW, newH))
-	draw.CatmullRom.Scale(dst, dst.Bounds(), img, b, draw.Over, nil)
+	draw.ApproxBiLinear.Scale(dst, dst.Bounds(), img, b, draw.Over, nil)
 	return rgbaToYCbCr(dst)
 }
 

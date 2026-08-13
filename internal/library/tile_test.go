@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
@@ -49,6 +50,21 @@ func TestTile_ImageHasExplicitMinSize(t *testing.T) {
 	min := tl.image.MinSize()
 	if min.Width < 2 || min.Height < 2 {
 		t.Fatalf("tile image MinSize() = %v, want an explicitly set size (got canvas.Image's un-set default of ~{1,1}) -- every grid cell will be this size", min)
+	}
+}
+
+// TestTile_ImageUsesFastestScaleMode is the regression test for a real
+// perf bug: canvas.Image's default ScaleMode (ImageScaleSmooth) makes
+// Fyne's own internal painter re-run a CatmullRom (bicubic) resample on
+// every single paint of every visible tile's cover -- confirmed via CPU
+// profiling under keyboard-navigation load on a large folder, where this
+// was the dominant cost by far, well above coverloader.go's own
+// (one-time-per-cover) decode/scale. ImageScaleFastest defers to the GPU
+// instead, avoiding that repeated CPU-side work.
+func TestTile_ImageUsesFastestScaleMode(t *testing.T) {
+	tl := newTile()
+	if tl.image.ScaleMode != canvas.ImageScaleFastest {
+		t.Errorf("image.ScaleMode = %v, want canvas.ImageScaleFastest", tl.image.ScaleMode)
 	}
 }
 

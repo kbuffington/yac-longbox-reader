@@ -1285,6 +1285,49 @@ func TestView_UpdateItem_SetsSelectionOutlineForSelectedTile(t *testing.T) {
 	}
 }
 
+// TestView_UpdateItem_ReflectsChangedDataOnRepeatedCallsAtSameIndex
+// guards updateItem's skip-unchanged-work optimization (added to keep
+// keyboard navigation responsive on a large grid -- see the comment on
+// updateItem): a naive version that skips re-rendering based on the
+// comic's hash alone, without recomputing status/label text fresh every
+// call, would leave stale text in place when the comic's own data
+// changes (e.g. marked read) without its hash or grid position changing.
+func TestView_UpdateItem_ReflectsChangedDataOnRepeatedCallsAtSameIndex(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {{ID: 1, FolderID: 1, Hash: "h1", FileName: "a.cbz", Read: false, HasBeenOpened: false}},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	tl := v.createItem().(*tile)
+	v.updateItem(0, tl)
+	if tl.statusLabel.Text != "Not read" {
+		t.Fatalf("statusLabel.Text = %q, want \"Not read\"", tl.statusLabel.Text)
+	}
+
+	// Same hash, same index -- but the underlying data changed (marked
+	// read). updateItem must still reflect the current data on every
+	// call, not just the first.
+	v.comics[0].Read = true
+	v.refreshGrid()
+	v.updateItem(0, tl)
+
+	if tl.statusLabel.Text != "Read" {
+		t.Errorf("statusLabel.Text = %q after the comic was marked read, want \"Read\"", tl.statusLabel.Text)
+	}
+}
+
 // TestView_Refresh_ReinstallsKeyHandler is the regression test for F not
 // working after returning from the Reader: reader.View.back() explicitly
 // clears the window's key handler (SetOnTypedKey(nil)) so the Reader
