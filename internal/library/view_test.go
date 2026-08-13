@@ -824,6 +824,166 @@ func TestView_TappingTile_MovesSelectionCursor(t *testing.T) {
 	}
 }
 
+func TestView_KeyLeftRight_MovesSelectionByOne(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {
+				{ID: 1, FolderID: 1, Hash: "h1", FileName: "a.cbz"},
+				{ID: 2, FolderID: 1, Hash: "h2", FileName: "b.cbz"},
+				{ID: 3, FolderID: 1, Hash: "h3", FileName: "c.cbz"},
+			},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	handler := win.Canvas().OnTypedKey()
+
+	handler(&fyne.KeyEvent{Name: fyne.KeyRight}) // nothing selected -> 0
+	if v.selected != 0 {
+		t.Fatalf("v.selected = %d after first Right, want 0", v.selected)
+	}
+	handler(&fyne.KeyEvent{Name: fyne.KeyRight})
+	if v.selected != 1 {
+		t.Fatalf("v.selected = %d after second Right, want 1", v.selected)
+	}
+	handler(&fyne.KeyEvent{Name: fyne.KeyLeft})
+	if v.selected != 0 {
+		t.Fatalf("v.selected = %d after Left, want 0", v.selected)
+	}
+	handler(&fyne.KeyEvent{Name: fyne.KeyLeft}) // clamps at 0
+	if v.selected != 0 {
+		t.Fatalf("v.selected = %d after Left at index 0, want 0 (clamped)", v.selected)
+	}
+}
+
+func TestView_KeyHomeEnd_JumpsToFirstAndLast(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {
+				{ID: 1, FolderID: 1, Hash: "h1", FileName: "a.cbz"},
+				{ID: 2, FolderID: 1, Hash: "h2", FileName: "b.cbz"},
+				{ID: 3, FolderID: 1, Hash: "h3", FileName: "c.cbz"},
+			},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	handler := win.Canvas().OnTypedKey()
+
+	handler(&fyne.KeyEvent{Name: fyne.KeyEnd})
+	if v.selected != 2 {
+		t.Fatalf("v.selected = %d after End, want 2 (last index)", v.selected)
+	}
+	handler(&fyne.KeyEvent{Name: fyne.KeyHome})
+	if v.selected != 0 {
+		t.Fatalf("v.selected = %d after Home, want 0", v.selected)
+	}
+}
+
+// TestView_KeyUpDown_MovesSelectionByColumnCount asserts against
+// v.grid.ColumnCount() read live from the test itself, per the design
+// spec, rather than a hardcoded column count -- but forces the window
+// wide enough that ColumnCount() > 1 in practice, since a too-narrow
+// test window would make Down behave identically to Right (a naive
+// implementation missing the ColumnCount() step would still pass a test
+// that only ever saw a 1-column layout).
+func TestView_KeyUpDown_MovesSelectionByColumnCount(t *testing.T) {
+	_ = test.NewApp()
+	comics := make([]yacreader.Comic, 20)
+	for i := range comics {
+		comics[i] = yacreader.Comic{ID: int64(i + 1), FolderID: 1, Hash: fmt.Sprintf("h%d", i), FileName: fmt.Sprintf("%02d.cbz", i)}
+	}
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics:  map[int64][]yacreader.Comic{1: comics},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+	win.Resize(fyne.NewSize(1200, 800))
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	cols := v.grid.ColumnCount()
+	if cols <= 1 {
+		t.Fatalf("ColumnCount() = %d in this test environment, want > 1 -- widen the window resize above", cols)
+	}
+
+	handler := win.Canvas().OnTypedKey()
+
+	handler(&fyne.KeyEvent{Name: fyne.KeyDown}) // nothing selected yet -> 0, per spec, regardless of cols
+	if v.selected != 0 {
+		t.Fatalf("v.selected = %d after first Down (nothing selected), want 0", v.selected)
+	}
+
+	handler(&fyne.KeyEvent{Name: fyne.KeyDown})
+	if v.selected != cols {
+		t.Fatalf("v.selected = %d after second Down, want %d (ColumnCount())", v.selected, cols)
+	}
+
+	handler(&fyne.KeyEvent{Name: fyne.KeyUp})
+	if v.selected != 0 {
+		t.Fatalf("v.selected = %d after Up, want 0", v.selected)
+	}
+}
+
+func TestView_KeyEnter_ActivatesSelectedItem(t *testing.T) {
+	_ = test.NewApp()
+	var opened *yacreader.Comic
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {{ID: 1, FolderID: 1, Hash: "h1", Title: "A Comic", FileName: "a.cbz"}},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(c yacreader.Comic) { opened = &c }, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	handler := win.Canvas().OnTypedKey()
+
+	handler(&fyne.KeyEvent{Name: fyne.KeyReturn}) // nothing selected -> no-op
+	if opened != nil {
+		t.Fatal("Enter with nothing selected opened a comic, want no-op")
+	}
+
+	handler(&fyne.KeyEvent{Name: fyne.KeyRight}) // selects index 0
+	handler(&fyne.KeyEvent{Name: fyne.KeyReturn})
+	if opened == nil || opened.Hash != "h1" {
+		t.Fatalf("opened = %+v after Enter, want the selected comic (hash h1)", opened)
+	}
+}
+
 // TestView_Refresh_ReinstallsKeyHandler is the regression test for F not
 // working after returning from the Reader: reader.View.back() explicitly
 // clears the window's key handler (SetOnTypedKey(nil)) so the Reader

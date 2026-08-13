@@ -253,12 +253,13 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, onSetti
 	return v
 }
 
-// typedKey handles F (toggle fullscreen) and Backspace (go up one folder
-// level, a no-op at the library root) -- the Library view's only key
-// bindings. Reinstalled by Refresh (see its doc comment) since
-// reader.View.back() explicitly clears the window's key handler when
-// leaving the Reader, and nothing else would restore it once the window
-// content is swapped back to this view.
+// typedKey handles F (toggle fullscreen), Backspace (go up one folder
+// level, a no-op at the library root), Left/Right/Up/Down/Home/End
+// (move the selection cursor), and Enter/Return (activate the selected
+// item) -- the Library view's key bindings. Reinstalled by Refresh (see
+// its doc comment) since reader.View.back() explicitly clears the
+// window's key handler when leaving the Reader, and nothing else would
+// restore it once the window content is swapped back to this view.
 func (v *View) typedKey(e *fyne.KeyEvent) {
 	switch e.Name {
 	case fyne.KeyF:
@@ -267,7 +268,35 @@ func (v *View) typedKey(e *fyne.KeyEvent) {
 		if len(v.path) > 1 {
 			v.openBreadcrumb(len(v.path) - 2)
 		}
+	case fyne.KeyLeft:
+		v.moveSelection(-1)
+	case fyne.KeyRight:
+		v.moveSelection(1)
+	case fyne.KeyUp:
+		v.moveSelection(-v.grid.ColumnCount())
+	case fyne.KeyDown:
+		v.moveSelection(v.grid.ColumnCount())
+	case fyne.KeyHome:
+		v.selectIndex(0)
+	case fyne.KeyEnd:
+		v.selectIndex(len(v.cachedItems) - 1)
+	case fyne.KeyReturn, fyne.KeyEnter:
+		v.activateItem(v.selected)
 	}
+}
+
+// moveSelection shifts the selection cursor by delta -- a flat index
+// step, so it naturally continues into the next/previous row at a row
+// boundary, matching widget.GridWrap's own reference Left/Right/Up/Down
+// behavior. If nothing is selected yet (v.selected == -1), the first
+// press selects index 0 regardless of delta's sign, establishing a
+// starting point rather than moving relative to nothing.
+func (v *View) moveSelection(delta int) {
+	if v.selected < 0 {
+		v.selectIndex(0)
+		return
+	}
+	v.selectIndex(v.selected + delta)
 }
 
 // CanvasObject returns the view's root canvas object, ready to set as a
