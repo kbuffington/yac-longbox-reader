@@ -409,12 +409,20 @@ func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
 
 	if item.folder != nil {
 		folder := item.folder
-		if t.coverHash != "" { // was showing a comic cover -- switch to the folder icon
-			t.coverHash = ""
-			t.image.Resource = theme.FolderIcon()
-			t.image.Image = nil
-			t.image.File = ""
-			t.image.Refresh()
+		if folder.FirstChildHash != "" {
+			if t.coverHash != folder.FirstChildHash {
+				v.setTileCover(t, folder.FirstChildHash)
+			}
+			t.setFolderStack(true)
+		} else {
+			if t.coverHash != "" { // was showing a comic cover -- switch to the folder icon
+				t.coverHash = ""
+				t.image.Resource = theme.FolderIcon()
+				t.image.Image = nil
+				t.image.File = ""
+				t.image.Refresh()
+			}
+			t.setFolderStack(false)
 		}
 		if t.label.Text != folder.Name {
 			t.label.SetText(folder.Name)
@@ -429,6 +437,7 @@ func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
 		if t.coverHash != c.Hash {
 			v.setTileCover(t, c.Hash)
 		}
+		t.setFolderStack(false)
 		if t.label.Text != item.displayLabel {
 			t.label.SetText(item.displayLabel)
 		}

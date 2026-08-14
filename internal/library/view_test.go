@@ -1577,6 +1577,122 @@ func TestView_UpdateItem_ComicCover_MissingFileShowsBrokenImageAsync(t *testing.
 	drainUntil(t, pending, func() bool { return tl.image.Resource == theme.BrokenImageIcon() })
 }
 
+func TestView_UpdateItem_FolderWithFirstChildHash_ShowsCoverAndStack(t *testing.T) {
+	_ = test.NewApp()
+	coverPath := writeTestCoverFile(t, 4, 5)
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "Saga", Path: "/Saga", FirstChildHash: "saga-cover-hash"},
+		},
+		coverPaths: map[string]string{"saga-cover-hash": coverPath},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	if len(v.cachedItems) != 1 || v.cachedItems[0].folder == nil {
+		t.Fatalf("cachedItems = %+v, want one folder item", v.cachedItems)
+	}
+
+	tl := v.createItem().(*tile)
+	v.updateItem(0, tl)
+
+	if tl.image.Image != coverPlaceholder {
+		t.Fatalf("updateItem() left image.Image = %v immediately, want the placeholder while the cover decodes", tl.image.Image)
+	}
+	if tl.stackLayerBack.Hidden || tl.stackLayerMid.Hidden {
+		t.Error("folder tile with a FirstChildHash should show both stack layers immediately, not wait for the cover decode")
+	}
+
+	drainUntil(t, pending, func() bool { return tl.image.Image != coverPlaceholder })
+
+	if b := tl.image.Image.Bounds(); b.Dx() != 4 || b.Dy() != 5 {
+		t.Errorf("decoded cover bounds = %v, want 4x5 (the test fixture's size)", b)
+	}
+}
+
+func TestView_UpdateItem_FolderWithoutFirstChildHash_ShowsPlainFolderIcon(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "Empty", Path: "/Empty"}, // FirstChildHash left zero-value ""
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	tl := v.createItem().(*tile)
+	v.updateItem(0, tl)
+
+	if tl.image.Resource != theme.FolderIcon() {
+		t.Errorf("image.Resource = %v, want theme.FolderIcon() for a folder with no FirstChildHash", tl.image.Resource)
+	}
+	if !tl.stackLayerBack.Hidden || !tl.stackLayerMid.Hidden {
+		t.Error("folder tile with no FirstChildHash should not show the stack layers")
+	}
+}
+
+// TestView_UpdateItem_RecycledFromFolderToComic_HidesFolderStack is the
+// regression test for widget.GridWrap's tile-reuse behavior (see
+// TestView_UpdateItem_StaleCoverResult_DoesNotOverwriteRecycledTile
+// above for the equivalent comic-to-comic case): the same *tile
+// instance can be reassigned from a folder item to a comic item as the
+// grid scrolls, and must stop showing the folder stack layers when that
+// happens.
+func TestView_UpdateItem_RecycledFromFolderToComic_HidesFolderStack(t *testing.T) {
+	_ = test.NewApp()
+	coverPath := writeTestCoverFile(t, 4, 5)
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "Saga", Path: "/Saga", FirstChildHash: "saga-cover-hash"},
+		},
+		comics: map[int64][]yacreader.Comic{
+			1: {{ID: 1, FolderID: 1, Hash: "h1", Title: "A Comic", FileName: "a.cbz"}},
+		},
+		coverPaths: map[string]string{"saga-cover-hash": coverPath},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	if len(v.cachedItems) != 2 || v.cachedItems[0].folder == nil || v.cachedItems[1].comic == nil {
+		t.Fatalf("cachedItems = %+v, want [folder, comic]", v.cachedItems)
+	}
+
+	tl := v.createItem().(*tile)
+	v.updateItem(0, tl) // folder with a cover -- shows the stack
+	if tl.stackLayerBack.Hidden {
+		t.Fatal("stack layers should be visible after rendering the folder item")
+	}
+
+	v.updateItem(1, tl) // simulate GridWrap recycling tl onto the comic item
+	if !tl.stackLayerBack.Hidden || !tl.stackLayerMid.Hidden {
+		t.Error("recycling a tile from a folder to a comic must hide the folder stack layers")
+	}
+}
+
 // TestView_UpdateItem_StaleCoverResult_DoesNotOverwriteRecycledTile is
 // the regression test for widget.GridWrap's tile-reuse behavior: it
 // reuses the same *tile instance for different items as the grid
