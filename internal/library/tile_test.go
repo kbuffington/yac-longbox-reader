@@ -271,20 +271,20 @@ func TestTile_SetFolderStack_InsetsCoverImage(t *testing.T) {
 	}
 }
 
-// TestFolderCoverLayout_BackLayerFillsWholeBox confirms the back stack
-// layer always spans the tile's full image box, regardless of size --
-// it's the layer furthest back, so it's what makes the top/left "peek"
-// visible at all.
-func TestFolderCoverLayout_BackLayerFillsWholeBox(t *testing.T) {
+// TestFolderCoverLayout_BackAndMidGeometry tests folders back and mid drawing
+// position and geometry.
+func TestFolderCoverLayout_BackAndMidGeometry(t *testing.T) {
 	tl := newTile()
 	tl.coverArea.Resize(fyne.NewSize(tileImageWidth, tileImageHeight))
 
-	if tl.stackLayerBack.Position() != (fyne.Position{}) {
-		t.Errorf("stackLayerBack.Position() = %v, want (0,0)", tl.stackLayerBack.Position())
+	wantSize := fyne.NewSize(tileImageWidth-folderStackAccentSize, tileImageHeight-folderStackAccentSize)
+	if tl.stackLayerBack.Position() != (fyne.Position{}) || tl.stackLayerBack.Size() != wantSize {
+		t.Errorf("stackLayerBack pos=%v size=%v, want pos=(0,0) size=%v", tl.stackLayerBack.Position(), tl.stackLayerBack.Size(), wantSize)
 	}
-	want := fyne.NewSize(tileImageWidth, tileImageHeight)
-	if tl.stackLayerBack.Size() != want {
-		t.Errorf("stackLayerBack.Size() = %v, want %v (fills the whole box)", tl.stackLayerBack.Size(), want)
+
+	wantMidPos := fyne.NewPos(folderStackMidInset, folderStackMidInset)
+	if tl.stackLayerMid.Position() != wantMidPos || tl.stackLayerMid.Size() != wantSize {
+		t.Errorf("stackLayerMid pos=%v size=%v, want pos=%v size=%v", tl.stackLayerMid.Position(), tl.stackLayerMid.Size(), wantMidPos, wantSize)
 	}
 }
 

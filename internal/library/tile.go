@@ -30,34 +30,54 @@ const selectionOutlineWidth = 1
 // within the tile's fixed tileImageWidth x tileImageHeight image box --
 // see folderCoverLayout. Named for which layer each applies to, not a
 // relative "outer/inner depth," so the numbers don't read backwards
-// from what's intuitive. The back layer has no inset of its own: it
-// always fills the whole box (see folderCoverLayout.Layout). All three
-// layers are flush (zero inset) on the bottom/right edges, so the
-// "peek" this produces only ever appears along the top and left edges.
-// Tunable -- expected to get hand-adjusted once visible on screen, same
-// as selectionOutlineWidth was.
+// from what's intuitive.
+//
+// folderStackAccentSize bounds back/mid to a small square footprint
+// anchored at the top-left corner (0,0), rather than each spanning the
+// tile's full remaining width/height. This second part matters: an
+// on-screen render with back/mid sized to nearly the whole tile (their
+// only inset being folderStackMidInset/0 on top-left, flush everywhere
+// else) put a visible band along the *entire* top edge and the *entire*
+// left edge -- reaching all the way into the top-right and bottom-left
+// corners, confirmed by comparing zoomed crops of the left vs. right
+// edges of a real rendered tile. Axis-aligned rectangles that are
+// merely inset on 2 sides can't avoid this: the exposed sliver where
+// one rectangle doesn't cover another always runs the *full* length of
+// the shared edge, not just near one corner. Capping back/mid to a
+// small square (rather than a near-tile-sized rectangle) is what
+// actually confines the peek to just the corner region.
 const (
-	folderCoverInset    = 10
-	folderStackMidInset = 5
+	folderCoverInset      = 10
+	folderStackMidInset   = 5
+	folderStackAccentSize = 10
 )
 
-// folderStackFillColor/folderStackStrokeColor are a fixed neutral color
-// for a folder tile's two stack layers -- deliberately not theme-driven
-// and not sampled from the cover itself (design decision: simplicity
-// over polish for this pass). Tunable.
+// folderStackMidFillColor/folderStackMidStrokeColor and
+// folderStackBackFillColor/folderStackBackStrokeColor are fixed neutral
+// colors for a folder tile's two stack layers -- deliberately not
+// theme-driven and not sampled from the cover itself (design decision:
+// simplicity over polish for this pass). The two layers use distinct
+// shades (back darker/more muted than mid) rather than one shared
+// color: sharing a single color made the two layers only distinguishable
+// by a 1px stroke line, which read as a single frame rather than two
+// separate "issues" stacked behind the cover. Tunable.
 var (
-	folderStackFillColor   = color.NRGBA{R: 0xcb, G: 0xbf, B: 0xa8, A: 0xff}
-	folderStackStrokeColor = color.NRGBA{R: 0x9c, G: 0x8f, B: 0x78, A: 0xff}
+	folderStackBackFillColor   = color.NRGBA{R: 0xc5, G: 0xc7, B: 0xc8, A: 0xff}
+	folderStackBackStrokeColor = color.NRGBA{R: 0x7c, G: 0x6f, B: 0x58, A: 0xff}
+	folderStackMidFillColor    = color.NRGBA{R: 0xe5, G: 0xe5, B: 0xe7, A: 0xff}
+	folderStackMidStrokeColor  = color.NRGBA{R: 0x4f, G: 0x4f, B: 0x4f, A: 0xff}
+	folderCoverBorderColor     = color.NRGBA{R: 0x7f, G: 0x7f, B: 0x7f, A: 0xbf}
 )
+
+const folderStackStrokeWidth = 1
 
 // folderCoverLayout arranges a folder tile's three stacked layers --
 // back stack rectangle, middle stack rectangle, cover image, passed to
 // container.New in exactly that order -- within a fixed
-// tileImageWidth x tileImageHeight box. All three are flush on the
-// bottom/right edges; only the top/left inset varies (back: 0, always
-// filling the whole box; middle: folderStackMidInset; cover:
-// folderCoverInset when the stack layers are visible, 0 -- flush,
-// filling the whole box like a comic tile's cover -- when they're not).
+// tileImageWidth x tileImageHeight box. The cover is flush on the
+// bottom/right edges, inset by folderCoverInset on top/left when the
+// stack is visible (0 -- flush, filling the whole box like a comic
+// tile's cover -- when it's not).
 // MinSize is hardcoded rather than computed from children, so toggling
 // the stack layers' visibility never changes the composite's own
 // reported size -- widget.GridWrap fixes every grid cell's size from
@@ -72,20 +92,24 @@ func (folderCoverLayout) MinSize(_ []fyne.CanvasObject) fyne.Size {
 }
 
 func (folderCoverLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
-	back, mid, cover := objects[0], objects[1], objects[2]
+	back, mid, cover, coverBorder := objects[0], objects[1], objects[2], objects[3]
 
 	back.Move(fyne.NewPos(0, 0))
-	back.Resize(size)
+	back.Resize(fyne.NewSize(size.Width-folderStackAccentSize, size.Height-folderStackAccentSize))
 
 	mid.Move(fyne.NewPos(folderStackMidInset, folderStackMidInset))
-	mid.Resize(fyne.NewSize(size.Width-folderStackMidInset, size.Height-folderStackMidInset))
+	mid.Resize(fyne.NewSize(size.Width-folderStackAccentSize, size.Height-folderStackAccentSize))
 
 	if back.Visible() {
 		cover.Move(fyne.NewPos(folderCoverInset, folderCoverInset))
 		cover.Resize(fyne.NewSize(size.Width-folderCoverInset, size.Height-folderCoverInset))
+		coverBorder.Move(fyne.NewPos(folderCoverInset, folderCoverInset))
+		coverBorder.Resize(fyne.NewSize(size.Width-folderCoverInset, size.Height-folderCoverInset))
 	} else {
 		cover.Move(fyne.NewPos(0, 0))
 		cover.Resize(size)
+		coverBorder.Move(fyne.NewPos(0, 0))
+		coverBorder.Resize(size)
 	}
 }
 
@@ -164,7 +188,7 @@ type tile struct {
 
 func newTile() *tile {
 	img := canvas.NewImageFromResource(theme.FolderIcon())
-	img.FillMode = canvas.ImageFillContain
+	img.FillMode = canvas.ImageFillStretch
 	img.SetMinSize(fyne.NewSize(tileImageWidth, tileImageHeight))
 	img.ScaleMode = canvas.ImageScaleFastest
 
@@ -197,17 +221,24 @@ func newTile() *tile {
 	titleStatusGap := -(theme.InnerPadding() * 1.5)
 	labelBox := container.New(layout.NewCustomPaddedVBoxLayout(titleStatusGap), titleBox, statusBox)
 
-	stackLayerBack := canvas.NewRectangle(folderStackFillColor)
-	stackLayerBack.StrokeColor = folderStackStrokeColor
-	stackLayerBack.StrokeWidth = selectionOutlineWidth
+	stackLayerBack := canvas.NewRectangle(folderStackBackFillColor)
+	stackLayerBack.StrokeColor = folderStackBackStrokeColor
+	stackLayerBack.StrokeWidth = folderStackStrokeWidth
+	stackLayerBack.TopLeftCornerRadius = 3
 	stackLayerBack.Hide()
 
-	stackLayerMid := canvas.NewRectangle(folderStackFillColor)
-	stackLayerMid.StrokeColor = folderStackStrokeColor
-	stackLayerMid.StrokeWidth = selectionOutlineWidth
+	stackLayerMid := canvas.NewRectangle(folderStackMidFillColor)
+	stackLayerMid.StrokeColor = folderStackMidStrokeColor
+	stackLayerMid.StrokeWidth = folderStackStrokeWidth
+	stackLayerMid.TopLeftCornerRadius = 3
 	stackLayerMid.Hide()
 
-	coverArea := container.New(folderCoverLayout{}, stackLayerBack, stackLayerMid, img)
+	coverBorder := canvas.NewRectangle(color.Transparent)
+	coverBorder.StrokeWidth = 1
+	coverBorder.StrokeColor = folderCoverBorderColor
+	// coverBorder.Hide()
+
+	coverArea := container.New(folderCoverLayout{}, stackLayerBack, stackLayerMid, img, coverBorder)
 
 	border := container.NewBorder(nil, labelBox, nil, nil, coverArea)
 	padded := container.New(layout.NewCustomPaddedLayout(tilePadding, tilePadding, tilePadding, tilePadding), border)
@@ -265,9 +296,11 @@ func (t *tile) setFolderStack(show bool) {
 	if show {
 		t.stackLayerBack.Show()
 		t.stackLayerMid.Show()
+		// t.image.FillMode = canvas.ImageFillStretch
 	} else {
 		t.stackLayerBack.Hide()
 		t.stackLayerMid.Hide()
+		// t.image.FillMode = canvas.ImageFillContain
 	}
 	t.coverArea.Refresh()
 }
