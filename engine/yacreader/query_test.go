@@ -22,7 +22,7 @@ func newTestDB(t *testing.T) *DB {
 	// it to the 0-based index 4 before returning it as Comic.CurrentPage.
 	seed := `
 		INSERT INTO folder (id, parentId, name, path) VALUES (1, 1, 'root', '/');
-		INSERT INTO folder (id, parentId, name, path) VALUES (2, 1, 'Saga', '/Saga');
+		INSERT INTO folder (id, parentId, name, path, firstChildHash) VALUES (2, 1, 'Saga', '/Saga', 'hash-saga-1');
 		INSERT INTO comic_info (id, title, numPages, hash, currentPage, read, hasBeenOpened)
 			VALUES (1, 'Saga 1', 22, 'hash-saga-1', 5, 0, 1);
 		INSERT INTO comic (id, parentId, comicInfoId, fileName, path)
@@ -51,6 +51,21 @@ func TestFolderTree(t *testing.T) {
 	// TestComicsInFolderWithNulls below).
 	if len(folders) != 3 {
 		t.Fatalf("got %d folders, want 3", len(folders))
+	}
+
+	byID := make(map[int64]Folder, len(folders))
+	for _, f := range folders {
+		byID[f.ID] = f
+	}
+	if got := byID[2].FirstChildHash; got != "hash-saga-1" {
+		t.Errorf("folder 2 (Saga) FirstChildHash = %q, want %q", got, "hash-saga-1")
+	}
+	// Folder 1 (root) never gets a firstChildHash written by
+	// YACReaderLibrary -- confirmed against three real libraries the
+	// column is genuinely SQL NULL there, not an empty string. Scanning
+	// must tolerate that without erroring, defaulting to "".
+	if got := byID[1].FirstChildHash; got != "" {
+		t.Errorf("folder 1 (root) FirstChildHash = %q, want \"\" (column is SQL NULL)", got)
 	}
 }
 

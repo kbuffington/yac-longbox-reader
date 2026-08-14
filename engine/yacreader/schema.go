@@ -21,6 +21,7 @@ CREATE TABLE folder (
 	parentId INTEGER NOT NULL,
 	name TEXT NOT NULL,
 	path TEXT NOT NULL,
+	firstChildHash TEXT,
 	FOREIGN KEY(parentId) REFERENCES folder(id)
 );
 CREATE TABLE comic (

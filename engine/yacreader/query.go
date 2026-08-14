@@ -11,6 +11,14 @@ type Folder struct {
 	ParentID int64
 	Name     string
 	Path     string
+	// FirstChildHash is a descendant comic's hash, already recursively
+	// resolved by YACReaderLibrary itself (confirmed against a real
+	// library: a pure folder-of-folders with zero comics directly inside
+	// still has this populated, pointing at a comic several levels down)
+	// -- this Engine doesn't need its own recursive descent. Empty for
+	// folders with no comics anywhere in their subtree, which in
+	// practice today is just the library root.
+	FirstChildHash string
 }
 
 type Comic struct {
@@ -52,7 +60,7 @@ func yacToZeroBasedPage(yacCurrentPage int) int {
 
 // FolderTree returns every folder in the library, including the root.
 func (db *DB) FolderTree() ([]Folder, error) {
-	rows, err := db.sql.Query(`SELECT id, parentId, name, path FROM folder`)
+	rows, err := db.sql.Query(`SELECT id, parentId, name, path, firstChildHash FROM folder`)
 	if err != nil {
 		return nil, wrapQueryErr("query folders", err)
 	}
@@ -61,8 +69,12 @@ func (db *DB) FolderTree() ([]Folder, error) {
 	var folders []Folder
 	for rows.Next() {
 		var f Folder
-		if err := rows.Scan(&f.ID, &f.ParentID, &f.Name, &f.Path); err != nil {
+		var firstChildHash sql.NullString
+		if err := rows.Scan(&f.ID, &f.ParentID, &f.Name, &f.Path, &firstChildHash); err != nil {
 			return nil, wrapQueryErr("scan folder", err)
+		}
+		if firstChildHash.Valid {
+			f.FirstChildHash = firstChildHash.String
 		}
 		folders = append(folders, f)
 	}
