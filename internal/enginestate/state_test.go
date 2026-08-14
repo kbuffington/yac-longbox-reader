@@ -49,7 +49,8 @@ func newTestLibrary(t *testing.T) string {
 			id INTEGER PRIMARY KEY,
 			parentId INTEGER NOT NULL,
 			name TEXT NOT NULL,
-			path TEXT NOT NULL
+			path TEXT NOT NULL,
+			firstChildHash TEXT
 		);
 		CREATE TABLE comic (
 			id INTEGER PRIMARY KEY,
