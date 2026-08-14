@@ -47,6 +47,39 @@ func spreadFor(mode PageDisplayMode, total, index int) (left, right int, hasRigh
 	return left, right, true
 }
 
+// desiredCurrentPage computes which page index should be persisted as
+// the Engine's "current page" once a spread is resolved, given the raw
+// navigation target that produced it (the original seek/jump index for
+// an arbitrary jump; always equal to the spread's own left for
+// anchor-based auto-detect stepping and for the naive-parity math
+// ordinary forward stepping re-derives -- see turnToSpread's callers)
+// and the resolved spread's right/hasRight. Callers compare the result
+// against their own left to decide whether a correction is even needed.
+//
+// Naively persisting left unconditionally (this function's predecessor)
+// caused two problems: seeking directly to a pair's right (odd) member
+// -- e.g. clicking the progress bar for page 5, 1-based, in two-page-
+// cover mode: 0-based target=4, pair (3,4) -- silently snapped back to
+// showing page 4 as current, making the pair's right member
+// unselectable; and the spread containing the book's true last page
+// showed the pair's lower member as current even once fully read (e.g.
+// a 23-page book's final pair (21,22) showed "22" instead of "23").
+//
+// Two cases now differ from plain target: a spread containing the
+// book's true last page (hasRight && right==total-1) always resolves to
+// right, regardless of target, since that page is on screen and this is
+// also the moment the comic gets marked read -- both progress bars must
+// reflect that, not the pair's lower member. Otherwise, target itself is
+// returned: harmless for ordinary stepping (target already equals left
+// there), and exactly what makes an explicit seek to a pair's right
+// member stick.
+func desiredCurrentPage(target, right int, hasRight bool, total int) int {
+	if hasRight && right == total-1 {
+		return right
+	}
+	return target
+}
+
 // isWidePage reports whether img should be treated as a double-page
 // spread under auto-detect: strictly wider than it is tall. nil-safe (a
 // page that hasn't decoded yet is never treated as wide).
@@ -110,17 +143,14 @@ func resolveArbitrary(mode PageDisplayMode, total, target int, fetchLeft, peekRi
 // view_autodetect.go's nextPageAuto) advance to the deferred/next page
 // correctly, rather than resolveArbitrary's naive-parity re-derivation
 // recomputing the same spread it just left.
-//
-// Deliberately takes no mode parameter (unlike resolveArbitrary) -- with
-// no parity math, there's nothing here that depends on which two-page
-// pairing scheme is active. Same call-site gating requirement as
-// resolveArbitrary; also does not (and must not) special-case
-// PageDisplaySingle itself -- the caller's gate already guarantees this
-// is never reached in that mode.
-func resolveFrom(total, anchor int, fetchLeft, peekRight func(int) (image.Image, error)) (spreadResolution, error) {
+func resolveFrom(mode PageDisplayMode, total, anchor int, fetchLeft, peekRight func(int) (image.Image, error)) (spreadResolution, error) {
 	leftImg, err := fetchLeft(anchor)
 	if err != nil {
 		return spreadResolution{}, err
+	}
+	// if first page is cover, never pair it with another page
+	if mode == PageDisplayTwoPageCover && anchor == 0 {
+		return spreadResolution{left: 0, leftImg: leftImg}, nil
 	}
 	if isWidePage(leftImg) {
 		return spreadResolution{left: anchor, leftImg: leftImg}, nil

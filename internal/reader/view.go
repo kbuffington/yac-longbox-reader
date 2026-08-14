@@ -630,20 +630,8 @@ func (v *View) turnToSpreadPlain(target int) {
 				return nil, err
 			}
 		}
-		// Auto-mark-read fallback: SetCurrentPage(left) only auto-marks
-		// read when left itself is the comic's last page (see
-		// engine/comic.Session.SetCurrentPage). A full-pair final spread
-		// persists left (the pair's lower index, always < total-1 -- see
-		// spread.go) as current, so that check can never fire even
-		// though the pair's right-hand page IS the comic's true last
-		// page. This is what catches that case; a dangling-single-page
-		// final spread (hasRight false, left == total-1) is already
-		// handled by SetCurrentPage's own check, so this is skipped
-		// then.
-		if hasRight && right == total-1 {
-			if err := v.state.MarkRead(); err != nil {
-				return nil, err
-			}
+		if err := v.syncCurrentPageForSpread(target, left, right, hasRight, total); err != nil {
+			return nil, err
 		}
 		return spreadResult{left: leftImg, right: rightImg, hasRight: hasRight}, nil
 	}, func(result any, err error) {
@@ -657,6 +645,19 @@ func (v *View) turnToSpreadPlain(target int) {
 			v.showSpread(res.left, res.right, res.hasRight, false)
 		})
 	})
+}
+
+// syncCurrentPageForSpread corrects the Engine's persisted current page
+// after a spread has been resolved (left, right, hasRight -- from
+// spreadFor for the plain path, or resolveArbitrary/resolveFrom's
+// spreadResolution for the auto-detect path).
+func (v *View) syncCurrentPageForSpread(target, left, right int, hasRight bool, total int) error {
+	desired := desiredCurrentPage(target, right, hasRight, total)
+	if desired == left {
+		return nil
+	}
+	_, err := v.state.SetCurrentPage(desired)
+	return err
 }
 
 // nextPage/prevPage step from whatever's actually on screen. Single-page

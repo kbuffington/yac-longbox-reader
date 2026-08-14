@@ -371,6 +371,74 @@ func TestView_AutoDetectSpreads_MarkRead_OrdinaryFinalPair(t *testing.T) {
 	if !engine.markReadCalled {
 		t.Error("markReadCalled = false for a final full pair, want true (base design's existing fallback)")
 	}
+	if engine.current != 3 {
+		t.Errorf("engine.current = %d, want 3 (the true last page, not the pair's lower member 2)", engine.current)
+	}
+}
+
+// TestView_TurnToSpreadAuto_SeekToRightMemberOfMidPair_StaysCurrent is
+// the auto-detect path's counterpart to
+// TestView_SeekPage_TwoPageMode_RightMemberOfMidPair_StaysCurrent: an
+// explicit seek to a pair's right (odd) member must stick, not snap
+// back to the pair's left member.
+func TestView_TurnToSpreadAuto_SeekToRightMemberOfMidPair_StaysCurrent(t *testing.T) {
+	_ = test.NewApp()
+	pages := []image.Image{testTallPage(), testTallPage(), testTallPage(), testTallPage(), testTallPage(), testTallPage()}
+	engine := &fakeEngine{pages: pages, current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithAutoDetect(win, worker, engine, pages[0], PageDisplayTwoPage, true)
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending) // initial spread (0,1)
+
+	v.seekPage(3) // right member of mid-book pair (2,3), not the final pair
+	drainOne(t, pending)
+
+	if engine.current != 3 {
+		t.Errorf("engine.current = %d after seekPage(3), want 3 (the seek target, not snapped to the spread's left page)", engine.current)
+	}
+}
+
+// TestView_NextPageAuto_ReachesFinalPair_ShowsTrueLastPageAsCurrent tests
+// arriving at the spread containing the book's true last page via
+// ordinary forward navigation (nextPageAuto's anchor-stack stepping, not
+// an explicit seek) must still show that true last page as current on
+// both progress bars.
+func TestView_NextPageAuto_ReachesFinalPair_ShowsTrueLastPageAsCurrent(t *testing.T) {
+	_ = test.NewApp()
+	pages := []image.Image{testTallPage(), testTallPage(), testTallPage(), testTallPage(), testTallPage(), testTallPage()}
+	engine := &fakeEngine{pages: pages, current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithAutoDetect(win, worker, engine, pages[0], PageDisplayTwoPage, true)
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending) // initial spread (0,1)
+
+	v.nextPage() // -> spread (2,3)
+	drainOne(t, pending)
+	if engine.current != 2 {
+		t.Fatalf("setup: engine.current = %d after 1st nextPage(), want 2", engine.current)
+	}
+
+	v.nextPage() // -> spread (4,5), the final full pair
+	drainOne(t, pending)
+
+	if engine.current != 5 {
+		t.Errorf("engine.current = %d after reaching the final pair via ordinary forward navigation, want 5 (the true last page, not 4)", engine.current)
+	}
+	if !engine.markReadCalled {
+		t.Error("markReadCalled = false after reaching the final pair, want true")
+	}
+	if v.progressBar.currentLabel.Text != "6" {
+		t.Errorf("progressBar.currentLabel.Text = %q, want %q (1-based true last page)", v.progressBar.currentLabel.Text, "6")
+	}
+	if v.progressRing.fraction != 1.0 {
+		t.Errorf("progressRing.fraction = %v, want 1.0 (fully read)", v.progressRing.fraction)
+	}
 }
 
 // TestView_AutoDetectSpreads_PrevPage_NoStackHistory_FallsBack covers a
@@ -1417,16 +1485,24 @@ func TestView_TwoPageMode_NextPrev_JumpFullSpread(t *testing.T) {
 
 	v.prevPage()
 	drainOne(t, pending)
-	if engine.current != 0 {
-		t.Errorf("engine.current = %d after prevPage() back from spread (2,3), want 0", engine.current)
+	// prevPage's plain-mode branch derives its target as (current
+	// spread's left - 1) -- here that's 2-1=1, which is spread (0,1)'s
+	// own right member, not its left. Per desiredCurrentPage, an
+	// explicit target sticks rather than being coerced to left, so
+	// current lands on 1 ("page 2", 1-based), not 0 -- a single Prev
+	// press moving the progress indicator back by exactly one page,
+	// matching how far the user actually asked to go.
+	if engine.current != 1 {
+		t.Errorf("engine.current = %d after prevPage() back from spread (2,3), want 1", engine.current)
 	}
 }
 
-// TestView_SeekPage_TwoPageMode_SnapsToContainingSpread confirms dragging
-// the slider to a mid-spread index (e.g. the right-hand page of a pair)
-// snaps the persisted current page to that spread's left page, matching
-// the "last page read is always the left-most page on screen" rule.
-func TestView_SeekPage_TwoPageMode_SnapsToContainingSpread(t *testing.T) {
+// TestView_SeekPage_TwoPageMode_RightMemberOfMidPair_StaysCurrent
+// confirms dragging the slider to a mid-spread index (e.g. the
+// right-hand page of a pair) keeps that exact page as the persisted
+// current page, rather than silently snapping down to the spread's left
+// page.
+func TestView_SeekPage_TwoPageMode_RightMemberOfMidPair_StaysCurrent(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{pages: testPages(6), current: 0}
 	worker := engineworker.New()
@@ -1440,8 +1516,8 @@ func TestView_SeekPage_TwoPageMode_SnapsToContainingSpread(t *testing.T) {
 	v.seekPage(3) // page index 3 is the right-hand page of spread (2,3)
 	drainOne(t, pending)
 
-	if engine.current != 2 {
-		t.Errorf("engine.current = %d after seekPage(3), want 2 (snapped to the containing spread's left page)", engine.current)
+	if engine.current != 3 {
+		t.Errorf("engine.current = %d after seekPage(3), want 3 (the seek target, not snapped to the spread's left page)", engine.current)
 	}
 	if !v.pageImageRight.Visible() {
 		t.Error("pageImageRight.Visible() = false after seeking into a full spread, want true")
@@ -1452,8 +1528,11 @@ func TestView_SeekPage_TwoPageMode_SnapsToContainingSpread(t *testing.T) {
 // mark-read fallback: cover mode with an odd total page count (5) means
 // the final spread is a normal pair (3,4), not a dangling single page,
 // so engine/comic.Session's own last-page check (which fires only when
-// the persisted current page itself is the last index) can't catch it --
-// turnToSpread's explicit MarkRead() fallback must.
+// the persisted current page itself is the last index) can't catch it on
+// its own -- turnToSpread's desiredCurrentPage-driven correction (a
+// follow-up SetCurrentPage(right) when right==total-1) must, which also
+// means both progress bars show the true last page (4), not the pair's
+// lower member (3).
 func TestView_TwoPageCoverMode_FinalFullPair_MarksRead(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{pages: testPages(5), current: 0}
@@ -1472,11 +1551,52 @@ func TestView_TwoPageCoverMode_FinalFullPair_MarksRead(t *testing.T) {
 	v.seekPage(4) // jumps straight into the final spread (3,4)
 	drainOne(t, pending)
 
-	if engine.current != 3 {
-		t.Fatalf("engine.current = %d after seekPage(4), want 3 (left page of the final pair)", engine.current)
+	if engine.current != 4 {
+		t.Fatalf("engine.current = %d after seekPage(4), want 4 (the true last page of the final pair)", engine.current)
 	}
 	if !engine.markReadCalled {
-		t.Error("MarkRead() was not called for a final full-pair spread, want it called (see turnToSpread's fallback)")
+		t.Error("markReadCalled = false for a final full-pair spread, want true")
+	}
+}
+
+// TestView_TwoPageCoverMode_ForwardNavToFinalPair_ShowsTrueLastPageAsCurrent
+// covers the other half of the same fix: arriving at the spread
+// containing the book's true last page via ordinary forward navigation
+// (Next, not an explicit seek -- so the raw target equals the pair's
+// left member, 3, not its right member, 4) must still show the true
+// last page (4, "page 5" 1-based) as current on both progress bars, not
+// 3 -- since this is also the moment the comic gets marked read.
+func TestView_TwoPageCoverMode_ForwardNavToFinalPair_ShowsTrueLastPageAsCurrent(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(5), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithPages(win, worker, engine, testPage(), PageDisplayTwoPageCover, nil)
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending) // opening: page 0 alone (cover)
+
+	v.nextPage() // -> spread (1,2)
+	drainOne(t, pending)
+	if engine.current != 1 {
+		t.Fatalf("setup: engine.current = %d after 1st nextPage(), want 1", engine.current)
+	}
+
+	v.nextPage() // -> spread (3,4), the final full pair
+	drainOne(t, pending)
+
+	if engine.current != 4 {
+		t.Errorf("engine.current = %d after reaching the final pair via ordinary forward navigation, want 4 (the true last page, not 3)", engine.current)
+	}
+	if !engine.markReadCalled {
+		t.Error("markReadCalled = false after reaching the final pair, want true")
+	}
+	if v.progressBar.currentLabel.Text != "5" {
+		t.Errorf("progressBar.currentLabel.Text = %q, want %q (1-based true last page)", v.progressBar.currentLabel.Text, "5")
+	}
+	if v.progressRing.fraction != 1.0 {
+		t.Errorf("progressRing.fraction = %v, want 1.0 (fully read)", v.progressRing.fraction)
 	}
 }
 
@@ -1500,8 +1620,13 @@ func TestView_SetPageDisplayMode_ReflowsCurrentDisplayImmediately(t *testing.T) 
 	v.setPageDisplayMode(PageDisplayTwoPage)
 	drainOne(t, pending)
 
-	if engine.current != 0 {
-		t.Errorf("engine.current = %d after switching to two-page mode from page 1, want 0 (left page of spread (0,1))", engine.current)
+	// Reflowing to spread (0,1) targets page 1 (where the reader already
+	// was) -- per desiredCurrentPage, that target sticks rather than
+	// being coerced down to the spread's left page, so the progress
+	// indicator doesn't jump backward just from switching display modes
+	// in place.
+	if engine.current != 1 {
+		t.Errorf("engine.current = %d after switching to two-page mode from page 1, want 1 (stays where the reader was)", engine.current)
 	}
 	if !v.pageImageRight.Visible() {
 		t.Error("pageImageRight.Visible() = false after switching to two-page mode, want true (spread (0,1) has a right page)")
@@ -1680,7 +1805,7 @@ func TestView_ProgressRing_StaysVisibleAcrossShowAndHideBars(t *testing.T) {
 }
 
 // TestView_ScrollDown_TurnsToNextPage covers the mouse-wheel-to-page-
-// turn feature: negative deltaY means the user scrolled down which 
+// turn feature: negative deltaY means the user scrolled down which
 // per design advances forward.
 func TestView_ScrollDown_TurnsToNextPage(t *testing.T) {
 	_ = test.NewApp()
@@ -1832,5 +1957,51 @@ func TestView_ScrollAgain_AfterCooldown_IsProcessed(t *testing.T) {
 
 	if engine.current != 2 {
 		t.Errorf("engine.current = %d, want 2 (a scroll after the cooldown elapsed should turn another page)", engine.current)
+	}
+}
+
+// TestView_TwoPageCoverMode_AutoDetect_NavigateBackToStart_CoverStaysAlone
+// is the end-to-end regression test for the resolveFrom bug: in
+// two-page-cover mode with auto-detect on, paging forward past the
+// first few spreads and then all the way back with Prev must land back
+// on the cover page (index 0) shown alone -- not paired with page 1 --
+// exactly reproducing the "go past the first few pages, arrow back to
+// the beginning" scenario that surfaced the bug.
+func TestView_TwoPageCoverMode_AutoDetect_NavigateBackToStart_CoverStaysAlone(t *testing.T) {
+	_ = test.NewApp()
+	pages := []image.Image{
+		testTallPage(), testTallPage(), testTallPage(),
+		testTallPage(), testTallPage(), testTallPage(), testTallPage(),
+	}
+	engine := &fakeEngine{pages: pages, current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithAutoDetect(win, worker, engine, pages[0], PageDisplayTwoPageCover, true)
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending) // opening: page 0 alone (cover)
+
+	v.nextPage() // -> spread (1,2)
+	drainOne(t, pending)
+	v.nextPage() // -> spread (3,4)
+	drainOne(t, pending)
+	if v.curSpread.left != 3 || v.curSpread.right != 4 || !v.curSpread.hasRight {
+		t.Fatalf("setup: curSpread = %+v after 2 nextPage() calls, want left=3 right=4 hasRight=true", v.curSpread)
+	}
+
+	v.prevPage() // -> back to spread (1,2)
+	drainOne(t, pending)
+	v.prevPage() // -> back to the cover, alone
+	drainOne(t, pending)
+
+	if v.curSpread.left != 0 || v.curSpread.hasRight {
+		t.Errorf("curSpread = %+v after navigating back to the start, want left=0 hasRight=false (the cover, alone)", v.curSpread)
+	}
+	if v.pageImageRight.Visible() {
+		t.Error("pageImageRight.Visible() = true after navigating back to the cover, want false")
+	}
+	if engine.current != 0 {
+		t.Errorf("engine.current = %d, want 0", engine.current)
 	}
 }

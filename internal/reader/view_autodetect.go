@@ -1,9 +1,11 @@
-// Auto-detect-path navigation: turnToSpreadAuto (arbitrary jumps),
-// nextPageAuto/prevPageAuto (sequential stepping via the anchor stack),
-// and the shared MarkRead fallback -- see view.go's turnToSpread/
-// nextPage/prevPage for the gate that routes here only once mode is
-// known to be two-page and autoDetectSpreads is on, and spread.go for
-// the pure resolveArbitrary/resolveFrom functions this all builds on.
+// Auto-detect-path navigation: turnToSpreadAuto (arbitrary jumps) and
+// nextPageAuto/prevPageAuto (sequential stepping via the anchor stack)
+// -- see view.go's turnToSpread/nextPage/prevPage for the gate that
+// routes here only once mode is known to be two-page and
+// autoDetectSpreads is on, view.go's syncCurrentPageForSpread for the
+// shared current-page-correction/auto-mark-read logic both this file
+// and the plain path use, and spread.go for the pure
+// resolveArbitrary/resolveFrom functions this all builds on.
 // See docs/superpowers/specs/2026-08-07-reader-auto-detect-double-page-spreads-design.md
 // for the full design, including why nextPage/prevPage can't just
 // recompute from v.state.CurrentPage() via spreadFor the way the plain
@@ -34,7 +36,7 @@ func (v *View) turnToSpreadAuto(target int) {
 		if err != nil {
 			return nil, err
 		}
-		if err := v.markReadFallback(res, total); err != nil {
+		if err := v.syncCurrentPageForSpread(target, res.left, res.right, res.hasRight, total); err != nil {
 			return nil, err
 		}
 		return res, nil
@@ -116,11 +118,11 @@ func (v *View) resolveFromAndShow(anchor int, push bool) {
 	v.busy = true
 	total := v.state.PageCount()
 	v.worker.Submit(func() (any, error) {
-		res, err := resolveFrom(total, anchor, v.state.SetCurrentPage, v.state.PeekPage)
+		res, err := resolveFrom(v.pageMode, total, anchor, v.state.SetCurrentPage, v.state.PeekPage)
 		if err != nil {
 			return nil, err
 		}
-		if err := v.markReadFallback(res, total); err != nil {
+		if err := v.syncCurrentPageForSpread(anchor, res.left, res.right, res.hasRight, total); err != nil {
 			return nil, err
 		}
 		return res, nil
@@ -139,23 +141,4 @@ func (v *View) resolveFromAndShow(anchor int, push bool) {
 			v.showSpread(res.leftImg, res.rightImg, res.hasRight, res.showMore)
 		})
 	})
-}
-
-// markReadFallback is the auto-mark-read fallback the auto-detect path
-// needs, mirroring turnToSpreadPlain's own inline version (view.go):
-// SetCurrentPage only auto-marks read when the page it's given IS the
-// comic's last page, so a full pair's lower index (always < total-1)
-// can't trigger it on its own. Applies whenever the wide-check concludes
-// "neither page is wide, normal pair" and that pair happens to be the
-// book's final one -- not just an "overridden spread" concern, since
-// those are already covered by each deferred page's own future
-// SetCurrentPage call. Deliberately a separate copy of
-// turnToSpreadPlain's check rather than a shared helper across both
-// paths -- keeping the plain path's existing code completely untouched
-// was a deliberate call-site-gating decision (see the design doc).
-func (v *View) markReadFallback(res spreadResolution, total int) error {
-	if res.hasRight && res.right == total-1 {
-		return v.state.MarkRead()
-	}
-	return nil
 }

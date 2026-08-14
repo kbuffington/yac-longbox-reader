@@ -209,7 +209,7 @@ func TestResolveFrom_TreatsAnchorAsFreshLeft_NoParityMath(t *testing.T) {
 	// math (floor(3/2)*2=2) -- resolveFrom must NOT do that; it treats 3
 	// as a fresh left boundary and pairs it with 4 instead.
 	f := &fetchTracker{pages: map[int]image.Image{3: tallTestImage(), 4: tallTestImage()}}
-	res, err := resolveFrom(6, 3, f.fetch, f.fetch)
+	res, err := resolveFrom(PageDisplayTwoPage, 6, 3, f.fetch, f.fetch)
 	if err != nil {
 		t.Fatalf("resolveFrom() error = %v", err)
 	}
@@ -218,9 +218,50 @@ func TestResolveFrom_TreatsAnchorAsFreshLeft_NoParityMath(t *testing.T) {
 	}
 }
 
+// TestResolveFrom_TwoPageCoverMode_AnchorZero_AlwaysAlone is the
+// regression test for a real bug: navigating backward all the way to
+// the book's start (prevPageAuto popping the anchor stack back down to
+// anchor=0) calls resolveFrom directly, bypassing resolveArbitrary's own
+// spreadFor pre-check -- which is where PageDisplayTwoPageCover's "page
+// 0 is always the cover, shown alone" rule actually lives. Without this
+// mode-awareness, resolveFrom paired page 0 with page 1 whenever
+// backward navigation landed there, showing "1-2" instead of "1" alone.
+// Page 1 must never even be fetched/peeked, matching spreadFor's own
+// unconditional (0, 0, false) for index 0 in this mode.
+func TestResolveFrom_TwoPageCoverMode_AnchorZero_AlwaysAlone(t *testing.T) {
+	f := &fetchTracker{pages: map[int]image.Image{0: tallTestImage(), 1: tallTestImage()}}
+	res, err := resolveFrom(PageDisplayTwoPageCover, 6, 0, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveFrom() error = %v", err)
+	}
+	if res.left != 0 || res.hasRight || res.showMore {
+		t.Errorf("resolveFrom() = %+v, want left=0 hasRight=false showMore=false (the cover, alone)", res)
+	}
+	for _, c := range f.calls {
+		if c == 1 {
+			t.Error("page 1 was fetched/peeked, want it never even considered -- page 0 is unconditionally alone in cover mode")
+		}
+	}
+}
+
+// TestResolveFrom_TwoPageMode_AnchorZero_PairsNormally confirms the new
+// mode-awareness is narrowly scoped to PageDisplayTwoPageCover's
+// specific rule -- plain PageDisplayTwoPage has no such restriction, so
+// anchor=0 pairs with page 1 exactly as before.
+func TestResolveFrom_TwoPageMode_AnchorZero_PairsNormally(t *testing.T) {
+	f := &fetchTracker{pages: map[int]image.Image{0: tallTestImage(), 1: tallTestImage()}}
+	res, err := resolveFrom(PageDisplayTwoPage, 6, 0, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveFrom() error = %v", err)
+	}
+	if res.left != 0 || res.right != 1 || !res.hasRight {
+		t.Errorf("resolveFrom() = %+v, want left=0 right=1 hasRight=true", res)
+	}
+}
+
 func TestResolveFrom_AnchorPlusOneOutOfBounds_DanglesAlone(t *testing.T) {
 	f := &fetchTracker{pages: map[int]image.Image{5: tallTestImage()}}
-	res, err := resolveFrom(6, 5, f.fetch, f.fetch)
+	res, err := resolveFrom(PageDisplayTwoPage, 6, 5, f.fetch, f.fetch)
 	if err != nil {
 		t.Fatalf("resolveFrom() error = %v", err)
 	}
@@ -231,7 +272,7 @@ func TestResolveFrom_AnchorPlusOneOutOfBounds_DanglesAlone(t *testing.T) {
 
 func TestResolveFrom_AnchorWide_ShownAlone_RightNeverFetched(t *testing.T) {
 	f := &fetchTracker{pages: map[int]image.Image{2: wideTestImage(), 3: tallTestImage()}}
-	res, err := resolveFrom(6, 2, f.fetch, f.fetch)
+	res, err := resolveFrom(PageDisplayTwoPage, 6, 2, f.fetch, f.fetch)
 	if err != nil {
 		t.Fatalf("resolveFrom() error = %v", err)
 	}
@@ -268,7 +309,7 @@ func TestResolveArbitraryThenResolveFrom_WorkedExample(t *testing.T) {
 		t.Fatalf("resolveArbitrary(0) = %+v, want left=0 right=1 hasRight=true", res)
 	}
 
-	res, err = resolveFrom(total, 2, f.fetch, f.fetch)
+	res, err = resolveFrom(PageDisplayTwoPage, total, 2, f.fetch, f.fetch)
 	if err != nil {
 		t.Fatalf("resolveFrom(2) error = %v", err)
 	}
@@ -276,7 +317,7 @@ func TestResolveArbitraryThenResolveFrom_WorkedExample(t *testing.T) {
 		t.Fatalf("resolveFrom(2) = %+v, want left=2 right=3 hasRight=false showMore=true", res)
 	}
 
-	res, err = resolveFrom(total, 3, f.fetch, f.fetch)
+	res, err = resolveFrom(PageDisplayTwoPage, total, 3, f.fetch, f.fetch)
 	if err != nil {
 		t.Fatalf("resolveFrom(3) error = %v", err)
 	}
@@ -284,7 +325,7 @@ func TestResolveArbitraryThenResolveFrom_WorkedExample(t *testing.T) {
 		t.Fatalf("resolveFrom(3) = %+v, want left=3 hasRight=false showMore=false", res)
 	}
 
-	res, err = resolveFrom(total, 4, f.fetch, f.fetch)
+	res, err = resolveFrom(PageDisplayTwoPage, total, 4, f.fetch, f.fetch)
 	if err != nil {
 		t.Fatalf("resolveFrom(4) error = %v", err)
 	}
@@ -306,7 +347,7 @@ func TestResolveFrom_ConsecutiveWidePages_EachShownAloneInTurn(t *testing.T) {
 	}}
 	const total = 5
 
-	res, err := resolveFrom(total, 2, f.fetch, f.fetch)
+	res, err := resolveFrom(PageDisplayTwoPage, total, 2, f.fetch, f.fetch)
 	if err != nil {
 		t.Fatalf("resolveFrom(2) error = %v", err)
 	}
@@ -314,7 +355,7 @@ func TestResolveFrom_ConsecutiveWidePages_EachShownAloneInTurn(t *testing.T) {
 		t.Fatalf("resolveFrom(2) = %+v, want left=2 hasRight=false showMore=false (wide, shown alone)", res)
 	}
 
-	res, err = resolveFrom(total, 3, f.fetch, f.fetch)
+	res, err = resolveFrom(PageDisplayTwoPage, total, 3, f.fetch, f.fetch)
 	if err != nil {
 		t.Fatalf("resolveFrom(3) error = %v", err)
 	}
@@ -322,11 +363,68 @@ func TestResolveFrom_ConsecutiveWidePages_EachShownAloneInTurn(t *testing.T) {
 		t.Fatalf("resolveFrom(3) = %+v, want left=3 hasRight=false showMore=false (also wide, also shown alone)", res)
 	}
 
-	res, err = resolveFrom(total, 4, f.fetch, f.fetch)
+	res, err = resolveFrom(PageDisplayTwoPage, total, 4, f.fetch, f.fetch)
 	if err != nil {
 		t.Fatalf("resolveFrom(4) error = %v", err)
 	}
 	if res.left != 4 || res.hasRight || res.showMore {
 		t.Fatalf("resolveFrom(4) = %+v, want left=4 hasRight=false showMore=false (dangling last page, not wide)", res)
+	}
+}
+
+// TestDesiredCurrentPage_TargetEqualsLeft_OrdinaryForwardStep covers the
+// common case (forward navigation always derives a target that equals
+// the newly-resolved spread's own left): no correction needed, matching
+// today's existing "persist left" behavior exactly.
+func TestDesiredCurrentPage_TargetEqualsLeft_OrdinaryForwardStep(t *testing.T) {
+	got := desiredCurrentPage(20, 21, true, 24)
+	if got != 20 {
+		t.Errorf("desiredCurrentPage(target=20, right=21, hasRight=true, total=24) = %d, want 20", got)
+	}
+}
+
+// TestDesiredCurrentPage_TargetEqualsRight_SeekSticks is the bug this
+// function fixes: seeking directly to a pair's odd/right member (e.g.
+// clicking the progress bar for page 5, 1-based, in two-page-cover mode
+// -- 0-based target=4, pair (3,4)) must keep that page as current, not
+// silently fall back to the pair's left member.
+func TestDesiredCurrentPage_TargetEqualsRight_SeekSticks(t *testing.T) {
+	got := desiredCurrentPage(4, 4, true, 24)
+	if got != 4 {
+		t.Errorf("desiredCurrentPage(target=4, right=4, hasRight=true, total=24) = %d, want 4 (the seek target)", got)
+	}
+}
+
+// TestDesiredCurrentPage_FinalPair_OverridesLeftTarget covers the other
+// stated requirement: arriving at the spread containing the book's true
+// last page via ordinary forward navigation (target==left, e.g. 21 for
+// a 23-page book's final pair (21,22)) must still show the true last
+// page (22) as current, not 21 -- this is also the moment the comic
+// gets marked read, so both progress bars must reflect "fully read".
+func TestDesiredCurrentPage_FinalPair_OverridesLeftTarget(t *testing.T) {
+	got := desiredCurrentPage(21, 22, true, 23)
+	if got != 22 {
+		t.Errorf("desiredCurrentPage(target=21, right=22, hasRight=true, total=23) = %d, want 22 (the true last page overrides target)", got)
+	}
+}
+
+// TestDesiredCurrentPage_FinalPair_TargetAlreadyRight confirms the
+// override and the seek-sticks rule agree when a seek already landed
+// exactly on the last page (e.g. the End key, which targets total-1
+// directly).
+func TestDesiredCurrentPage_FinalPair_TargetAlreadyRight(t *testing.T) {
+	got := desiredCurrentPage(22, 22, true, 23)
+	if got != 22 {
+		t.Errorf("desiredCurrentPage(target=22, right=22, hasRight=true, total=23) = %d, want 22", got)
+	}
+}
+
+// TestDesiredCurrentPage_DanglingSingle_NoOverride covers a dangling
+// last page shown alone (hasRight=false): the override condition
+// requires hasRight, so this just returns target (==left) unchanged.
+func TestDesiredCurrentPage_DanglingSingle_NoOverride(t *testing.T) {
+	got := desiredCurrentPage(23, 0, false, 24)
+	if got != 23 {
+		t.Errorf("desiredCurrentPage(target=23, right=0, hasRight=false, total=24) = %d, want 23", got)
 	}
 }
