@@ -79,6 +79,7 @@ func (a *application) openLibrary(dir, name string) {
 	}
 	a.libraryView = library.New(a.win, a.worker, a.state, a.openSettings, a.onOpenComic, a.cfg.LastFolderPath, a.onFolderChanged, a.cfg.HideDuplicateSeriesNames, a.cfg.HideFileExtensions, a.cfg.LibraryBlackBackground, a.toggleFullScreen)
 	a.win.SetContent(a.libraryView.CanvasObject())
+	applyTitleBarDarkMode(a.cfg.LibraryBlackBackground)
 }
 
 // renameLibrary updates just the active library's friendly name, without
@@ -124,6 +125,7 @@ func (a *application) openSettings() {
 				a.libraryView.SetHideFileExtensions(hideFileExtensions)
 				a.libraryView.SetBlackBackground(blackBackground)
 			}
+			applyTitleBarDarkMode(a.cfg.LibraryBlackBackground)
 		},
 		func() {
 			if !hasExisting {
@@ -151,6 +153,7 @@ func (a *application) onOpenComic(c yacreader.Comic) {
 			view := reader.New(a.win, a.worker, a.state, issueDisplayName(c), a.state.CoverPath(c.Hash), result.(image.Image), a.backToLibrary, a.cfg.ReaderBackgroundBlack, a.onReaderBackgroundColorChanged, reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode), a.onReaderPageDisplayModeChanged, a.cfg.ReaderSpreadAutoDetect, a.onReaderSpreadAutoDetectChanged, a.cfg.ReaderDetectBorders, a.onReaderDetectBordersChanged, a.cfg.ReaderBorderDetectionSensitive, a.onReaderBorderSensitivityChanged, a.cfg.ReaderShowProgressRing, a.onReaderShowProgressRingChanged, a.toggleFullScreen)
 			a.win.SetContent(view.CanvasObject())
 			a.win.SetTitle(windowTitleForComic(c))
+			applyTitleBarDarkMode(a.cfg.ReaderBackgroundBlack)
 		})
 	})
 }
@@ -269,6 +272,7 @@ func (a *application) backToLibrary() {
 	a.libraryView.Refresh()
 	a.win.SetContent(a.libraryView.CanvasObject())
 	a.win.SetTitle(appTitle)
+	applyTitleBarDarkMode(a.cfg.LibraryBlackBackground)
 }
 
 // toggleFullScreen is the Reader and Library views' shared F-key handler
@@ -417,7 +421,11 @@ func main() {
 		a.openSettings()
 	}
 
-	applyTitleBarDarkMode(a.cfg.ReaderBackgroundBlack)
+	// Redundant with openLibrary's own call for the already-configured
+	// branch above (harmless -- same value, applied twice); it's the
+	// only titlebar call at all for the brand new install branch, which
+	// never reaches openLibrary.
+	applyTitleBarDarkMode(a.cfg.LibraryBlackBackground)
 
 	fyneApp.Run()
 }
@@ -453,8 +461,12 @@ func restoreMaximized() {
 }
 
 // applyTitleBarDarkMode sets the OS window's title bar to dark or light
-// chrome, tied to the Reading Settings background-color preference --
-// black page background means dark title bar, white means light.
+// chrome -- black background means dark title bar, white means light.
+// Tied to whichever view is currently showing's own background-color
+// preference (LibraryBlackBackground or ReaderBackgroundBlack), not a
+// single global setting -- every call site that switches which view is
+// showing, or changes that view's own background color live, is
+// responsible for calling this with the right one.
 func applyTitleBarDarkMode(dark bool) {
 	if handle, ok := waitForOwnWindow(); ok {
 		setTitleBarDarkMode(handle, dark)
