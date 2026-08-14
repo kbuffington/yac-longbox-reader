@@ -16,9 +16,13 @@ has already done the recursive "look deeper" resolution itself at scan time, so 
 its own recursive descent — same precedent as trusting `folder.path` (see CLAUDE.md's `FolderPath` note).
 
 `yacreader.Folder` (`engine/yacreader/query.go`) gains a `FirstChildHash string` field; `FolderTree()`'s
-`SELECT` gains the column. `schema.go`'s trimmed `CREATE TABLE folder` and the raw-SQL test fixtures in
-`query_test.go`/`state_test.go` gain the column too, so tests can populate it. `Node` (`internal/library/tree.go`)
-gets it for free via its embedded `Folder` — no new field there.
+`SELECT` gains the column. `schema.go`'s trimmed `CREATE TABLE folder` gains the column too — this alone
+covers `engine/yacreader/query_test.go`'s fixture, since it executes `schemaSQL` directly. Separately,
+`internal/enginestate/state_test.go` has its **own** independently duplicated raw-SQL `CREATE TABLE
+folder` (its `newTestLibrary` helper's own doc comment explains why: `schemaSQL` is unexported, so this
+package can't reuse it) — that copy needs the column added by hand too, or `TestFolderTree_AndComicsInFolder`
+breaks once `FolderTree()` starts selecting a column its fixture table doesn't have. `Node`
+(`internal/library/tree.go`) gets `FirstChildHash` for free via its embedded `Folder` — no new field there.
 
 ## Visual design (`internal/library/tile.go`)
 
@@ -32,6 +36,12 @@ appears along the top and left edges:
 | cover (front) | `folderStackDepthOuter` (10px) | 0 (flush) |
 | middle layer | `folderStackDepthInner` (5px) | 0 (flush) |
 | back layer | 0 (flush) | 0 (flush) — fills the whole 160×230 image box |
+
+The cover's own rendered image is therefore not the full 160×230 box on a folder tile — it's inset by
+`folderStackDepthOuter` (10px) on its top and left edges to make room for the two layers behind it,
+unlike a comic tile's cover, which fills the whole box. This is a real, visible change to how a folder's
+art is framed (slightly smaller and shifted toward the bottom-right), not just an additive decoration on
+top of an unchanged full-size cover.
 
 Both stack layers are a fixed neutral color (not theme-driven, not sampled from the cover) — a muted
 warm fill with a slightly darker stroke for edge definition, e.g. `#cbbfa8` fill / `#9c8f78` stroke as a
@@ -77,6 +87,10 @@ tile's current state already matches (same guard shape as `setSelected`).
 
 - **`engine/yacreader/query_test.go`**: `TestFolderTree` asserts `FirstChildHash` is scanned correctly,
   including a folder with an empty/NULL value (root).
+- **`internal/enginestate/state_test.go`**: its own independently duplicated raw-SQL `CREATE TABLE
+  folder` fixture (see Data source above) needs the `firstChildHash` column added, or
+  `TestFolderTree_AndComicsInFolder` breaks — `FolderTree()` will select a column the fixture table
+  doesn't have.
 - **`internal/library/view_test.go`**: `updateItem` shows the folder's cover (via `state.CoverPath`) and
   the stack layers when `FirstChildHash` is set; falls back to the plain folder icon with no stack layers
   when it's empty; a comic item hides the stack layers on a tile a previous grid position left showing
