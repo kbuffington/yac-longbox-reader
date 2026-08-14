@@ -24,24 +24,38 @@ package can't reuse it) — that copy needs the column added by hand too, or `Te
 breaks once `FolderTree()` starts selecting a column its fixture table doesn't have. `Node`
 (`internal/library/tree.go`) gets `FirstChildHash` for free via its embedded `Folder` — no new field there.
 
+**NULL handling:** confirmed empirically (queried `typeof(firstChildHash)` directly) across three real
+libraries — the root folder's `firstChildHash` is genuinely SQL `NULL`, not an empty string, in every
+case. `FolderTree()`'s row-scan must account for this the same way it already does for `Comic.Title`/
+`Comic.Path` elsewhere in this file: scan into a local `sql.NullString`, then assign `.String` into
+`Folder.FirstChildHash` (which stays a plain Go `string`, defaulting to `""` when the column is NULL) —
+*not* a direct `Scan(&f.FirstChildHash)` against the plain string field, which errors on a NULL row
+("converting NULL to string is unsupported") and would break `FolderTree()` for every real library, since
+every library has exactly one such row (the root).
+
 ## Visual design (`internal/library/tile.go`)
 
 The cover sits flush at the tile's bottom-right corner; two layers behind it recede and peek out toward
-the top-left corner, each inset from the top-left by more than the layer in front of it, all three
-sharing the same bottom/right edge (flush, no inset) — so the "staircase" of two visible bands only
-appears along the top and left edges:
+the top-left corner, each layer extending *further* toward the top-left — i.e. with a *smaller* top/left
+inset — than the layer in front of it, all three sharing the same bottom/right edge (flush, no inset) —
+so the "staircase" of two visible bands only appears along the top and left edges:
 
 | Layer | top/left inset | right/bottom inset |
 |---|---|---|
-| cover (front) | `folderStackDepthOuter` (10px) | 0 (flush) |
-| middle layer | `folderStackDepthInner` (5px) | 0 (flush) |
+| cover (front) | `folderCoverInset` (10px) | 0 (flush) |
+| middle layer | `folderStackMidInset` (5px) | 0 (flush) |
 | back layer | 0 (flush) | 0 (flush) — fills the whole 160×230 image box |
 
+(Named for which layer each constant applies to, not by a relative "outer/inner depth," to avoid the
+inset values reading backwards from what's intuitive.)
+
 The cover's own rendered image is therefore not the full 160×230 box on a folder tile — it's inset by
-`folderStackDepthOuter` (10px) on its top and left edges to make room for the two layers behind it,
-unlike a comic tile's cover, which fills the whole box. This is a real, visible change to how a folder's
-art is framed (slightly smaller and shifted toward the bottom-right), not just an additive decoration on
-top of an unchanged full-size cover.
+`folderCoverInset` (10px) on its top and left edges to make room for the two layers behind it, unlike a
+comic tile's cover, which fills the whole box. This is a real, visible change to how a folder's art is
+framed (slightly smaller and shifted toward the bottom-right), not just an additive decoration on top of
+an unchanged full-size cover — whatever mechanism ends up toggling the stack layers' visibility (see
+`setFolderStack` below) must also resize/reposition the cover image itself between these two states, not
+just show/hide the two rectangles.
 
 Both stack layers are a fixed neutral color (not theme-driven, not sampled from the cover) — a muted
 warm fill with a slightly darker stroke for edge definition, e.g. `#cbbfa8` fill / `#9c8f78` stroke as a
@@ -86,7 +100,8 @@ tile's current state already matches (same guard shape as `setSelected`).
 ## Testing
 
 - **`engine/yacreader/query_test.go`**: `TestFolderTree` asserts `FirstChildHash` is scanned correctly,
-  including a folder with an empty/NULL value (root).
+  including a folder whose `firstChildHash` column is SQL `NULL` (root, confirmed against real
+  libraries — see Data source above), which must scan to `Folder.FirstChildHash == ""` without error.
 - **`internal/enginestate/state_test.go`**: its own independently duplicated raw-SQL `CREATE TABLE
   folder` fixture (see Data source above) needs the `firstChildHash` column added, or
   `TestFolderTree_AndComicsInFolder` breaks — `FolderTree()` will select a column the fixture table
