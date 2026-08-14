@@ -1,0 +1,192 @@
+package reader
+
+import (
+	"math"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/container"
+)
+
+var pathDAttrRe = regexp.MustCompile(`d="([^"]+)"`)
+
+// extractPathEndpoint parses ringSVG's generated <path d="M.. L.. L..">
+// and returns its final (x, y) point -- the arc's current "leading
+// edge" -- so tests can assert on the actual on-screen direction the
+// ring fills in, not just numbers that happen to scale with fraction.
+// This is deliberately stricter than checking stroke-dasharray/
+// stroke-dashoffset math in isolation: a previous version of this
+// widget used a <circle> with dasharray/dashoffset, which looked
+// correct in a browser preview but filled backwards once actually
+// rasterized by Fyne's SVG renderer (github.com/fyne-io/oksvg traces
+// <circle>'s implicit path counterclockwise from 3 o'clock -- the
+// opposite winding direction browsers use for that same CSS trick).
+// Asserting on real endpoint coordinates catches that class of bug;
+// asserting on dashoffset's arithmetic alone did not.
+func extractPathEndpoint(t *testing.T, svg string) (x, y float64) {
+	t.Helper()
+	m := pathDAttrRe.FindStringSubmatch(svg)
+	if m == nil {
+		t.Fatalf("no path d attribute found in %q", svg)
+	}
+	stripped := strings.NewReplacer("M", " ", "L", " ").Replace(m[1])
+	fields := strings.Fields(stripped)
+	if len(fields) < 2 {
+		t.Fatalf("path d attribute has too few coordinates: %q", m[1])
+	}
+	x, err := strconv.ParseFloat(fields[len(fields)-2], 64)
+	if err != nil {
+		t.Fatalf("parse x %q: %v", fields[len(fields)-2], err)
+	}
+	y, err = strconv.ParseFloat(fields[len(fields)-1], 64)
+	if err != nil {
+		t.Fatalf("parse y %q: %v", fields[len(fields)-1], err)
+	}
+	return x, y
+}
+
+const ringCenter = float64(progressRingDiameter) / 2
+
+func TestRingSVG_QuarterFraction_EndpointNear3OClock(t *testing.T) {
+	svg := string(ringSVG(0.25, "white"))
+
+	x, y := extractPathEndpoint(t, svg)
+	wantX, wantY := ringCenter+float64(progressRingRadius), ringCenter
+	if math.Abs(x-wantX) > 0.5 || math.Abs(y-wantY) > 0.5 {
+		t.Errorf("endpoint = (%v, %v), want ~(%v, %v) (3 o'clock -- a quarter clockwise from 12)", x, y, wantX, wantY)
+	}
+}
+
+func TestRingSVG_HalfFraction_EndpointNear6OClock(t *testing.T) {
+	svg := string(ringSVG(0.5, "white"))
+
+	x, y := extractPathEndpoint(t, svg)
+	wantX, wantY := ringCenter, ringCenter+float64(progressRingRadius)
+	if math.Abs(x-wantX) > 0.5 || math.Abs(y-wantY) > 0.5 {
+		t.Errorf("endpoint = (%v, %v), want ~(%v, %v) (6 o'clock -- half clockwise from 12)", x, y, wantX, wantY)
+	}
+}
+
+func TestRingSVG_FullFraction_EndpointClosesNearStart(t *testing.T) {
+	svg := string(ringSVG(1.0, "white"))
+
+	x, y := extractPathEndpoint(t, svg)
+	wantX, wantY := ringCenter, ringCenter-float64(progressRingRadius) // 12 o'clock, same as the start point
+	if math.Abs(x-wantX) > 0.5 || math.Abs(y-wantY) > 0.5 {
+		t.Errorf("endpoint = (%v, %v), want ~(%v, %v) (closes back at 12 o'clock for a full ring)", x, y, wantX, wantY)
+	}
+}
+
+func TestRingSVG_ColorEmbeddedLiterally(t *testing.T) {
+	white := string(ringSVG(0.5, "white"))
+	black := string(ringSVG(0.5, "black"))
+
+	if !strings.Contains(white, `stroke="white"`) {
+		t.Errorf("ringSVG(_, \"white\") = %q, want it to contain stroke=\"white\"", white)
+	}
+	if !strings.Contains(black, `stroke="black"`) {
+		t.Errorf("ringSVG(_, \"black\") = %q, want it to contain stroke=\"black\"", black)
+	}
+}
+
+// imageSVG returns the SVG content currently backing r.image.Resource, as
+// a string, for tests to assert against.
+func imageSVG(t *testing.T, r *progressRing) string {
+	t.Helper()
+	if r.image.Resource == nil {
+		t.Fatal("progressRing.image.Resource is nil")
+	}
+	return string(r.image.Resource.Content())
+}
+
+func TestNewProgressRing_BlackBackground_UsesWhiteRing(t *testing.T) {
+	r := newProgressRing(false)
+
+	if !strings.Contains(imageSVG(t, r), `stroke="white"`) {
+		t.Errorf("newProgressRing(false) SVG = %q, want stroke=\"white\" (contrast against a black background)", imageSVG(t, r))
+	}
+}
+
+func TestNewProgressRing_WhiteBackground_UsesBlackRing(t *testing.T) {
+	r := newProgressRing(true)
+
+	if !strings.Contains(imageSVG(t, r), `stroke="black"`) {
+		t.Errorf("newProgressRing(true) SVG = %q, want stroke=\"black\" (contrast against a white background)", imageSVG(t, r))
+	}
+}
+
+func TestProgressRing_SetProgress_UpdatesImageResource(t *testing.T) {
+	r := newProgressRing(false)
+
+	r.SetProgress(0.5)
+
+	x, y := extractPathEndpoint(t, imageSVG(t, r))
+	wantX, wantY := ringCenter, ringCenter+float64(progressRingRadius) // 6 o'clock
+	if math.Abs(x-wantX) > 0.5 || math.Abs(y-wantY) > 0.5 {
+		t.Errorf("endpoint after SetProgress(0.5) = (%v, %v), want ~(%v, %v)", x, y, wantX, wantY)
+	}
+}
+
+// TestProgressRing_SetProgress_UsesUniqueResourceNamePerFraction guards
+// against a real bug: Fyne's SVG raster cache
+// (fyne.io/fyne/v2/internal/cache.GetSvg/SetSvg) keys purely by resource
+// Name() + pixel size, not content. Reusing the same static resource
+// name across every SetProgress call meant the *first* rendered frame
+// stayed cached and kept being served back verbatim -- the ring visually
+// never updated on ordinary page turns, only appearing to refresh after
+// something else (e.g. opening/closing a dialog) happened to force a
+// resize-driven cache miss. Each distinct (fraction, color) must get its
+// own resource name so a real Fyne canvas actually re-rasterizes it.
+func TestProgressRing_SetProgress_UsesUniqueResourceNamePerFraction(t *testing.T) {
+	r := newProgressRing(false)
+
+	r.SetProgress(0.25)
+	name1 := r.image.Resource.Name()
+
+	r.SetProgress(0.75)
+	name2 := r.image.Resource.Name()
+
+	if name1 == name2 {
+		t.Errorf("resource Name() unchanged (%q) across two different SetProgress values, want distinct names so Fyne's svg cache re-rasterizes", name1)
+	}
+}
+
+func TestProgressRing_SetPageBackgroundWhite_TogglesRingColor(t *testing.T) {
+	r := newProgressRing(false)
+
+	r.SetPageBackgroundWhite(true)
+
+	if !strings.Contains(imageSVG(t, r), `stroke="black"`) {
+		t.Errorf("SVG after SetPageBackgroundWhite(true) = %q, want stroke=\"black\"", imageSVG(t, r))
+	}
+}
+
+func TestProgressRing_MinSize_Is60x60(t *testing.T) {
+	r := newProgressRing(false)
+
+	got := r.MinSize()
+	want := fyne.NewSize(progressRingDiameter, progressRingDiameter)
+	if got != want {
+		t.Errorf("MinSize() = %v, want %v", got, want)
+	}
+}
+
+// TestBottomRightLayout_PositionsObjectAtInsetFromCorner covers the
+// custom layout that pins progressRing 50px from the bottom and right
+// edges of the reader window regardless of its size, per design.
+func TestBottomRightLayout_PositionsObjectAtInsetFromCorner(t *testing.T) {
+	r := newProgressRing(false)
+	c := container.New(bottomRightLayout{bottom: 50, right: 50}, r)
+
+	c.Resize(fyne.NewSize(800, 600))
+
+	wantX := float32(800) - 50 - progressRingDiameter
+	wantY := float32(600) - 50 - progressRingDiameter
+	got := r.Position()
+	if got.X != wantX || got.Y != wantY {
+		t.Errorf("Position() = %v, want (%v, %v)", got, wantX, wantY)
+	}
+}

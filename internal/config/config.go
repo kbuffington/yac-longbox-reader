@@ -86,7 +86,12 @@ type LibraryConfig struct {
 // Sensitive, a stricter color-tolerance/match-fraction preset that
 // requires much stronger evidence before cropping, trading some
 // under-cropping on ambiguous pages for much less risk of cropping into
-// real art.
+// real art. ReaderShowProgressRing is the Reading Settings "Show
+// circular progress bar" checkbox (see internal/reader's
+// progressring.go/readingsettings.go): an always-visible page-progress
+// ring in the bottom-right corner of the Reader screen.
+// Seeded true for brand-new installs (see cmd/longbox-reader/main.go's
+// new-install branch).
 type Config struct {
 	Libraries                      []LibraryConfig `json:"libraries"`
 	WindowWidth                    int             `json:"windowWidth,omitempty"`
@@ -100,6 +105,7 @@ type Config struct {
 	ReaderSpreadAutoDetect         bool            `json:"readerSpreadAutoDetect,omitempty"`
 	ReaderDetectBorders            bool            `json:"readerDetectBorders,omitempty"`
 	ReaderBorderDetectionSensitive bool            `json:"readerBorderDetectionSensitive,omitempty"`
+	ReaderShowProgressRing         bool            `json:"readerShowProgressRing,omitempty"`
 }
 
 // Path returns this app's config file path in the OS user-config

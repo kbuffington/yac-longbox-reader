@@ -123,6 +123,9 @@ type View struct {
 	borderSensitive            bool
 	onBorderSensitivityChanged func(sensitive bool)
 
+	showProgressRing          bool
+	onShowProgressRingChanged func(show bool)
+
 	// onToggleFullScreen is typedKey's F/Escape fullscreen handler -- see
 	// main.go's application.toggleFullScreen doc comment for why this
 	// routes through the caller rather than calling win.SetFullScreen
@@ -133,6 +136,7 @@ type View struct {
 
 	topBar         *topBar
 	progressBar    *progressBar
+	progressRing   *progressRing
 	coverPanel     *coverPanel
 	backButton     *backButton
 	barsLayer      *fyne.Container
@@ -159,14 +163,14 @@ type View struct {
 // zero value is false/black); onBackgroundColorChanged is called with
 // the new value whenever the Reading Settings dialog's toggle changes
 // it, so the caller can persist it.
-func New(win fyne.Window, worker *engineworker.Worker, state Engine, title string, coverPath string, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), detectBorders bool, onDetectBordersChanged func(detect bool), borderSensitive bool, onBorderSensitivityChanged func(sensitive bool), onToggleFullScreen func()) *View {
-	return newView(win, worker, state, title, coverPath, firstPage, onBack, backgroundWhite, onBackgroundColorChanged, pageMode, onPageDisplayModeChanged, autoDetectSpreads, onSpreadAutoDetectChanged, detectBorders, onDetectBordersChanged, borderSensitive, onBorderSensitivityChanged, onToggleFullScreen, fyne.Do)
+func New(win fyne.Window, worker *engineworker.Worker, state Engine, title string, coverPath string, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), detectBorders bool, onDetectBordersChanged func(detect bool), borderSensitive bool, onBorderSensitivityChanged func(sensitive bool), showProgressRing bool, onShowProgressRingChanged func(show bool), onToggleFullScreen func()) *View {
+	return newView(win, worker, state, title, coverPath, firstPage, onBack, backgroundWhite, onBackgroundColorChanged, pageMode, onPageDisplayModeChanged, autoDetectSpreads, onSpreadAutoDetectChanged, detectBorders, onDetectBordersChanged, borderSensitive, onBorderSensitivityChanged, showProgressRing, onShowProgressRingChanged, onToggleFullScreen, fyne.Do)
 }
 
 // newView is New's real constructor, taking dispatch explicitly so tests
 // can install their channel-based dispatch -- same reasoning as
 // internal/library's newView.
-func newView(win fyne.Window, worker *engineworker.Worker, state Engine, title string, coverPath string, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), detectBorders bool, onDetectBordersChanged func(detect bool), borderSensitive bool, onBorderSensitivityChanged func(sensitive bool), onToggleFullScreen func(), dispatch func(func())) *View {
+func newView(win fyne.Window, worker *engineworker.Worker, state Engine, title string, coverPath string, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), detectBorders bool, onDetectBordersChanged func(detect bool), borderSensitive bool, onBorderSensitivityChanged func(sensitive bool), showProgressRing bool, onShowProgressRingChanged func(show bool), onToggleFullScreen func(), dispatch func(func())) *View {
 	v := &View{
 		worker:                     worker,
 		state:                      state,
@@ -183,11 +187,19 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, title s
 		onDetectBordersChanged:     onDetectBordersChanged,
 		borderSensitive:            borderSensitive,
 		onBorderSensitivityChanged: onBorderSensitivityChanged,
+		showProgressRing:           showProgressRing,
+		onShowProgressRingChanged:  onShowProgressRingChanged,
 		onToggleFullScreen:         onToggleFullScreen,
 	}
 
 	v.topBar = newTopBar(v.pageMode, v.openReadingSettings, v.setPageDisplayMode)
 	v.progressBar = newProgressBar(state.PageCount(), v.seekPage)
+	v.progressRing = newProgressRing(backgroundWhite)
+	if showProgressRing {
+		v.progressRing.Show()
+	} else {
+		v.progressRing.Hide()
+	}
 	v.coverPanel = newCoverPanel(title, coverPath, win, v.dispatch)
 	v.backButton = newBackButton(backgroundWhite, v.back)
 
@@ -215,7 +227,14 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, title s
 		container.New(layout.NewCustomPaddedLayout(progressBarPadding, progressBarPadding, progressBarPadding, progressBarPadding), container.NewHBox(v.backButton)),
 		nil, nil, nil,
 	)
-	v.container = container.NewStack(v.pageArea, v.barsLayer, backLayer)
+	// ringLayer positions progressRing in its own overlay, on top of
+	// barsLayer (so it stays crisp above the semi-transparent dismiss
+	// overlay when the menus are shown -- see pageArea's
+	// dismissOverlay/SetOverlayVisible) but not part of barsLayer itself,
+	// so it's unaffected by showBars/hideBars -- see this func's own
+	// setShowProgressRing method and design's "always visible" decision.
+	ringLayer := container.New(bottomRightLayout{bottom: progressRingBottomInset, right: progressRingRightInset}, v.progressRing)
+	v.container = container.NewStack(v.pageArea, v.barsLayer, ringLayer, backLayer)
 
 	win.Canvas().SetOnTypedKey(v.typedKey)
 
@@ -327,6 +346,7 @@ func (v *View) showSpread(left, right image.Image, hasRight, showMore bool) {
 	v.pageArea.ShowMoreIndicator(showMore)
 	v.pageArea.Refresh()
 	v.progressBar.SetCurrentPage(v.state.CurrentPage())
+	v.progressRing.SetProgress(float64(v.state.CurrentPage()+1) / float64(v.state.PageCount()))
 }
 
 // showBars shows both the top bar and the progress bar (plus the page
@@ -427,7 +447,7 @@ func (v *View) pageAreaTapped(zone tapZone) {
 // state and wired to apply changes immediately via
 // setBackgroundWhite/setSpreadAutoDetect/setDetectBorders/setBorderSensitivity.
 func (v *View) openReadingSettings() {
-	showReadingSettings(v.win, v.backgroundWhite, v.setBackgroundWhite, v.autoDetectSpreads, v.setSpreadAutoDetect, v.detectBorders, v.setDetectBorders, v.borderSensitive, v.setBorderSensitivity)
+	showReadingSettings(v.win, v.backgroundWhite, v.setBackgroundWhite, v.autoDetectSpreads, v.setSpreadAutoDetect, v.detectBorders, v.setDetectBorders, v.borderSensitive, v.setBorderSensitivity, v.showProgressRing, v.setShowProgressRing)
 }
 
 // setBackgroundWhite applies a Reading Settings background-color change
@@ -438,6 +458,7 @@ func (v *View) setBackgroundWhite(white bool) {
 	v.backgroundWhite = white
 	v.pageArea.SetBackgroundColor(backgroundColor(white))
 	v.backButton.SetPageBackgroundWhite(white)
+	v.progressRing.SetPageBackgroundWhite(white)
 	if v.onBackgroundColorChanged != nil {
 		v.onBackgroundColorChanged(white)
 	}
@@ -497,6 +518,24 @@ func (v *View) setBorderSensitivity(sensitive bool) {
 		v.onBorderSensitivityChanged(sensitive)
 	}
 	v.turnToSpread(v.state.CurrentPage())
+}
+
+// setShowProgressRing applies a Reading Settings "Show circular progress
+// bar" change immediately (shows/hides progressRing), then reports it to
+// the caller (persisted to config.json) via onShowProgressRingChanged --
+// no reflow needed, unlike setDetectBorders/setBorderSensitivity/
+// setSpreadAutoDetect: showing/hiding the ring doesn't change how any
+// page is rendered.
+func (v *View) setShowProgressRing(show bool) {
+	v.showProgressRing = show
+	if show {
+		v.progressRing.Show()
+	} else {
+		v.progressRing.Hide()
+	}
+	if v.onShowProgressRingChanged != nil {
+		v.onShowProgressRingChanged(show)
+	}
 }
 
 // turnToSpread fetches and displays the spread containing target (any

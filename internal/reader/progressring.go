@@ -1,0 +1,221 @@
+package reader
+
+import (
+	"fmt"
+	"math"
+	"strings"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/widget"
+)
+
+// progressRingDiameter is the ring's fixed outer size in both dimensions.
+const progressRingDiameter float32 = 50
+
+// progressRingThickness is the stroke width requested by design -- the
+// circle's drawn radius (progressRingRadius) is set so this stroke's
+// outer edge lands exactly on progressRingDiameter's boundary.
+const progressRingThickness float32 = 8
+
+// progressRingRadius is the circle's own radius: half the diameter,
+// pulled in by half the stroke width so the stroke's outer edge (not its
+// centerline) lands on progressRingDiameter's boundary.
+const progressRingRadius float32 = progressRingDiameter/2 - progressRingThickness/2
+
+// progressRingBottomInset/progressRingRightInset position the ring
+// relative to the window's bottom-right corner -- see bottomRightLayout.
+const progressRingBottomInset float32 = 50
+const progressRingRightInset float32 = 50
+
+// ringSegmentsPerFullCircle is the number of straight-line chords used
+// to approximate a full 360-degree ring; a partial ring uses
+// proportionally fewer, keeping chord length (and so visual smoothness)
+// roughly constant regardless of fraction. At this widget's 50px size,
+// 128 segments around the full circle is far finer than the eye can
+// resolve.
+const ringSegmentsPerFullCircle = 128
+
+// ringSVG builds the SVG document (as bytes, ready for
+// fyne.NewStaticResource) for a ring that is fraction full (0 <
+// fraction <= 1), stroked in ringColor ("white" or "black" -- embedded
+// literally, never a theme color).
+//
+// The arc is an explicit polyline of points this function computes
+// itself (clockwise from 12 o'clock). Fyne renders circles counter-clockwise
+// so we took this approach instead.
+//
+// stroke-linecap="round" (plus stroke-linejoin="round" for the segment
+// joints) gives a rounded leading edge and the round caps at both ends of a
+// near-zero-length path overlap into what reads as a small dot rather
+// than a discernible arc -- exactly the requested "start as a sliver"
+// behavior, with no special-casing needed. fraction=1 needs no
+// special-casing either: a full revolution's last point coincides
+// exactly with its first, so the path reads as a closed ring with no
+// visible gap.
+func ringSVG(fraction float64, ringColor string) []byte {
+	center := float64(progressRingDiameter) / 2
+	radius := float64(progressRingRadius)
+
+	n := int(math.Ceil(fraction * ringSegmentsPerFullCircle))
+	if n < 1 {
+		n = 1
+	}
+
+	var d strings.Builder
+	for i := 0; i <= n; i++ {
+		theta := fraction * 2 * math.Pi * float64(i) / float64(n)
+		x := center + radius*math.Sin(theta)
+		y := center - radius*math.Cos(theta)
+		if i == 0 {
+			fmt.Fprintf(&d, "M%g %g", x, y)
+		} else {
+			fmt.Fprintf(&d, " L%g %g", x, y)
+		}
+	}
+
+	return []byte(fmt.Sprintf(
+		`<svg xmlns="http://www.w3.org/2000/svg" width="%g" height="%g" viewBox="0 0 %g %g">`+
+			`<path d="%s" fill="none" stroke="%s" stroke-width="%g" `+
+			`stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+		progressRingDiameter, progressRingDiameter, progressRingDiameter, progressRingDiameter,
+		d.String(), ringColor, progressRingThickness,
+	))
+}
+
+// progressRing is the Reader's always-visible page-progress indicator: a
+// partial ring that fills clockwise from 12 o'clock as the reader
+// advances through the comic (see View.showSpread's SetProgress call).
+// Rendered as an SVG-backed canvas.Image -- the same SVG rasterization
+// path theme.NavigateBackIcon() already goes through elsewhere in this
+// package (see backbutton.go's backArrowIcons).
+type progressRing struct {
+	widget.BaseWidget
+	image *canvas.Image
+
+	fraction float64 // 0 < fraction <= 1; see SetProgress
+
+	// pageWhite mirrors View.backgroundWhite verbatim; the ring's actual
+	// drawn color is derived as its opposite (backgroundColor(!pageWhite)
+	// in spirit -- here, "white"/"black" passed to ringSVG), same as
+	// backButton.colors() does for its own icon color.
+	pageWhite bool
+}
+
+// newProgressRing builds a progressRing starting with no progress shown
+// which is harmless, since View.newView always calls SetProgress before
+// the ring is ever actually displayed (see showSpread).
+// pageWhite seeds the initial contrast color.
+func newProgressRing(pageWhite bool) *progressRing {
+	r := &progressRing{
+		image:     canvas.NewImageFromResource(nil),
+		pageWhite: pageWhite,
+	}
+	r.image.FillMode = canvas.ImageFillContain
+	r.refreshImage()
+	r.ExtendBaseWidget(r)
+	return r
+}
+
+// refreshImage regenerates the ring's SVG from the widget's current
+// fraction/pageWhite and pushes it to the backing canvas.Image.
+//
+// The resource name is derived from (fraction, ringColor) rather than a
+// fixed constant: Fyne's SVG raster cache
+// (fyne.io/fyne/v2/internal/cache.GetSvg/SetSvg) keys purely by resource
+// Name() + pixel size, not content, so reusing one fixed name across
+// every call would make Fyne keep serving back whichever frame it
+// rasterized first -- the ring would visually never update on ordinary
+// page turns (confirmed against real behavior: it only appeared to
+// "update once" after something else, like opening/closing a dialog,
+// happened to force a resize-driven cache miss). A name that changes
+// whenever the content does forces a real re-rasterization every time.
+func (r *progressRing) refreshImage() {
+	ringColor := "white"
+	if r.pageWhite {
+		ringColor = "black"
+	}
+	name := fmt.Sprintf("progressRing-%s-%.4f", ringColor, r.fraction)
+	r.image.Resource = fyne.NewStaticResource(name, ringSVG(r.fraction, ringColor))
+	r.image.Refresh()
+}
+
+// SetProgress updates the ring's fill fraction (0 < fraction <= 1) --
+// called from View.showSpread alongside progressBar.SetCurrentPage, so
+// both stay in lockstep.
+func (r *progressRing) SetProgress(fraction float64) {
+	if fraction == r.fraction {
+		return
+	}
+	r.fraction = fraction
+	r.refreshImage()
+}
+
+// SetPageBackgroundWhite updates the ring's contrast color -- called
+// from View.setBackgroundWhite alongside backButton.SetPageBackgroundWhite.
+func (r *progressRing) SetPageBackgroundWhite(pageWhite bool) {
+	if pageWhite == r.pageWhite {
+		return
+	}
+	r.pageWhite = pageWhite
+	r.refreshImage()
+}
+
+func (r *progressRing) CreateRenderer() fyne.WidgetRenderer {
+	return &progressRingRenderer{ring: r}
+}
+
+// progressRingRenderer is a custom WidgetRenderer (not
+// widget.NewSimpleRenderer) so MinSize can report a fixed
+// progressRingDiameter x progressRingDiameter footprint regardless of
+// the backing canvas.Image's own sizing -- mirrors backButtonRenderer's
+// identical reasoning (backbutton.go).
+type progressRingRenderer struct {
+	ring *progressRing
+}
+
+func (rr *progressRingRenderer) Objects() []fyne.CanvasObject {
+	return []fyne.CanvasObject{rr.ring.image}
+}
+
+func (rr *progressRingRenderer) MinSize() fyne.Size {
+	return fyne.NewSize(progressRingDiameter, progressRingDiameter)
+}
+
+func (rr *progressRingRenderer) Layout(size fyne.Size) {
+	rr.ring.image.Resize(size)
+	rr.ring.image.Move(fyne.NewPos(0, 0))
+}
+
+func (rr *progressRingRenderer) Refresh() {
+	rr.Layout(rr.ring.Size())
+	canvas.Refresh(rr.ring)
+}
+
+func (rr *progressRingRenderer) Destroy() {}
+
+// bottomRightLayout positions its single child at a fixed inset from the
+// bottom-right corner of the available space, sized to the child's own
+// MinSize -- used to pin progressRing 50px from the bottom and right
+// edges of the reader window regardless of window size/resize (see
+// View.newView's ringLayer).
+type bottomRightLayout struct {
+	bottom, right float32
+}
+
+func (l bottomRightLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
+	if len(objects) == 0 {
+		return fyne.NewSize(0, 0)
+	}
+	return objects[0].MinSize()
+}
+
+func (l bottomRightLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+	if len(objects) == 0 {
+		return
+	}
+	obj := objects[0]
+	objSize := obj.MinSize()
+	obj.Resize(objSize)
+	obj.Move(fyne.NewPos(size.Width-l.right-objSize.Width, size.Height-l.bottom-objSize.Height))
+}

@@ -12,12 +12,13 @@ import (
 // button directly, the same way internal/settings.Dialog exposes its
 // fields.
 type readingSettingsDialog struct {
-	dialog             *dialog.CustomDialog
-	toggle             *toggleSwitch
-	autoDetectCheck    *widget.Check
-	detectBordersCheck *widget.Check
-	sensitivityToggle  *toggleSwitch
-	closeBtn           *widget.Button
+	dialog                *dialog.CustomDialog
+	toggle                *toggleSwitch
+	autoDetectCheck       *widget.Check
+	detectBordersCheck    *widget.Check
+	sensitivityToggle     *toggleSwitch
+	showProgressRingCheck *widget.Check
+	closeBtn              *widget.Button
 }
 
 // showReadingSettings displays the modal Reading Settings dialog over
@@ -37,13 +38,19 @@ type readingSettingsDialog struct {
 // at construction when detectBorders starts false, and kept in sync
 // live as detectBordersCheck is flipped within the same dialog session.
 //
-// autoDetectCheck/detectBordersCheck are seeded by setting Checked
-// directly (not via SetChecked, which fires OnChanged as a side effect
-// whenever the value differs from the widget's own zero-value default --
-// see readingsettings_test.go's seeding-doesn't-fire-OnChanged tests) --
-// mirrors newToggleSwitch's identical reasoning for seeding Toggled via
-// its own struct literal instead of SetToggled.
-func showReadingSettings(win fyne.Window, backgroundWhite bool, onChanged func(white bool), autoDetectSpreads bool, onAutoDetectChanged func(auto bool), detectBorders bool, onDetectBordersChanged func(detect bool), borderSensitive bool, onBorderSensitivityChanged func(sensitive bool)) *readingSettingsDialog {
+// showProgressRing seeds the "Show circular progress bar" checkbox --
+// see internal/reader/progressring.go for the ring itself.
+// onShowProgressRingChanged reports a change immediately, same
+// apply-immediately pattern as the rest of this dialog.
+//
+// autoDetectCheck/detectBordersCheck/showProgressRingCheck are seeded by
+// setting Checked directly (not via SetChecked, which fires OnChanged as
+// a side effect whenever the value differs from the widget's own
+// zero-value default -- see readingsettings_test.go's
+// seeding-doesn't-fire-OnChanged tests) -- mirrors newToggleSwitch's
+// identical reasoning for seeding Toggled via its own struct literal
+// instead of SetToggled.
+func showReadingSettings(win fyne.Window, backgroundWhite bool, onChanged func(white bool), autoDetectSpreads bool, onAutoDetectChanged func(auto bool), detectBorders bool, onDetectBordersChanged func(detect bool), borderSensitive bool, onBorderSensitivityChanged func(sensitive bool), showProgressRing bool, onShowProgressRingChanged func(show bool)) *readingSettingsDialog {
 	d := &readingSettingsDialog{}
 	d.toggle = newToggleSwitch(backgroundWhite, onChanged)
 
@@ -65,6 +72,9 @@ func showReadingSettings(win fyne.Window, backgroundWhite bool, onChanged func(w
 	})
 	d.detectBordersCheck.Checked = detectBorders
 
+	d.showProgressRingCheck = widget.NewCheck("", onShowProgressRingChanged)
+	d.showProgressRingCheck.Checked = showProgressRing
+
 	bgRow := container.NewHBox(widget.NewLabel("Black"), d.toggle, widget.NewLabel("White"))
 	sensitivityRow := container.NewHBox(widget.NewLabel("Standard"), d.sensitivityToggle, widget.NewLabel("Sensitive"))
 	content := widget.NewForm(
@@ -72,6 +82,7 @@ func showReadingSettings(win fyne.Window, backgroundWhite bool, onChanged func(w
 		widget.NewFormItem("Auto-detect double-page spreads", d.autoDetectCheck),
 		widget.NewFormItem("Detect page borders", d.detectBordersCheck),
 		widget.NewFormItem("Border sensitivity", sensitivityRow),
+		widget.NewFormItem("Show circular progress bar", d.showProgressRingCheck),
 	)
 
 	d.dialog = dialog.NewCustomWithoutButtons("Reading Settings", content, win)

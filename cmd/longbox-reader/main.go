@@ -146,7 +146,7 @@ func (a *application) onOpenComic(c yacreader.Comic) {
 				dialog.ShowError(err, a.win)
 				return
 			}
-			view := reader.New(a.win, a.worker, a.state, issueDisplayName(c), a.state.CoverPath(c.Hash), result.(image.Image), a.backToLibrary, a.cfg.ReaderBackgroundWhite, a.onReaderBackgroundColorChanged, reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode), a.onReaderPageDisplayModeChanged, a.cfg.ReaderSpreadAutoDetect, a.onReaderSpreadAutoDetectChanged, a.cfg.ReaderDetectBorders, a.onReaderDetectBordersChanged, a.cfg.ReaderBorderDetectionSensitive, a.onReaderBorderSensitivityChanged, a.toggleFullScreen)
+			view := reader.New(a.win, a.worker, a.state, issueDisplayName(c), a.state.CoverPath(c.Hash), result.(image.Image), a.backToLibrary, a.cfg.ReaderBackgroundWhite, a.onReaderBackgroundColorChanged, reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode), a.onReaderPageDisplayModeChanged, a.cfg.ReaderSpreadAutoDetect, a.onReaderSpreadAutoDetectChanged, a.cfg.ReaderDetectBorders, a.onReaderDetectBordersChanged, a.cfg.ReaderBorderDetectionSensitive, a.onReaderBorderSensitivityChanged, a.cfg.ReaderShowProgressRing, a.onReaderShowProgressRingChanged, a.toggleFullScreen)
 			a.win.SetContent(view.CanvasObject())
 			a.win.SetTitle(windowTitleForComic(c))
 		})
@@ -241,6 +241,13 @@ func (a *application) onReaderDetectBordersChanged(detect bool) {
 // onReaderDetectBordersChanged's apply-immediately pattern.
 func (a *application) onReaderBorderSensitivityChanged(sensitive bool) {
 	a.cfg.ReaderBorderDetectionSensitive = sensitive
+	if err := config.Save(a.configPath, a.cfg); err != nil {
+		dialog.ShowError(err, a.win)
+	}
+}
+
+func (a *application) onReaderShowProgressRingChanged(show bool) {
+	a.cfg.ReaderShowProgressRing = show
 	if err := config.Save(a.configPath, a.cfg); err != nil {
 		dialog.ShowError(err, a.win)
 	}
@@ -403,6 +410,7 @@ func main() {
 		// entirely, going straight to openLibrary above instead.
 		a.cfg.HideFileExtensions = true
 		a.cfg.ReaderSpreadAutoDetect = true
+		a.cfg.ReaderShowProgressRing = true
 		a.openSettings()
 	}
 

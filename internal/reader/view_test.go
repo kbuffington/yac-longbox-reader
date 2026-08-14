@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"math"
 	"testing"
 	"time"
 
@@ -148,7 +149,7 @@ func (f *fakeEngine) CloseComic() error {
 // tests that need to control or observe those.
 func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, onBack func()) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, "", "", firstPage, onBack, false, nil, PageDisplaySingle, nil, false, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, "", "", firstPage, onBack, false, nil, PageDisplaySingle, nil, false, nil, false, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -166,7 +167,7 @@ func testToggleFullScreen(win fyne.Window) func() {
 // that exercise the Reading Settings background-color feature.
 func newTestViewWithBackground(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, backgroundWhite bool, onBackgroundColorChanged func(bool)) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, "", "", firstPage, func() {}, backgroundWhite, onBackgroundColorChanged, PageDisplaySingle, nil, false, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, "", "", firstPage, func() {}, backgroundWhite, onBackgroundColorChanged, PageDisplaySingle, nil, false, nil, false, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -178,7 +179,7 @@ func newTestViewWithBackground(win fyne.Window, worker *engineworker.Worker, sta
 // must drainOne(t, pending) once before asserting on the initial display.
 func newTestViewWithPages(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, pageMode PageDisplayMode, onPageDisplayModeChanged func(PageDisplayMode)) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, "", "", firstPage, func() {}, false, nil, pageMode, onPageDisplayModeChanged, false, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, "", "", firstPage, func() {}, false, nil, pageMode, onPageDisplayModeChanged, false, nil, false, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -189,7 +190,7 @@ func newTestViewWithPages(win fyne.Window, worker *engineworker.Worker, state En
 // once before asserting on the initial display.
 func newTestViewWithAutoDetect(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, pageMode PageDisplayMode, autoDetectSpreads bool) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, "", "", firstPage, func() {}, false, nil, pageMode, nil, autoDetectSpreads, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, "", "", firstPage, func() {}, false, nil, pageMode, nil, autoDetectSpreads, nil, false, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -198,7 +199,7 @@ func newTestViewWithAutoDetect(win fyne.Window, worker *engineworker.Worker, sta
 // for tests exercising the "Detect page borders" feature.
 func newTestViewWithDetectBorders(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, detectBorders bool, onDetectBordersChanged func(bool)) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, "", "", firstPage, func() {}, false, nil, PageDisplaySingle, nil, false, nil, detectBorders, onDetectBordersChanged, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, "", "", firstPage, func() {}, false, nil, PageDisplaySingle, nil, false, nil, detectBorders, onDetectBordersChanged, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -208,7 +209,16 @@ func newTestViewWithDetectBorders(win fyne.Window, worker *engineworker.Worker, 
 // meaningless without detectBorders also on, so both are set together.
 func newTestViewWithBorderSensitivity(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, detectBorders, borderSensitive bool, onBorderSensitivityChanged func(bool)) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, "", "", firstPage, func() {}, false, nil, PageDisplaySingle, nil, false, nil, detectBorders, nil, borderSensitive, onBorderSensitivityChanged, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, "", "", firstPage, func() {}, false, nil, PageDisplaySingle, nil, false, nil, detectBorders, nil, borderSensitive, onBorderSensitivityChanged, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	return v, pending
+}
+
+// newTestViewWithProgressRing is newTestView plus explicit control over
+// the showProgressRing constructor param and its change callback, for
+// tests exercising the "Show circular progress bar" feature.
+func newTestViewWithProgressRing(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, showProgressRing bool, onShowProgressRingChanged func(bool)) (*View, chan func()) {
+	pending := make(chan func(), 8)
+	v := newView(win, worker, state, "", "", firstPage, func() {}, false, nil, PageDisplaySingle, nil, false, nil, false, nil, false, nil, showProgressRing, onShowProgressRingChanged, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -423,7 +433,7 @@ func TestView_SetSpreadAutoDetect_ReflowsImmediately(t *testing.T) {
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 	pending := make(chan func(), 8)
 	var gotChange bool
-	v := newView(win, worker, engine, "", "", pages[0], func() {}, false, nil, PageDisplayTwoPage, nil, false, func(auto bool) { gotChange = auto }, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, engine, "", "", pages[0], func() {}, false, nil, PageDisplayTwoPage, nil, false, func(auto bool) { gotChange = auto }, false, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	win.SetContent(v.CanvasObject())
 	drainOne(t, pending) // plain-path construction, auto-detect starts off: shows (0,1) normally
 
@@ -492,7 +502,7 @@ func TestView_ShowSpread_CropsRightPage_WhenHasRightAndDetectBordersOn(t *testin
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 	pending := make(chan func(), 8)
-	v := newView(win, worker, engine, "", "", pages[0], func() {}, false, nil, PageDisplayTwoPage, nil, false, nil, true, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, engine, "", "", pages[0], func() {}, false, nil, PageDisplayTwoPage, nil, false, nil, true, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	win.SetContent(v.CanvasObject())
 	drainOne(t, pending) // initial turnToSpread from opening in two-page mode
 
@@ -1518,5 +1528,153 @@ func TestView_NextPage_AtLastPage_IsNoOp(t *testing.T) {
 	}
 	if engine.current != 2 {
 		t.Errorf("engine.current = %d after nextPage() at the last page, want unchanged 2", engine.current)
+	}
+}
+
+// TestView_ShowsFirstPage_SeedsProgressRingFraction confirms showSpread
+// seeds progressRing's fill fraction from the same (currentPage+1)/total
+// convention progressBar's labels already use.
+func TestView_ShowsFirstPage_SeedsProgressRingFraction(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(4), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestView(win, worker, engine, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+
+	want := 1.0 / 4.0
+	if math.Abs(v.progressRing.fraction-want) > 0.0001 {
+		t.Errorf("progressRing.fraction = %v, want ~%v (page 1 of 4)", v.progressRing.fraction, want)
+	}
+}
+
+func TestView_NextPage_UpdatesProgressRingFraction(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(4), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+
+	v.nextPage()
+	drainOne(t, pending)
+
+	want := 2.0 / 4.0
+	if math.Abs(v.progressRing.fraction-want) > 0.0001 {
+		t.Errorf("progressRing.fraction = %v, want ~%v (page 2 of 4)", v.progressRing.fraction, want)
+	}
+}
+
+// TestView_LastPage_ProgressRingFractionIsOne confirms reaching the last
+// page fills the ring completely, per design.
+func TestView_LastPage_ProgressRingFractionIsOne(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 1}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+
+	v.nextPage()
+	drainOne(t, pending)
+
+	if math.Abs(v.progressRing.fraction-1.0) > 0.0001 {
+		t.Errorf("progressRing.fraction = %v, want 1.0 on the last page", v.progressRing.fraction)
+	}
+}
+
+func TestView_ProgressRing_InitialVisibility_FromConstructorParam(t *testing.T) {
+	_ = test.NewApp()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+	vOn, _ := newTestViewWithProgressRing(win, worker, engine, testPage(), true, nil)
+	if !vOn.progressRing.Visible() {
+		t.Error("progressRing.Visible() = false with showProgressRing=true, want true")
+	}
+
+	win2 := test.NewTempWindow(t, widget.NewLabel(""))
+	engine2 := &fakeEngine{pages: testPages(1), current: 0}
+	worker2 := engineworker.New()
+	defer worker2.Close()
+	vOff, _ := newTestViewWithProgressRing(win2, worker2, engine2, testPage(), false, nil)
+	if vOff.progressRing.Visible() {
+		t.Error("progressRing.Visible() = true with showProgressRing=false, want false")
+	}
+}
+
+func TestView_SetShowProgressRing_TogglesVisibilityAndCallsCallback(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	var called bool
+	var gotShow bool
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithProgressRing(win, worker, engine, testPage(), false, func(show bool) { called = true; gotShow = show })
+
+	v.setShowProgressRing(true)
+
+	if !v.progressRing.Visible() {
+		t.Error("progressRing.Visible() = false after setShowProgressRing(true), want true")
+	}
+	if !called || !gotShow {
+		t.Errorf("onShowProgressRingChanged called = %v with %v, want true with true", called, gotShow)
+	}
+}
+
+// TestView_SetBackgroundWhite_SyncsProgressRingColor confirms a Reading
+// Settings background-color change also updates progressRing's own
+// contrast color, not just pageArea's letterbox color and backButton.
+func TestView_SetBackgroundWhite_SyncsProgressRingColor(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithBackground(win, worker, engine, testPage(), false, nil)
+
+	v.setBackgroundWhite(true)
+
+	if !v.progressRing.pageWhite {
+		t.Error("progressRing.pageWhite = false after setBackgroundWhite(true), want true")
+	}
+}
+
+// TestView_ProgressRing_StaysVisibleAcrossShowAndHideBars confirms the
+// ring is independent of the show/hide-bars interaction, unlike
+// topBar/progressBar -- it's meant to be a persistent cue.
+func TestView_ProgressRing_StaysVisibleAcrossShowAndHideBars(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithProgressRing(win, worker, engine, testPage(), true, nil)
+	win.SetContent(v.CanvasObject())
+
+	if !v.progressRing.Visible() {
+		t.Fatal("setup: progressRing.Visible() = false right after construction, want true")
+	}
+
+	v.showBars()
+	if !v.progressRing.Visible() {
+		t.Error("progressRing.Visible() = false after showBars(), want true (unaffected by the bars show/hide cycle)")
+	}
+
+	v.hideBars()
+	if !v.progressRing.Visible() {
+		t.Error("progressRing.Visible() = false after hideBars(), want true (unaffected by the bars show/hide cycle)")
 	}
 }
