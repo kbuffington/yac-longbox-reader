@@ -48,6 +48,18 @@ var progressBarHideDelay = 3 * time.Second
 // needs to change to do that.
 var autoHideBarsEnabled = false
 
+// scrollPageTurnCooldown is the minimum time between two scroll-wheel-
+// triggered page turns (see View.pageAreaScrolled) -- continuous wheel
+// spin generates many Scrolled events in quick succession, and turning a
+// page on every single one would flip through the comic far faster than
+// intended. A var, not a const, so tests can shrink it instead of
+// actually waiting. Layered on top of, not a replacement for,
+// nextPage/prevPage's own v.busy guard: that alone only prevents
+// overlapping in-flight requests, and wouldn't by itself stop a fast
+// page turn (e.g. a cache hit) from being immediately followed by
+// another.
+var scrollPageTurnCooldown = 333 * time.Millisecond
+
 // Engine is the subset of *enginestate.State the Reader view needs.
 // Opening the comic (enginestate.State.OpenComic) happens before a View
 // is constructed -- see New's firstPage parameter -- so that a failure to
@@ -148,6 +160,9 @@ type View struct {
 
 	backgroundWhite bool
 	pageMode        PageDisplayMode
+
+	// lastScrollPageTurn is when pageAreaScrolled last turned a page
+	lastScrollPageTurn time.Time
 }
 
 // New builds a Reader view already showing firstPage (the comic's
@@ -207,6 +222,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, title s
 	v.pageImageRight = newReaderPageImage()
 	v.pageImageRight.Hide()
 	v.pageArea = newPageArea(v.pageImageLeft, v.pageImageRight, backgroundColor(backgroundWhite), v.pageAreaTapped)
+	v.pageArea.SetOnScrolled(v.pageAreaScrolled)
 
 	// pageArea is the sole layer that determines the window's content
 	// size: both fading bars float over it as a single Border (top=topBar,
@@ -438,6 +454,27 @@ func (v *View) pageAreaTapped(zone tapZone) {
 	case tapZoneCenter:
 		v.showBars()
 	case tapZoneRight:
+		v.nextPage()
+	}
+}
+
+// pageAreaScrolled is pageArea's onScrolled callback (see newView):
+// negative deltaY scrolls down, positive scrolls up.
+// scrollPageTurnCooldown throttles how often a continuous scroll
+// gesture actually turns a page; nextPage/prevPage's own v.busy guard
+// (unconditionally checked inside them) independently prevents a scroll
+// from landing while a turn is already in flight.
+func (v *View) pageAreaScrolled(deltaY float32) {
+	if deltaY == 0 {
+		return
+	}
+	if time.Since(v.lastScrollPageTurn) < scrollPageTurnCooldown {
+		return
+	}
+	v.lastScrollPageTurn = time.Now()
+	if deltaY > 0 {
+		v.prevPage()
+	} else {
 		v.nextPage()
 	}
 }

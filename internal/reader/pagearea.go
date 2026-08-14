@@ -71,6 +71,7 @@ type pageArea struct {
 	bg             *canvas.Rectangle
 	dismissOverlay *canvas.Rectangle
 	onZoneTapped   func(zone tapZone)
+	onScrolled     func(deltaY float32)
 }
 
 func newPageArea(left, right *canvas.Image, bgColor color.Color, onZoneTapped func(zone tapZone)) *pageArea {
@@ -207,6 +208,19 @@ func (p *pageArea) SetOverlayVisible(visible bool) {
 		p.dismissOverlay.Show()
 	} else {
 		p.dismissOverlay.Hide()
+	}
+}
+
+func (p *pageArea) SetOnScrolled(f func(deltaY float32)) {
+	p.onScrolled = f
+}
+
+// Scrolled implements fyne.Scrollable, making pageArea a valid target
+// for Fyne's mouse-wheel hit-testing. A nil onScrolled (nothing
+// installed) is a safe no-op.
+func (p *pageArea) Scrolled(e *fyne.ScrollEvent) {
+	if p.onScrolled != nil {
+		p.onScrolled(e.Scrolled.DY)
 	}
 }
 

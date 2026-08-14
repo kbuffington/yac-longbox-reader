@@ -1678,3 +1678,159 @@ func TestView_ProgressRing_StaysVisibleAcrossShowAndHideBars(t *testing.T) {
 		t.Error("progressRing.Visible() = false after hideBars(), want true (unaffected by the bars show/hide cycle)")
 	}
 }
+
+// TestView_ScrollDown_TurnsToNextPage covers the mouse-wheel-to-page-
+// turn feature: negative deltaY means the user scrolled down which 
+// per design advances forward.
+func TestView_ScrollDown_TurnsToNextPage(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+
+	v.pageAreaScrolled(-5)
+	drainOne(t, pending)
+
+	if engine.current != 1 {
+		t.Errorf("engine.current = %d, want 1 (scroll down should turn to the next page)", engine.current)
+	}
+}
+
+// TestView_ScrollUp_TurnsToPreviousPage is ScrollDown's mirror: positive
+// deltaY (scrolled up) goes back.
+func TestView_ScrollUp_TurnsToPreviousPage(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 1}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+
+	v.pageAreaScrolled(5)
+	drainOne(t, pending)
+
+	if engine.current != 0 {
+		t.Errorf("engine.current = %d, want 0 (scroll up should turn to the previous page)", engine.current)
+	}
+}
+
+// TestView_ScrollZeroDeltaY_IsNoOp covers a horizontal-only scroll
+// (DY == 0), which shouldn't turn a page in either direction.
+func TestView_ScrollZeroDeltaY_IsNoOp(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 1}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+
+	v.pageAreaScrolled(0)
+
+	select {
+	case <-pending:
+		t.Fatal("expected no dispatched work from a zero-DY scroll, got one")
+	default:
+	}
+	if engine.current != 1 {
+		t.Errorf("engine.current = %d after zero-DY scroll, want unchanged 1", engine.current)
+	}
+}
+
+// TestView_ScrollWhileBusy_SecondScrollIgnored mirrors
+// TestView_NextPage_WhileBusy_SecondCallIgnored via scroll: nextPage/
+// prevPage's own v.busy guard already covers a scroll landing while a
+// turn is still in flight, without needing the cooldown timer at all.
+func TestView_ScrollWhileBusy_SecondScrollIgnored(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+
+	v.pageAreaScrolled(-5) // busy = true, submitted to the worker
+	v.pageAreaScrolled(-5) // should be ignored: busy is still true
+	drainOne(t, pending)
+
+	if engine.current != 1 {
+		t.Errorf("engine.current = %d, want 1 (second scroll while busy should have been ignored)", engine.current)
+	}
+}
+
+// TestView_ScrollAgain_WithinCooldown_Ignored covers the pacing
+// requirement: continuous wheel spin generates many Scrolled events in
+// quick succession, and scrollPageTurnCooldown throttles how often those
+// actually turn a page -- a stricter, independent guard from v.busy
+// (which only prevents overlapping in-flight requests, and wouldn't by
+// itself stop a fast page turn, e.g. a cache hit, from being immediately
+// followed by another).
+func TestView_ScrollAgain_WithinCooldown_Ignored(t *testing.T) {
+	original := scrollPageTurnCooldown
+	scrollPageTurnCooldown = 50 * time.Millisecond
+	defer func() { scrollPageTurnCooldown = original }()
+
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(5), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+
+	v.pageAreaScrolled(-5)
+	drainOne(t, pending)
+	if engine.current != 1 {
+		t.Fatalf("setup: engine.current = %d after first scroll, want 1", engine.current)
+	}
+
+	v.pageAreaScrolled(-5) // immediately again, well within the cooldown
+
+	select {
+	case <-pending:
+		t.Fatal("expected no dispatched work from a second scroll within the cooldown window, got one")
+	default:
+	}
+	if engine.current != 1 {
+		t.Errorf("engine.current = %d after throttled second scroll, want unchanged 1", engine.current)
+	}
+}
+
+// TestView_ScrollAgain_AfterCooldown_IsProcessed confirms the cooldown
+// actually lifts once it elapses, rather than permanently latching.
+func TestView_ScrollAgain_AfterCooldown_IsProcessed(t *testing.T) {
+	original := scrollPageTurnCooldown
+	scrollPageTurnCooldown = 10 * time.Millisecond
+	defer func() { scrollPageTurnCooldown = original }()
+
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(5), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+
+	v.pageAreaScrolled(-5)
+	drainOne(t, pending)
+
+	time.Sleep(scrollPageTurnCooldown + 20*time.Millisecond)
+
+	v.pageAreaScrolled(-5)
+	drainOne(t, pending)
+
+	if engine.current != 2 {
+		t.Errorf("engine.current = %d, want 2 (a scroll after the cooldown elapsed should turn another page)", engine.current)
+	}
+}

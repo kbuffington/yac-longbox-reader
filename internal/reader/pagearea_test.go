@@ -253,6 +253,40 @@ func TestPageArea_Layout_RightVisible_SeamLineDrawnAtSeam(t *testing.T) {
 	}
 }
 
+// TestPageArea_Scrolled_InvokesOnScrolledWithDeltaY covers the mouse
+// wheel wiring: pageArea implements fyne.Scrollable, and hitting it with
+// a real scroll event (via test.Scroll's canvas-level hit-testing, same
+// as test.TapAt above) invokes the installed callback with the event's
+// vertical delta.
+func TestPageArea_Scrolled_InvokesOnScrolledWithDeltaY(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	right := canvas.NewImageFromResource(nil)
+	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	var called bool
+	var got float32
+	p.SetOnScrolled(func(deltaY float32) { called = true; got = deltaY })
+	w := test.NewTempWindow(t, p)
+	w.Resize(fyne.NewSize(300, 100))
+	p.Resize(fyne.NewSize(300, 100))
+
+	test.Scroll(w.Canvas(), fyne.NewPos(150, 50), 0, 5)
+
+	if !called || got != 5 {
+		t.Errorf("onScrolled called = %v with deltaY = %v, want true with 5", called, got)
+	}
+}
+
+// TestPageArea_Scrolled_NoCallbackInstalled_DoesNotPanic confirms
+// onScrolled's zero value  is safe -- callers that don't care about
+// scrolling don't have to install a no-op callback just to avoid a crash.
+func TestPageArea_Scrolled_NoCallbackInstalled_DoesNotPanic(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	right := canvas.NewImageFromResource(nil)
+	p := newPageArea(left, right, color.Black, func(tapZone) {})
+
+	p.Scrolled(&fyne.ScrollEvent{Scrolled: fyne.NewDelta(0, 5)})
+}
+
 // TestPageArea_ShowMoreIndicator_TogglesIconVisibility covers the
 // indicator's own show/hide lifecycle in isolation -- View.showSpread is
 // what actually drives it in practice (see view_test.go).
