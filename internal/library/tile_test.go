@@ -225,6 +225,69 @@ func TestTile_SetSelected_TogglesOutlineVisibility(t *testing.T) {
 	}
 }
 
+func TestTile_SetFolderStack_TogglesLayerVisibility(t *testing.T) {
+	tl := newTile()
+	if !tl.stackLayerBack.Hidden || !tl.stackLayerMid.Hidden {
+		t.Fatal("stack layers should start hidden")
+	}
+
+	tl.setFolderStack(true)
+	if tl.stackLayerBack.Hidden || tl.stackLayerMid.Hidden {
+		t.Error("setFolderStack(true) did not show both stack layers")
+	}
+
+	tl.setFolderStack(false)
+	if !tl.stackLayerBack.Hidden || !tl.stackLayerMid.Hidden {
+		t.Error("setFolderStack(false) did not hide both stack layers")
+	}
+}
+
+// TestTile_SetFolderStack_InsetsCoverImage confirms folderCoverLayout
+// actually repositions/resizes the cover image when the stack layers
+// toggle, not just the two rectangles: per the design doc, a folder
+// tile's cover is inset by folderCoverInset on its top/left edges to
+// reveal the stack behind it, while a comic tile's cover fills the
+// whole box flush.
+func TestTile_SetFolderStack_InsetsCoverImage(t *testing.T) {
+	tl := newTile()
+	tl.coverArea.Resize(fyne.NewSize(tileImageWidth, tileImageHeight))
+
+	wantFlushSize := fyne.NewSize(tileImageWidth, tileImageHeight)
+	if tl.image.Position() != (fyne.Position{}) || tl.image.Size() != wantFlushSize {
+		t.Fatalf("cover image should start flush at (0,0) filling the whole box, got pos=%v size=%v", tl.image.Position(), tl.image.Size())
+	}
+
+	tl.setFolderStack(true)
+
+	wantPos := fyne.NewPos(folderCoverInset, folderCoverInset)
+	wantSize := fyne.NewSize(tileImageWidth-folderCoverInset, tileImageHeight-folderCoverInset)
+	if tl.image.Position() != wantPos || tl.image.Size() != wantSize {
+		t.Errorf("cover image pos=%v size=%v, want pos=%v size=%v (inset by folderCoverInset)", tl.image.Position(), tl.image.Size(), wantPos, wantSize)
+	}
+
+	tl.setFolderStack(false)
+	if tl.image.Position() != (fyne.Position{}) || tl.image.Size() != wantFlushSize {
+		t.Errorf("cover image pos=%v size=%v after setFolderStack(false), want flush at (0,0) filling the whole box again", tl.image.Position(), tl.image.Size())
+	}
+}
+
+// TestFolderCoverLayout_BackLayerFillsWholeBox confirms the back stack
+// layer always spans the tile's full image box, regardless of size --
+// it's the layer furthest back, so it's what makes the top/left "peek"
+// visible at all.
+func TestFolderCoverLayout_BackLayerFillsWholeBox(t *testing.T) {
+	tl := newTile()
+	tl.coverArea.Resize(fyne.NewSize(tileImageWidth, tileImageHeight))
+
+	if tl.stackLayerBack.Position() != (fyne.Position{}) {
+		t.Errorf("stackLayerBack.Position() = %v, want (0,0)", tl.stackLayerBack.Position())
+	}
+	want := fyne.NewSize(tileImageWidth, tileImageHeight)
+	if tl.stackLayerBack.Size() != want {
+		t.Errorf("stackLayerBack.Size() = %v, want %v (fills the whole box)", tl.stackLayerBack.Size(), want)
+	}
+}
+
 // TestCoverPlaceholder_MatchesTileCoverAspectRatio is the regression
 // test for a real mistake caught during review: img.FillMode is
 // ImageFillContain (preserves source aspect ratio), so a placeholder

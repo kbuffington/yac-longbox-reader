@@ -25,6 +25,70 @@ const tilePadding = 5
 // whole cover tile.
 const selectionOutlineWidth = 1
 
+// folderCoverInset/folderStackMidInset are the top/left insets (in px)
+// of a folder tile's cover image and middle stack layer respectively,
+// within the tile's fixed tileImageWidth x tileImageHeight image box --
+// see folderCoverLayout. Named for which layer each applies to, not a
+// relative "outer/inner depth," so the numbers don't read backwards
+// from what's intuitive. The back layer has no inset of its own: it
+// always fills the whole box (see folderCoverLayout.Layout). All three
+// layers are flush (zero inset) on the bottom/right edges, so the
+// "peek" this produces only ever appears along the top and left edges.
+// Tunable -- expected to get hand-adjusted once visible on screen, same
+// as selectionOutlineWidth was.
+const (
+	folderCoverInset    = 10
+	folderStackMidInset = 5
+)
+
+// folderStackFillColor/folderStackStrokeColor are a fixed neutral color
+// for a folder tile's two stack layers -- deliberately not theme-driven
+// and not sampled from the cover itself (design decision: simplicity
+// over polish for this pass). Tunable.
+var (
+	folderStackFillColor   = color.NRGBA{R: 0xcb, G: 0xbf, B: 0xa8, A: 0xff}
+	folderStackStrokeColor = color.NRGBA{R: 0x9c, G: 0x8f, B: 0x78, A: 0xff}
+)
+
+// folderCoverLayout arranges a folder tile's three stacked layers --
+// back stack rectangle, middle stack rectangle, cover image, passed to
+// container.New in exactly that order -- within a fixed
+// tileImageWidth x tileImageHeight box. All three are flush on the
+// bottom/right edges; only the top/left inset varies (back: 0, always
+// filling the whole box; middle: folderStackMidInset; cover:
+// folderCoverInset when the stack layers are visible, 0 -- flush,
+// filling the whole box like a comic tile's cover -- when they're not).
+// MinSize is hardcoded rather than computed from children, so toggling
+// the stack layers' visibility never changes the composite's own
+// reported size -- widget.GridWrap fixes every grid cell's size from
+// this tile's measured MinSize() once (see tileImageWidth's doc
+// comment), and Fyne's stock padding layouts (used elsewhere in this
+// file) grow their container's MinSize by the padding amount instead of
+// insetting content within a fixed one, which would be wrong here.
+type folderCoverLayout struct{}
+
+func (folderCoverLayout) MinSize(_ []fyne.CanvasObject) fyne.Size {
+	return fyne.NewSize(tileImageWidth, tileImageHeight)
+}
+
+func (folderCoverLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+	back, mid, cover := objects[0], objects[1], objects[2]
+
+	back.Move(fyne.NewPos(0, 0))
+	back.Resize(size)
+
+	mid.Move(fyne.NewPos(folderStackMidInset, folderStackMidInset))
+	mid.Resize(fyne.NewSize(size.Width-folderStackMidInset, size.Height-folderStackMidInset))
+
+	if back.Visible() {
+		cover.Move(fyne.NewPos(folderCoverInset, folderCoverInset))
+		cover.Resize(fyne.NewSize(size.Width-folderCoverInset, size.Height-folderCoverInset))
+	} else {
+		cover.Move(fyne.NewPos(0, 0))
+		cover.Resize(size)
+	}
+}
+
 // tileImageWidth/tileImageHeight set every grid cell's size (roughly a
 // comic-cover aspect ratio). widget.GridWrap measures its per-cell size
 // exactly once, from the MinSize() of the very first item CreateItem()
@@ -81,6 +145,9 @@ type tile struct {
 	content           fyne.CanvasObject
 	selectionOutline  *canvas.Rectangle
 	selected          bool
+	stackLayerBack    *canvas.Rectangle
+	stackLayerMid     *canvas.Rectangle
+	coverArea         *fyne.Container
 	onTapped          func()
 	onTappedSecondary func(*fyne.PointEvent)
 
@@ -130,7 +197,19 @@ func newTile() *tile {
 	titleStatusGap := -(theme.InnerPadding() * 1.5)
 	labelBox := container.New(layout.NewCustomPaddedVBoxLayout(titleStatusGap), titleBox, statusBox)
 
-	border := container.NewBorder(nil, labelBox, nil, nil, img)
+	stackLayerBack := canvas.NewRectangle(folderStackFillColor)
+	stackLayerBack.StrokeColor = folderStackStrokeColor
+	stackLayerBack.StrokeWidth = selectionOutlineWidth
+	stackLayerBack.Hide()
+
+	stackLayerMid := canvas.NewRectangle(folderStackFillColor)
+	stackLayerMid.StrokeColor = folderStackStrokeColor
+	stackLayerMid.StrokeWidth = selectionOutlineWidth
+	stackLayerMid.Hide()
+
+	coverArea := container.New(folderCoverLayout{}, stackLayerBack, stackLayerMid, img)
+
+	border := container.NewBorder(nil, labelBox, nil, nil, coverArea)
 	padded := container.New(layout.NewCustomPaddedLayout(tilePadding, tilePadding, tilePadding, tilePadding), border)
 
 	selectionOutline := canvas.NewRectangle(color.Transparent)
@@ -138,7 +217,14 @@ func newTile() *tile {
 	selectionOutline.StrokeWidth = selectionOutlineWidth
 	selectionOutline.Hide()
 
-	t := &tile{image: img, label: label, statusLabel: statusLabel, content: container.NewStack(padded, selectionOutline), selectionOutline: selectionOutline}
+	t := &tile{
+		image: img, label: label, statusLabel: statusLabel,
+		content:          container.NewStack(padded, selectionOutline),
+		selectionOutline: selectionOutline,
+		stackLayerBack:   stackLayerBack,
+		stackLayerMid:    stackLayerMid,
+		coverArea:        coverArea,
+	}
 	t.ExtendBaseWidget(t)
 	return t
 }
@@ -163,6 +249,27 @@ func (t *tile) setSelected(selected bool) {
 		t.selectionOutline.Hide()
 	}
 	t.selectionOutline.Refresh()
+}
+
+// setFolderStack shows or hides the two "stack of comics" layers behind
+// t's cover image, and (via folderCoverLayout, triggered by refreshing
+// coverArea) repositions the cover image itself between flush-fills-
+// the-box (comic tile, or a folder with no cover) and inset-to-reveal-
+// the-stack (folder tile with a cover) -- see the design doc's Visual
+// design section. No-op if the tile's current state already matches,
+// same guard shape as setSelected.
+func (t *tile) setFolderStack(show bool) {
+	if !t.stackLayerBack.Hidden == show {
+		return
+	}
+	if show {
+		t.stackLayerBack.Show()
+		t.stackLayerMid.Show()
+	} else {
+		t.stackLayerBack.Hide()
+		t.stackLayerMid.Hide()
+	}
+	t.coverArea.Refresh()
 }
 
 func (t *tile) CreateRenderer() fyne.WidgetRenderer {
