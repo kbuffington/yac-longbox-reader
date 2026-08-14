@@ -40,13 +40,13 @@ Seeded to `true` only in `cmd/longbox-reader/main.go`'s existing new-install bra
 == 0`), alongside `HideFileExtensions`/`ReaderSpreadAutoDetect`'s identical seeding. An existing user
 upgrading keeps Go's zero value (`false`, off) — their `config.json` simply lacks the key — until they
 opt in themselves via Reading Settings, same deliberate "no silent behavior change on upgrade" precedent
-used for `ReaderSpreadAutoDetect`/`ReaderDetectBorders`.
+used for `ReaderSpreadAutoDetect`.
 
 ## Settings UI
 
-`internal/reader/readingsettings.go`'s form gains a fourth row: a `widget.Check` labeled "Show circular
-progress bar", alongside "Background color", "Auto-detect double-page spreads", and "Detect page
-borders". Same dialog, same apply-immediately behavior (no Save/Cancel staging) — flipping it fires
+`internal/reader/readingsettings.go`'s form gains a fifth row: a `widget.Check` labeled "Show circular
+progress bar", alongside "Background color", "Auto-detect double-page spreads", "Detect page borders",
+and "Border sensitivity". Same dialog, same apply-immediately behavior (no Save/Cancel staging) — flipping it fires
 `onShowProgressRingChanged` immediately, which `cmd/longbox-reader/main.go` persists to `config.json`,
 mirroring `onDetectBordersChanged`/`setDetectBorders`'s existing wiring exactly. Seeded the same way
 `detectBordersCheck` is: `d.showProgressRingCheck.Checked = showProgressRing` set directly, not via
@@ -89,12 +89,17 @@ type progressRing struct {
 	image *canvas.Image
 
 	fraction float64 // 0 < fraction <= 1; see SetProgress
-	white    bool     // ring color is black when true, white when false -- opposite of pageWhite
+
+	// pageWhite mirrors View.backgroundWhite verbatim; the ring's actual
+	// drawn color is derived as its opposite at render time
+	// (backgroundColor(!pageWhite)), same as backButton.colors() does for
+	// its own icon color (backbutton.go:129-131) -- not stored pre-inverted.
+	pageWhite bool
 }
 
 func newProgressRing(pageWhite bool) *progressRing
-func (r *progressRing) SetProgress(fraction float64)     // regenerates the SVG for a new fill amount
-func (r *progressRing) SetPageBackgroundWhite(white bool) // regenerates the SVG for a new ring color
+func (r *progressRing) SetProgress(fraction float64)          // regenerates the SVG for a new fill amount
+func (r *progressRing) SetPageBackgroundWhite(pageWhite bool) // regenerates the SVG for a new ring color
 func (r *progressRing) CreateRenderer() fyne.WidgetRenderer
 ```
 
@@ -105,6 +110,11 @@ with `stroke-dasharray`/`stroke-dashoffset` computed from `fraction` and the cir
 `SetPageBackgroundWhite` each rebuild this string, wrap it in `fyne.NewStaticResource`, assign it to
 `r.image.Resource`, and call `r.image.Refresh()` — cheap, and only invoked once per page turn or
 background-color toggle, never per-frame.
+
+`CreateRenderer` returns a custom `progressRingRenderer` (not `widget.NewSimpleRenderer`), mirroring
+`backButtonRenderer` (`backbutton.go:156-204`): `widget.BaseWidget` alone doesn't provide a fixed-size
+renderer, so a custom `WidgetRenderer.MinSize()` returning `(progressRingDiameter,
+progressRingDiameter)` is what makes `bottomRightLayout` see a fixed 60×60 footprint for this widget.
 
 ## Wiring into `View`
 
@@ -122,8 +132,8 @@ background-color toggle, never per-frame.
   organization as `pagearea.go` keeping `pageSpreadLayout` next to `pageArea`): a `fyne.Layout` with
   `bottom, right float32` fields whose `Layout` positions its single child at `(size.Width - right -
   child.MinSize().Width, size.Height - bottom - child.MinSize().Height)`, sized to the child's own
-  `MinSize()`. `progressRing.MinSize()` reports `(progressRingDiameter, progressRingDiameter)` via
-  `widget.BaseWidget`'s renderer.
+  `MinSize()`. `progressRing.MinSize()` reports `(progressRingDiameter, progressRingDiameter)` via its
+  custom `progressRingRenderer.MinSize()` (see The ring widget section above).
 - `v.container` gains a new overlay layer: `ringLayer := container.New(bottomRightLayout{bottom:
   progressRingBottomInset, right: progressRingRightInset}, v.progressRing)`, added to the outer
   `container.NewStack(...)` after `v.barsLayer` (so it renders above the semi-transparent dismiss overlay
