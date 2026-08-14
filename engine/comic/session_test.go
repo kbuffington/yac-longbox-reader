@@ -104,6 +104,93 @@ func TestSession_NavigationAndAutoRead(t *testing.T) {
 	}
 }
 
+// TestSession_NavigateAwayFromLastPage_AutoUnmarksRead covers the
+// symmetric counterpart to auto-mark-read: reaching the last page marks
+// the comic read automatically, so navigating away from it (without any
+// explicit MarkUnread() call) must automatically clear that flag again
+// -- otherwise the library would show a comic as "read" while the
+// reader is actually sitting on some earlier page.
+func TestSession_NavigateAwayFromLastPage_AutoUnmarksRead(t *testing.T) {
+	store := newTestStore(t)
+	s, err := Open("../archive/testdata/sample.cbz", "unmark-hash", 0, false, store, nil)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	for i := 0; i < 4; i++ {
+		if _, err := s.NextPage(); err != nil {
+			t.Fatalf("NextPage() at step %d error = %v", i, err)
+		}
+	}
+	rec, ok, err := store.Get("unmark-hash")
+	if err != nil || !ok {
+		t.Fatalf("store.Get() = %+v, %v, %v", rec, ok, err)
+	}
+	if !rec.Read {
+		t.Fatal("setup: comic should be auto-marked read after reaching the last page")
+	}
+
+	if _, err := s.PrevPage(); err != nil {
+		t.Fatalf("PrevPage() error = %v", err)
+	}
+
+	rec, ok, err = store.Get("unmark-hash")
+	if err != nil || !ok {
+		t.Fatalf("store.Get() after PrevPage() = %+v, %v, %v", rec, ok, err)
+	}
+	if rec.Read {
+		t.Error("comic should be auto-unmarked read after navigating away from the last page")
+	}
+	if rec.CurrentPage != 3 {
+		t.Errorf("rec.CurrentPage = %d, want 3", rec.CurrentPage)
+	}
+}
+
+// TestSession_NavigateAwayFromLastPage_ChecksPointsUnreadToWriter
+// confirms the auto-unmark also pushes to library.ydb immediately (not
+// just leaving the local row pending until Close), mirroring how
+// auto-mark-read already checkpoints immediately rather than waiting.
+func TestSession_NavigateAwayFromLastPage_ChecksPointsUnreadToWriter(t *testing.T) {
+	store := newTestStore(t)
+	writer, libPath := newTestWriter(t, "unmark-checkpoint-hash", 1, false)
+
+	s, err := Open("../archive/testdata/sample.cbz", "unmark-checkpoint-hash", 0, false, store, writer)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	for i := 0; i < 4; i++ {
+		if _, err := s.NextPage(); err != nil {
+			t.Fatalf("NextPage() at step %d error = %v", i, err)
+		}
+	}
+	// Now on the last page (index 4), auto-marked read and checkpointed.
+
+	if _, err := s.PrevPage(); err != nil {
+		t.Fatalf("PrevPage() error = %v", err)
+	}
+
+	verifyDB, err := sql.Open("sqlite", libPath)
+	if err != nil {
+		t.Fatalf("sql.Open() (verify) error = %v", err)
+	}
+	defer verifyDB.Close()
+	var currentPage int
+	var read bool
+	if err := verifyDB.QueryRow(`SELECT currentPage, read FROM comic_info WHERE hash = ?`, "unmark-checkpoint-hash").
+		Scan(&currentPage, &read); err != nil {
+		t.Fatalf("query comic_info: %v", err)
+	}
+	if read {
+		t.Error("comic_info.read = true after navigating away from the last page, want false (checkpoint should push the auto-unmark immediately)")
+	}
+	if currentPage != 4 { // 0-based page 3 -> 1-based 4
+		t.Errorf("comic_info.currentPage = %d, want 4 (1-based page 3)", currentPage)
+	}
+}
+
 // This test exists specifically to lock in the YACReader import wiring
 // with an automated check, rather than relying only on the manual CLI
 // smoke test (Task 11, Step 5) to catch a regression. It checks

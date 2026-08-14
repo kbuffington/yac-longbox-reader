@@ -39,6 +39,7 @@ type Session struct {
 	cache    *cache.LRU
 	prefetch *cache.Prefetcher
 	current  int
+	read     bool // mirrors the Progress Store's row; see SetCurrentPage's auto-unmark
 }
 
 // Open opens the comic archive at path (identified by hash, the same
@@ -73,6 +74,7 @@ func Open(path, hash string, yacCurrentPage int, yacRead bool, store *progress.S
 	}
 
 	current := 0
+	read := false
 	rec, ok, err := store.Get(hash)
 	if err != nil {
 		arc.Close()
@@ -80,6 +82,7 @@ func Open(path, hash string, yacCurrentPage int, yacRead bool, store *progress.S
 	}
 	if ok {
 		current = rec.CurrentPage
+		read = rec.Read
 	}
 	if current < 0 || current >= len(arc.Pages()) {
 		current = 0
@@ -88,7 +91,7 @@ func Open(path, hash string, yacCurrentPage int, yacRead bool, store *progress.S
 	c := cache.NewLRU(lookahead + lookbehind + 1)
 	pf := cache.NewPrefetcher(pageDecoder{arc}, c, 2)
 
-	s := &Session{hash: hash, arc: arc, progress: store, writer: writer, cache: c, prefetch: pf, current: current}
+	s := &Session{hash: hash, arc: arc, progress: store, writer: writer, cache: c, prefetch: pf, current: current, read: read}
 	s.prefetchForward(current)
 	return s, nil
 }
@@ -228,13 +231,21 @@ func (s *Session) prefetchForward(i int) {
 }
 
 // SetCurrentPage moves to page i, returning its decoded pixels. Reaching
-// the last page automatically marks the comic read. s.current never
-// advances ahead of what's durably persisted in the Progress Store: it
-// is only updated after the page has decoded successfully AND the
-// current-page write has been committed. If marking the comic read (only
-// attempted on the last page) fails, that's a best-effort step reported
-// via the returned error, but the already-successfully-decoded page data
-// is still returned rather than discarded.
+// the last page automatically marks the comic read; navigating away from
+// it (to any other page, having previously reached it) automatically
+// clears that flag again -- the read status always reflects whether the
+// last page is the one actually on screen. s.current never advances ahead
+// of what's durably persisted in the Progress Store: it is only updated
+// after the page has decoded successfully AND the current-page write has
+// been committed. If marking/unmarking the comic read fails, that's a
+// best-effort step reported via the returned error, but the
+// already-successfully-decoded page data is still returned rather than
+// discarded.
+//
+// s.read mirrors the Store's own value so ordinary navigation through
+// the bulk of an unread comic never issues a redundant SetRead/
+// Checkpoint round trip -- only an actual read->unread or unread->read
+// transition does.
 func (s *Session) SetCurrentPage(i int) (image.Image, error) {
 	if i < 0 || i >= s.PageCount() {
 		return nil, fmt.Errorf("page index %d out of range (0-%d)", i, s.PageCount()-1)
@@ -247,14 +258,26 @@ func (s *Session) SetCurrentPage(i int) (image.Image, error) {
 		return nil, fmt.Errorf("persist current page %d: %w", i, err)
 	}
 	s.current = i
-	if i == s.PageCount()-1 {
+	switch {
+	case i == s.PageCount()-1:
 		if err := s.progress.SetRead(s.hash, true); err != nil {
 			s.prefetchForward(i)
 			return data, fmt.Errorf("mark comic read: %w", err)
 		}
+		s.read = true
 		if err := Checkpoint(s.progress, s.writer, s.hash); err != nil {
 			s.prefetchForward(i)
 			return data, fmt.Errorf("checkpoint after auto mark read: %w", err)
+		}
+	case s.read:
+		if err := s.progress.SetRead(s.hash, false); err != nil {
+			s.prefetchForward(i)
+			return data, fmt.Errorf("mark comic unread: %w", err)
+		}
+		s.read = false
+		if err := Checkpoint(s.progress, s.writer, s.hash); err != nil {
+			s.prefetchForward(i)
+			return data, fmt.Errorf("checkpoint after auto mark unread: %w", err)
 		}
 	}
 	s.prefetchForward(i)
@@ -279,11 +302,14 @@ func (s *Session) PrevPage() (image.Image, error) { return s.SetCurrentPage(s.cu
 // MarkRead/MarkUnread let the user override read status regardless of
 // current page position, then attempt a checkpoint push to library.ydb
 // (unlike Close, a failed checkpoint here IS returned as an error -- but
-// the local state change is never rolled back).
+// the local state change is never rolled back). Both keep s.read in sync
+// with the override so a subsequent SetCurrentPage's own auto-mark/
+// auto-unmark logic keeps working from an accurate starting point.
 func (s *Session) MarkRead() error {
 	if err := s.progress.SetRead(s.hash, true); err != nil {
 		return err
 	}
+	s.read = true
 	return Checkpoint(s.progress, s.writer, s.hash)
 }
 
@@ -291,6 +317,7 @@ func (s *Session) MarkUnread() error {
 	if err := s.progress.SetRead(s.hash, false); err != nil {
 		return err
 	}
+	s.read = false
 	return Checkpoint(s.progress, s.writer, s.hash)
 }
 
