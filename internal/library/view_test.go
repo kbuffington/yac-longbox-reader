@@ -488,6 +488,119 @@ func TestView_UpdateItem_SetsStatusLabelText(t *testing.T) {
 	}
 }
 
+// TestProgressFraction covers progressFraction's cases: a fully-read comic
+// always reports 1/visible regardless of CurrentPage/NumPages, a
+// never-opened comic reports not-visible, an opened comic reports its
+// CurrentPage+1-of-NumPages fraction (matching statusText's "Page N of M"
+// numbers, including the page-1-of-N sliver case), and a defensive
+// NumPages<=0 case (shouldn't happen for a real comic, but must not divide
+// by zero) reports visible with a zero fraction.
+func TestProgressFraction(t *testing.T) {
+	cases := []struct {
+		name         string
+		comic        yacreader.Comic
+		wantFraction float64
+		wantVisible  bool
+	}{
+		{"read comic", yacreader.Comic{Read: true, CurrentPage: 3, NumPages: 10}, 1, true},
+		{"never opened", yacreader.Comic{Read: false, HasBeenOpened: false}, 0, false},
+		{"opened on page 1 of 20", yacreader.Comic{Read: false, HasBeenOpened: true, CurrentPage: 0, NumPages: 20}, 1.0 / 20, true},
+		{"opened on last page, not yet marked read", yacreader.Comic{Read: false, HasBeenOpened: true, CurrentPage: 19, NumPages: 20}, 1, true},
+		{"opened, NumPages unknown (defensive)", yacreader.Comic{Read: false, HasBeenOpened: true, CurrentPage: 0, NumPages: 0}, 0, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			gotFraction, gotVisible := progressFraction(c.comic)
+			if gotVisible != c.wantVisible {
+				t.Errorf("visible = %v, want %v", gotVisible, c.wantVisible)
+			}
+			if gotFraction != c.wantFraction {
+				t.Errorf("fraction = %v, want %v", gotFraction, c.wantFraction)
+			}
+		})
+	}
+}
+
+// TestView_UpdateItem_SetsProgressBar confirms updateItem wires a comic
+// tile's progress bar visibility to the same Read/HasBeenOpened data
+// statusText already reads -- visible for a read or in-progress comic,
+// hidden for one that's never been opened.
+func TestView_UpdateItem_SetsProgressBar(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {
+				{ID: 1, FolderID: 1, Hash: "h1", Title: "Read Comic", FileName: "a.cbz", Read: true},
+				{ID: 2, FolderID: 1, Hash: "h2", Title: "Unopened Comic", FileName: "b.cbz", Read: false, HasBeenOpened: false},
+				{ID: 3, FolderID: 1, Hash: "h3", Title: "In Progress Comic", FileName: "c.cbz", Read: false, HasBeenOpened: true, CurrentPage: 11, NumPages: 23},
+			},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	wantVisible := map[string]bool{"h1": true, "h2": false, "h3": true}
+	for i, item := range v.cachedItems {
+		tl := v.createItem().(*tile)
+		v.updateItem(widget.GridWrapItemID(i), tl)
+		visible := !tl.progressTrack.Hidden
+		if visible != wantVisible[item.comic.Hash] {
+			t.Errorf("cachedItems[%d] (hash %s) progress bar visible = %v, want %v", i, item.comic.Hash, visible, wantVisible[item.comic.Hash])
+		}
+	}
+}
+
+// TestView_UpdateItem_RecycledFromComicToFolder_HidesProgressBar is the
+// progress-bar counterpart to
+// TestView_UpdateItem_RecycledFromFolderToComic_HidesFolderStack:
+// widget.GridWrap recycles *tile instances across scrolling, so a tile
+// that last showed an in-progress comic's bar must have it hidden again
+// once recycled onto a folder, which never shows one.
+func TestView_UpdateItem_RecycledFromComicToFolder_HidesProgressBar(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "Saga", Path: "/Saga"},
+		},
+		comics: map[int64][]yacreader.Comic{
+			1: {{ID: 1, FolderID: 1, Hash: "h1", Title: "A Comic", FileName: "a.cbz", Read: true}},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	if len(v.cachedItems) != 2 || v.cachedItems[0].folder == nil || v.cachedItems[1].comic == nil {
+		t.Fatalf("cachedItems = %+v, want [folder, comic]", v.cachedItems)
+	}
+
+	tl := v.createItem().(*tile)
+	v.updateItem(1, tl) // read comic -- shows the progress bar
+	if tl.progressTrack.Hidden {
+		t.Fatal("progress bar should be visible after rendering the read comic item")
+	}
+
+	v.updateItem(0, tl) // simulate GridWrap recycling tl onto the folder item
+	if !tl.progressTrack.Hidden || !tl.progressFill.Hidden {
+		t.Error("recycling a tile from a comic to a folder must hide the progress bar")
+	}
+}
+
 // TestView_Refresh_RefetchesComicsInCurrentFolder is the regression test
 // for a real bug: after returning from the Reader (main.go's
 // backToLibrary swaps window content back to the same, never-refreshed

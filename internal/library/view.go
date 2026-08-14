@@ -174,6 +174,27 @@ func statusText(c yacreader.Comic) string {
 	}
 }
 
+// progressFraction returns how much of c has been read (0..1) and whether
+// it has any progress worth showing a bar for at all -- mirrors
+// statusText's "Not read" vs "Page N of M" vs "Read" distinction:
+// HasBeenOpened, not CurrentPage == 0, is what separates "never opened"
+// (not visible) from "opened, on page 1" (a thin sliver). A Read comic
+// always reports (1, true) regardless of CurrentPage/NumPages. NumPages<=0
+// shouldn't happen for a real comic, but is guarded against to avoid
+// dividing by zero.
+func progressFraction(c yacreader.Comic) (fraction float64, visible bool) {
+	if c.Read {
+		return 1, true
+	}
+	if !c.HasBeenOpened {
+		return 0, false
+	}
+	if c.NumPages <= 0 {
+		return 0, true
+	}
+	return float64(c.CurrentPage+1) / float64(c.NumPages), true
+}
+
 // View is the library-browsing screen.
 type View struct {
 	worker *engineworker.Worker
@@ -430,6 +451,7 @@ func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
 		if t.statusLabel.Text != "" {
 			t.statusLabel.SetText("")
 		}
+		t.setProgress(0, false)
 		t.onTapped = func() { v.activateItem(id) }
 		t.onTappedSecondary = nil
 	} else {
@@ -444,6 +466,8 @@ func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
 		if status := statusText(c); t.statusLabel.Text != status {
 			t.statusLabel.SetText(status)
 		}
+		fraction, visible := progressFraction(c)
+		t.setProgress(fraction, visible)
 		t.onTapped = func() { v.activateItem(id) }
 		t.onTappedSecondary = func(e *fyne.PointEvent) { v.showComicMenu(c, e) }
 	}

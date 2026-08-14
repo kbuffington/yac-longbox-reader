@@ -71,6 +71,28 @@ var (
 
 const folderStackStrokeWidth = 1
 
+// progressBarHeight is the thin read-progress strip's fixed height in px,
+// drawn flush against a comic tile's bottom cover edge once it has any
+// progress to show -- see tile.setProgress.
+const progressBarHeight = 3
+
+// progressBarTrackColor/progressBarFillColor are the progress strip's
+// unfilled (light grey) and filled (red) colors. progressBarFillColor
+// matches internal/reader's progressBarRed -- the Reader's own
+// bottom-of-screen page scrubber -- so the color reads as an intentional
+// echo of that same "reading progress" red rather than a coincidence.
+var (
+	progressBarTrackColor = color.NRGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xcf}
+	// progressBarFillColor  = color.NRGBA{R: 0xc6, G: 0x28, B: 0x28, A: 0xff}
+	// progressBarFillColor  = color.NRGBA{R: 0x7f, G: 0x1a, B: 0x1b, A: 0xff}
+	progressBarFillColor = color.NRGBA{R: 0xbe, G: 0x0e, B: 0x14, A: 0xff}
+)
+
+// shadeHeightFraction is how much of the cover image's bottom, as a
+// fraction of tileImageHeight, the darkening gradient (imageShade) covers.
+const shadeHeightFraction = 0.13
+var shadeColor = color.NRGBA{A: 0x60}
+
 // folderCoverLayout arranges a folder tile's three stacked layers --
 // back stack rectangle, middle stack rectangle, cover image, passed to
 // container.New in exactly that order -- within a fixed
@@ -175,6 +197,23 @@ type tile struct {
 	onTapped          func()
 	onTappedSecondary func(*fyne.PointEvent)
 
+	// progressTrack/progressFill are the thin read-progress strip along
+	// the cover's bottom edge (see setProgress). progressVisible/
+	// progressFraction mirror the last state setProgress applied, so
+	// repeated calls with unchanged state (widget.GridWrap re-invokes
+	// UpdateItem on every visible tile for any selection change -- see
+	// updateItem's own doc comment) are cheap no-ops, same guard shape as
+	// setSelected/setFolderStack.
+	progressTrack    *canvas.Rectangle
+	progressFill     *canvas.Rectangle
+	progressVisible  bool
+	progressFraction float64
+
+	// imageShade is a subtle top-to-bottom darkening gradient over the
+	// cover image's bottom shadeHeightFraction, shown/hidden together
+	// with the progress bar so the bar is easier to read.
+	imageShade *canvas.LinearGradient
+
 	// coverHash is the hash of the comic this tile is currently trying
 	// to show a cover for. widget.GridWrap recycles tile instances as
 	// the grid scrolls (see gridwrap.go's item pool), so a cover decode
@@ -238,7 +277,30 @@ func newTile() *tile {
 	coverBorder.StrokeColor = folderCoverBorderColor
 	// coverBorder.Hide()
 
-	coverArea := container.New(folderCoverLayout{}, stackLayerBack, stackLayerMid, img, coverBorder)
+	// progressTrack/progressFill are positioned with fixed pixel math
+	// here, not through folderCoverLayout (which only knows about the 4
+	// objects preceding these two): a comic tile's cover always flush-
+	// fills the tileImageWidth x tileImageHeight box (folder stack always
+	// hidden for comics -- see setFolderStack), and that box's size is
+	// fixed once by widget.GridWrap's first measurement, so this geometry
+	// never needs to be recomputed on a later resize.
+	progressTrack := canvas.NewRectangle(progressBarTrackColor)
+	progressTrack.Move(fyne.NewPos(0, tileImageHeight))
+	progressTrack.Resize(fyne.NewSize(tileImageWidth, progressBarHeight))
+	progressTrack.Hide()
+
+	progressFill := canvas.NewRectangle(progressBarFillColor)
+	progressFill.Move(fyne.NewPos(0, tileImageHeight))
+	progressFill.Resize(fyne.NewSize(0, progressBarHeight))
+	progressFill.Hide()
+
+	shadeHeight := float32(tileImageHeight) * shadeHeightFraction
+	imageShade := canvas.NewVerticalGradient(color.Transparent, shadeColor)
+	imageShade.Move(fyne.NewPos(0, float32(tileImageHeight)-shadeHeight))
+	imageShade.Resize(fyne.NewSize(tileImageWidth, shadeHeight))
+	imageShade.Hide()
+
+	coverArea := container.New(folderCoverLayout{}, stackLayerBack, stackLayerMid, img, coverBorder, imageShade, progressTrack, progressFill)
 
 	border := container.NewBorder(nil, labelBox, nil, nil, coverArea)
 	padded := container.New(layout.NewCustomPaddedLayout(tilePadding, tilePadding, tilePadding, tilePadding), border)
@@ -255,6 +317,9 @@ func newTile() *tile {
 		stackLayerBack:   stackLayerBack,
 		stackLayerMid:    stackLayerMid,
 		coverArea:        coverArea,
+		progressTrack:    progressTrack,
+		progressFill:     progressFill,
+		imageShade:       imageShade,
 	}
 	t.ExtendBaseWidget(t)
 	return t
@@ -303,6 +368,42 @@ func (t *tile) setFolderStack(show bool) {
 		// t.image.FillMode = canvas.ImageFillContain
 	}
 	t.coverArea.Refresh()
+}
+
+// setProgress shows or updates the thin read-progress strip along the
+// tile's cover bottom edge, plus the darkening imageShade gradient right
+// above it: both hidden entirely when visible is false (folders, or a
+// comic that's never been opened), otherwise a red fill over a light-grey
+// track, the fill's width proportional to read progress.
+func (t *tile) setProgress(fraction float64, visible bool) {
+	if visible {
+		if fraction < 0 {
+			fraction = 0
+		} else if fraction > 1 {
+			fraction = 1
+		}
+	} else {
+		fraction = 0
+	}
+	if t.progressVisible == visible && t.progressFraction == fraction {
+		return
+	}
+	t.progressVisible = visible
+	t.progressFraction = fraction
+
+	if !visible {
+		t.progressTrack.Hide()
+		t.progressFill.Hide()
+		t.imageShade.Hide()
+	} else {
+		t.progressFill.Resize(fyne.NewSize(float32(fraction)*tileImageWidth, progressBarHeight))
+		t.progressTrack.Show()
+		t.progressFill.Show()
+		t.imageShade.Show()
+	}
+	t.progressTrack.Refresh()
+	t.progressFill.Refresh()
+	t.imageShade.Refresh()
 }
 
 func (t *tile) CreateRenderer() fyne.WidgetRenderer {

@@ -288,6 +288,141 @@ func TestFolderCoverLayout_BackAndMidGeometry(t *testing.T) {
 	}
 }
 
+// TestTile_SetProgress_StartsHidden confirms a freshly built tile shows no
+// progress strip at all -- the common case (folders, and comics that have
+// never been opened) shouldn't need an explicit hide call before the first
+// real render.
+func TestTile_SetProgress_StartsHidden(t *testing.T) {
+	tl := newTile()
+	if !tl.progressTrack.Hidden || !tl.progressFill.Hidden {
+		t.Fatal("progress bar should start hidden")
+	}
+}
+
+// TestTile_SetProgress_ShowsProportionalFill confirms setProgress sizes the
+// red fill to the given fraction of tileImageWidth and positions both the
+// fill and its grey track flush against the cover's bottom edge.
+func TestTile_SetProgress_ShowsProportionalFill(t *testing.T) {
+	tl := newTile()
+	tl.setProgress(0.25, true)
+
+	if tl.progressTrack.Hidden || tl.progressFill.Hidden {
+		t.Fatal("setProgress(0.25, true) should show both track and fill")
+	}
+
+	wantFillWidth := float32(0.25) * tileImageWidth
+	if tl.progressFill.Size().Width != wantFillWidth {
+		t.Errorf("progressFill width = %v, want %v (25%% of tileImageWidth)", tl.progressFill.Size().Width, wantFillWidth)
+	}
+	if tl.progressFill.Size().Height != progressBarHeight {
+		t.Errorf("progressFill height = %v, want %v", tl.progressFill.Size().Height, float32(progressBarHeight))
+	}
+
+	wantY := float32(tileImageHeight)
+	if tl.progressFill.Position().Y != wantY {
+		t.Errorf("progressFill Y = %v, want %v (flush below the cover image, not overlapping it)", tl.progressFill.Position().Y, wantY)
+	}
+	if tl.progressTrack.Position().Y != wantY {
+		t.Errorf("progressTrack Y = %v, want %v (flush below the cover image, not overlapping it)", tl.progressTrack.Position().Y, wantY)
+	}
+	if tl.progressTrack.Size().Width != float32(tileImageWidth) {
+		t.Errorf("progressTrack width = %v, want %v (full tile width)", tl.progressTrack.Size().Width, float32(tileImageWidth))
+	}
+}
+
+// TestTile_SetProgress_FullFraction_FillsEntireWidth confirms a fully-read
+// comic's fill covers the entire track width, so no grey shows.
+func TestTile_SetProgress_FullFraction_FillsEntireWidth(t *testing.T) {
+	tl := newTile()
+	tl.setProgress(1, true)
+
+	if tl.progressFill.Size().Width != float32(tileImageWidth) {
+		t.Errorf("progressFill width = %v, want %v (full width when fully read)", tl.progressFill.Size().Width, float32(tileImageWidth))
+	}
+}
+
+// TestTile_SetProgress_ClampsOutOfRangeFraction guards against a caller
+// bug (or a defensively-unclamped upstream value) producing a fill wider
+// than the tile or a negative-width rectangle.
+func TestTile_SetProgress_ClampsOutOfRangeFraction(t *testing.T) {
+	tl := newTile()
+
+	tl.setProgress(1.5, true)
+	if tl.progressFill.Size().Width != float32(tileImageWidth) {
+		t.Errorf("fraction 1.5: progressFill width = %v, want clamped to %v", tl.progressFill.Size().Width, float32(tileImageWidth))
+	}
+
+	tl.setProgress(-0.5, true)
+	if tl.progressFill.Size().Width != 0 {
+		t.Errorf("fraction -0.5: progressFill width = %v, want clamped to 0", tl.progressFill.Size().Width)
+	}
+}
+
+// TestTile_SetProgress_HiddenWhenNotVisible confirms setProgress(_, false)
+// re-hides a strip that a prior call had shown -- the recycled-tile case
+// (see TestView_UpdateItem_RecycledFromComicToFolder_HidesProgressBar in
+// view_test.go).
+func TestTile_SetProgress_HiddenWhenNotVisible(t *testing.T) {
+	tl := newTile()
+	tl.setProgress(0.5, true)
+
+	tl.setProgress(0, false)
+
+	if !tl.progressTrack.Hidden || !tl.progressFill.Hidden {
+		t.Error("setProgress(_, false) should hide both track and fill")
+	}
+}
+
+// TestTile_SetProgress_ShadeStartsHidden confirms a freshly built tile
+// shows no darkening shade over its cover -- same starting state as the
+// progress bar itself.
+func TestTile_SetProgress_ShadeStartsHidden(t *testing.T) {
+	tl := newTile()
+	if !tl.imageShade.Hidden {
+		t.Fatal("image shade should start hidden")
+	}
+}
+
+// TestTile_SetProgress_ShowsShade_WhenVisible confirms setProgress(_, true)
+// shows a gradient spanning the bottom shadeHeightFraction of the cover
+// image, full tile width, positioned flush against the image's bottom
+// edge so it sits directly above the progress bar.
+func TestTile_SetProgress_ShowsShade_WhenVisible(t *testing.T) {
+	tl := newTile()
+	tl.setProgress(0.5, true)
+
+	if tl.imageShade.Hidden {
+		t.Fatal("setProgress(_, true) should show the image shade")
+	}
+
+	wantHeight := float32(tileImageHeight) * shadeHeightFraction
+	if tl.imageShade.Size().Height != wantHeight {
+		t.Errorf("imageShade height = %v, want %v (%.0f%% of tileImageHeight)", tl.imageShade.Size().Height, wantHeight, shadeHeightFraction*100)
+	}
+	if tl.imageShade.Size().Width != float32(tileImageWidth) {
+		t.Errorf("imageShade width = %v, want %v (full tile width)", tl.imageShade.Size().Width, float32(tileImageWidth))
+	}
+
+	wantY := float32(tileImageHeight) - wantHeight
+	if tl.imageShade.Position().Y != wantY {
+		t.Errorf("imageShade Y = %v, want %v (flush against the image's bottom edge)", tl.imageShade.Position().Y, wantY)
+	}
+}
+
+// TestTile_SetProgress_HidesShade_WhenNotVisible confirms setProgress(_,
+// false) re-hides a shade a prior call had shown -- the recycled-tile
+// case, same as the progress bar itself.
+func TestTile_SetProgress_HidesShade_WhenNotVisible(t *testing.T) {
+	tl := newTile()
+	tl.setProgress(0.5, true)
+
+	tl.setProgress(0, false)
+
+	if !tl.imageShade.Hidden {
+		t.Error("setProgress(_, false) should hide the image shade")
+	}
+}
+
 // TestCoverPlaceholder_MatchesTileCoverAspectRatio is the regression
 // test for a real mistake caught during review: img.FillMode is
 // ImageFillContain (preserves source aspect ratio), so a placeholder
