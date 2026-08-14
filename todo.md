@@ -4,7 +4,7 @@ These are items that we need to implement for longbox-reader. They are prioritiz
 
 ## Items
 
-- [ ] The top black settings bar in readings mode should have a single 1px gray line at the bottom to delineate it from content and background below.
+- [x] The top black settings bar in readings mode should have a single 1px gray line at the bottom to delineate it from content and background below.
 - [ ] Replace "Library" with the friendly name of the Library we specified in the settings menu
 - [ ] Add a way to store multiple libraries in our config. This means that the library settings will need a new display list for libraries and the ability to add, rename, delete (only from this app) multiple libraries. For now we can just select the active library here.
 - [ ] Add a new entry to the breadcrumbs that appears before the first library entry. This will be how users select the Library that they want to open. Unclear if this should be a dropdown enumerating the available libraries, or if we should create a new grid view showing the libraries. Regardless the item that appears to the left of the first breadcrumb entry should be IconNameStorage for now. When in the root of another library, backspace should not take you up to the Library selection view unless we decide this should get it's own gridview.

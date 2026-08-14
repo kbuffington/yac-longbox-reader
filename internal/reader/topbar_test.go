@@ -7,6 +7,32 @@ import (
 	"fyne.io/fyne/v2/test"
 )
 
+// TestNewTopBar_HasGrayBottomDivider confirms topBar paints a thin gray
+// line the *full width* of the bar, flush against its bottom edge.
+func TestNewTopBar_HasGrayBottomDivider(t *testing.T) {
+	tb := newTopBar(PageDisplaySingle, func() {}, func(PageDisplayMode) {})
+	_ = test.NewTempWindow(t, tb)
+	tb.Resize(fyne.NewSize(400, 60))
+
+	if tb.divider.FillColor != topBarDividerColor {
+		t.Errorf("divider.FillColor = %v, want %v", tb.divider.FillColor, topBarDividerColor)
+	}
+
+	size := tb.divider.Size()
+	if size.Width != 400 {
+		t.Errorf("divider.Size().Width = %v, want 400 (the full bar width)", size.Width)
+	}
+	if size.Height != topBarDividerHeight {
+		t.Errorf("divider.Size().Height = %v, want %v", size.Height, topBarDividerHeight)
+	}
+
+	pos := tb.divider.Position()
+	wantY := float32(60) - topBarDividerHeight
+	if pos.X != 0 || pos.Y != wantY {
+		t.Errorf("divider.Position() = %v, want (0, %v) (flush against the bottom edge)", pos, wantY)
+	}
+}
+
 func TestTopBar_SettingsButton_InvokesOnSettings(t *testing.T) {
 	_ = test.NewApp()
 	var settingsCalled bool

@@ -16,6 +16,36 @@ import (
 // so a selected index converts directly to a mode with no separate lookup.
 var dropdownPagesPerScreenOptions = []string{"1 page", "2 pages", "2 pages, first is cover"}
 
+// topBarDividerHeight/topBarDividerColor are a thin line along topBar's
+// bottom edge that separates it from the page content below.
+const topBarDividerHeight float32 = 1
+
+var topBarDividerColor = color.NRGBA{R: 0x50, G: 0x50, B: 0x50, A: 0xff}
+
+type topBarLayout struct{}
+
+func (topBarLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
+	if len(objects) == 0 {
+		return fyne.NewSize(0, 0)
+	}
+	m := objects[0].MinSize()
+	return fyne.NewSize(m.Width, m.Height+topBarDividerHeight)
+}
+
+func (topBarLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+	if len(objects) < 2 {
+		return
+	}
+	content, divider := objects[0], objects[1]
+	contentHeight := size.Height - topBarDividerHeight
+
+	content.Move(fyne.NewPos(0, 0))
+	content.Resize(fyne.NewSize(size.Width, contentHeight))
+
+	divider.Move(fyne.NewPos(0, contentHeight))
+	divider.Resize(fyne.NewSize(size.Width, topBarDividerHeight))
+}
+
 // topBar is the Reader's top-of-screen overlay: a fixed black bar with a
 // pages-per-screen dropdown and a settings cog on the right (opens the
 // Reading Settings dialog -- see readingsettings.go). Like progressBar,
@@ -34,6 +64,7 @@ type topBar struct {
 	widget.BaseWidget
 	pagesDropdown *dropdown
 	settingsBtn   *settingsButton
+	divider       *canvas.Rectangle
 	content       fyne.CanvasObject
 }
 
@@ -53,7 +84,10 @@ func newTopBar(mode PageDisplayMode, onSettings func(), onPagesChanged func(mode
 	padded := container.New(layout.NewCustomPaddedLayout(progressBarPadding, progressBarPadding, progressBarPadding, progressBarPadding), mutedBar)
 
 	bg := canvas.NewRectangle(color.Black)
-	t.content = container.NewStack(bg, padded)
+	barContent := container.NewStack(bg, padded)
+
+	t.divider = canvas.NewRectangle(topBarDividerColor)
+	t.content = container.New(topBarLayout{}, barContent, t.divider)
 
 	t.ExtendBaseWidget(t)
 	return t
