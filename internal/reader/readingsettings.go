@@ -22,15 +22,15 @@ type readingSettingsDialog struct {
 }
 
 // showReadingSettings displays the modal Reading Settings dialog over
-// win: the "Background color" white/black toggle (seeded from
-// backgroundWhite), the "Auto-detect double-page spreads" checkbox
+// win: the "Background color" black/white toggle (seeded from
+// backgroundBlack), the "Auto-detect double-page spreads" checkbox
 // (seeded from autoDetectSpreads), the "Detect page borders" checkbox
 // (seeded from detectBorders), and the "Border sensitivity"
 // Standard/Sensitive toggle (seeded from borderSensitive). Like the
 // background toggle, there's no Save/Cancel staging -- every onChanged
 // callback fires immediately as its control is flipped, so changes
 // apply live (see
-// View.setBackgroundWhite/setSpreadAutoDetect/setDetectBorders/setBorderSensitivity),
+// View.setBackgroundBlack/setSpreadAutoDetect/setDetectBorders/setBorderSensitivity),
 // and the dialog just has a single Close button.
 //
 // sensitivityToggle is always visible but disabled whenever border
@@ -50,9 +50,12 @@ type readingSettingsDialog struct {
 // seeding-doesn't-fire-OnChanged tests) -- mirrors newToggleSwitch's
 // identical reasoning for seeding Toggled via its own struct literal
 // instead of SetToggled.
-func showReadingSettings(win fyne.Window, backgroundWhite bool, onChanged func(white bool), autoDetectSpreads bool, onAutoDetectChanged func(auto bool), detectBorders bool, onDetectBordersChanged func(detect bool), borderSensitive bool, onBorderSensitivityChanged func(sensitive bool), showProgressRing bool, onShowProgressRingChanged func(show bool)) *readingSettingsDialog {
+func showReadingSettings(win fyne.Window, backgroundBlack bool, onChanged func(black bool), autoDetectSpreads bool, onAutoDetectChanged func(auto bool), detectBorders bool, onDetectBordersChanged func(detect bool), borderSensitive bool, onBorderSensitivityChanged func(sensitive bool), showProgressRing bool, onShowProgressRingChanged func(show bool)) *readingSettingsDialog {
 	d := &readingSettingsDialog{}
-	d.toggle = newToggleSwitch(backgroundWhite, onChanged)
+	// Toggled represents black directly -- no negation needed, matching
+	// the Library Settings dialog's "Background color" toggle (see
+	// internal/settings.Show): "on" means black in both.
+	d.toggle = newToggleSwitch(backgroundBlack, onChanged)
 
 	d.autoDetectCheck = widget.NewCheck("", onAutoDetectChanged)
 	d.autoDetectCheck.Checked = autoDetectSpreads
@@ -75,7 +78,12 @@ func showReadingSettings(win fyne.Window, backgroundWhite bool, onChanged func(w
 	d.showProgressRingCheck = widget.NewCheck("", onShowProgressRingChanged)
 	d.showProgressRingCheck.Checked = showProgressRing
 
-	bgRow := container.NewHBox(widget.NewLabel("Black"), d.toggle, widget.NewLabel("White"))
+	// White then Black, not Black then White: toggleSwitchRenderer.Layout
+	// slides the indicator right when Toggled is true, and Toggled here
+	// represents black -- the right-hand label must be whichever state
+	// Toggled true actually means, or the indicator visually points at
+	// the wrong word.
+	bgRow := container.NewHBox(widget.NewLabel("White"), d.toggle, widget.NewLabel("Black"))
 	sensitivityRow := container.NewHBox(widget.NewLabel("Standard"), d.sensitivityToggle, widget.NewLabel("Sensitive"))
 	content := widget.NewForm(
 		widget.NewFormItem("Background color", bgRow),

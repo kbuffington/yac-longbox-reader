@@ -91,6 +91,7 @@ var (
 // shadeHeightFraction is how much of the cover image's bottom, as a
 // fraction of tileImageHeight, the darkening gradient (imageShade) covers.
 const shadeHeightFraction = 0.13
+
 var shadeColor = color.NRGBA{A: 0x60}
 
 // folderCoverLayout arranges a folder tile's three stacked layers --

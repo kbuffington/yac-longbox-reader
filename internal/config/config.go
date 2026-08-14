@@ -39,37 +39,25 @@ type LibraryConfig struct {
 // view's "Hide duplicate series names on issues" setting -- see
 // internal/seriesname for the stripping algorithm it controls.
 // HideFileExtensions is the Library view's "Hide file extensions on
-// issues" setting; unlike every other field here, cmd/longbox-reader's
-// main() seeds this one to true (not Go's bool zero value) the first
+// issues" setting; defaults to true (not Go's bool zero value) the first
 // time Settings is ever shown for a brand new install -- see main's
-// comment at that call site. ReaderBackgroundWhite is the Reader view's
-// Reading Settings "Background color" toggle: false (the zero value, so
-// also whatever an existing config.json without this key reads as)
-// means black, true means white -- chosen specifically so the "default
-// to black" requirement falls out of Go's ordinary zero value, unlike
-// HideFileExtensions above, with no first-run special-casing needed.
+// comment at that call site. ReaderBackgroundBlack is the Reader view's
+// Reading Settings "Background color" toggle: true = black, false =
+// white. brand-new-install seeds to true.
 // ReaderPageDisplayMode is the reading top bar's pages-per-screen dropdown
 // (see internal/reader's dropdown.go/topbar.go/spread.go): 0 (the zero
-// value) means single-page, 1 means two-page, 2 means two-page-with-cover
-// -- same zero-value-falls-out reasoning as ReaderBackgroundWhite, mirrored
-// by internal/reader.PageDisplayMode's own constants at the package
-// boundary (see cmd/longbox-reader/main.go, which casts between the two --
-// this package deliberately stores a plain int rather than importing
-// internal/reader's type, to keep this a leaf package). Replaces an older
-// build's bool-shaped "readerTwoPageMode" key with no migration, same
-// deliberate no-migration precedent as Load's old flat "libraryDir" field:
-// an existing "2 pages" selection silently resets to "1 page" once after
-// upgrading (see docs/superpowers/specs/2026-08-06-reader-two-page-spread-design.md).
+// value) means single-page, 1 means two-page, 2 means two-page-with-cover.
+// This package deliberately stores a plain int rather than
+// importing internal/reader's type, to keep this a leaf package. See
+// docs/superpowers/specs/2026-08-06-reader-two-page-spread-design.md for more.
 // ReaderSpreadAutoDetect is the Reading Settings "Auto-detect double-page
 // spreads" checkbox (see internal/reader's spread.go/view_autodetect.go):
-// natural polarity, same shape as HideFileExtensions above (not
-// ReaderBackgroundWhite's own natural-polarity choice of which state gets
-// named "the zero value") -- cmd/longbox-reader's main() seeds this one
-// to true only for a brand new install, same call site as
-// HideFileExtensions. An existing user upgrading keeps Go's zero value
-// false (the key is simply absent from their config.json) until they
-// turn it on themselves -- deliberate opt-in, not a silent behavior
-// change on upgrade (see
+// natural polarity, same shape as HideFileExtensions/ReaderBackgroundBlack
+// above -- cmd/longbox-reader's main() seeds this one to true only for a
+// brand new install, same call site as HideFileExtensions. An existing
+// user upgrading keeps Go's zero value false (the key is simply absent
+// from their config.json) until they turn it on themselves -- deliberate
+// opt-in, not a silent behavior change on upgrade (see
 // docs/superpowers/specs/2026-08-07-reader-auto-detect-double-page-spreads-design.md).
 // ReaderDetectBorders is the Reading Settings "Detect page borders"
 // checkbox (see internal/reader's borders.go/view.go): zero value false
@@ -91,7 +79,8 @@ type LibraryConfig struct {
 // progressring.go/readingsettings.go): an always-visible page-progress
 // ring in the bottom-right corner of the Reader screen.
 // Seeded true for brand-new installs (see cmd/longbox-reader/main.go's
-// new-install branch).
+// new-install branch). LibraryBlackBackground is the Settings dialog's
+// "Background color" Black/White toggle for the Library view
 type Config struct {
 	Libraries                      []LibraryConfig `json:"libraries"`
 	WindowWidth                    int             `json:"windowWidth,omitempty"`
@@ -100,12 +89,13 @@ type Config struct {
 	LastFolderPath                 string          `json:"lastFolderPath,omitempty"`
 	HideDuplicateSeriesNames       bool            `json:"hideDuplicateSeriesNames,omitempty"`
 	HideFileExtensions             bool            `json:"hideFileExtensions,omitempty"`
-	ReaderBackgroundWhite          bool            `json:"readerBackgroundWhite,omitempty"`
+	ReaderBackgroundBlack          bool            `json:"readerBackgroundBlack,omitempty"`
 	ReaderPageDisplayMode          int             `json:"readerPageDisplayMode,omitempty"`
 	ReaderSpreadAutoDetect         bool            `json:"readerSpreadAutoDetect,omitempty"`
 	ReaderDetectBorders            bool            `json:"readerDetectBorders,omitempty"`
 	ReaderBorderDetectionSensitive bool            `json:"readerBorderDetectionSensitive,omitempty"`
 	ReaderShowProgressRing         bool            `json:"readerShowProgressRing,omitempty"`
+	LibraryBlackBackground         bool            `json:"libraryBlackBackground,omitempty"`
 }
 
 // Path returns this app's config file path in the OS user-config

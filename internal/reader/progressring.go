@@ -95,10 +95,11 @@ type progressRing struct {
 
 	fraction float64 // 0 < fraction <= 1; see SetProgress
 
-	// pageWhite mirrors View.backgroundWhite verbatim; the ring's actual
-	// drawn color is derived as its opposite (backgroundColor(!pageWhite)
-	// in spirit -- here, "white"/"black" passed to ringSVG), same as
-	// backButton.colors() does for its own icon color.
+	// pageWhite mirrors View.backgroundBlack negated (!backgroundBlack);
+	// the ring's actual drawn color is derived as its opposite
+	// (backgroundColor(!pageWhite) in spirit -- here, "white"/"black"
+	// passed to ringSVG), same as backButton.colors() does for its own
+	// icon color.
 	pageWhite bool
 }
 
@@ -152,7 +153,7 @@ func (r *progressRing) SetProgress(fraction float64) {
 }
 
 // SetPageBackgroundWhite updates the ring's contrast color -- called
-// from View.setBackgroundWhite alongside backButton.SetPageBackgroundWhite.
+// from View.setBackgroundBlack alongside backButton.SetPageBackgroundWhite.
 func (r *progressRing) SetPageBackgroundWhite(pageWhite bool) {
 	if pageWhite == r.pageWhite {
 		return

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/layout"
@@ -245,6 +246,64 @@ type View struct {
 	grid          *widget.GridWrap
 	gridContainer *fyne.Container
 	container     *fyne.Container
+	settingsBtn   *librarySettingsButton
+
+	// blackBackground is the Settings dialog's "Background color"
+	// Black/White toggle (see internal/settings.Show); bgRect/gridTheme/
+	// outerTheme are the pieces that actually realize it -- see baseTheme
+	// and SetBlackBackground.
+	blackBackground bool
+	bgRect          *canvas.Rectangle
+	gridTheme       *container.ThemeOverride
+	outerTheme      *container.ThemeOverride
+}
+
+// libraryDarkBackgroundColor/libraryDarkForegroundColor/
+// libraryDarkDisabledColor are libraryDarkTheme's fixed colors: a solid
+// black background, a near-white for ordinary text/icons
+// (ColorNameForeground), and a legible light grey for
+// widget.LowImportance elements (ColorNameDisabled -- e.g.
+// refreshBreadcrumb's buttons), which would otherwise inherit whatever
+// very-low-contrast ColorNameDisabled shade the ambient light/dark theme
+// defines (see mutedTheme's identical concern for the tile status label,
+// in tile.go -- deliberately not fixed here too, see baseTheme's doc
+// comment).
+//
+// libraryDarkButtonColor/libraryDarkHoverColor cover widget.Button's own
+// hover feedback: a LowImportance button (refreshBreadcrumb's buttons)
+// has no fill at all until hovered, at which point Fyne blends
+// ColorNameButton (the base, left transparent here too, same as its
+// un-hovered state) with ColorNameHover (ColorNameButton's translucent
+// "highlight" overlay). We override this for darkmode
+var (
+	libraryDarkBackgroundColor = color.Black
+	libraryDarkForegroundColor = color.NRGBA{R: 0xf2, G: 0xf2, B: 0xf2, A: 0xff}
+	libraryDarkDisabledColor   = color.NRGBA{R: 0xc0, G: 0xc0, B: 0xc0, A: 0xff}
+	libraryDarkButtonColor     = color.Transparent
+	libraryDarkHoverColor      = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x28}
+)
+
+// libraryDarkTheme is the Library view's "Background color" black-mode
+// override -- see baseTheme. Delegates every other lookup unchanged, same
+// pattern as gridThemeOverride/mutedTheme.
+type libraryDarkTheme struct {
+	fyne.Theme
+}
+
+func (d libraryDarkTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) color.Color {
+	switch name {
+	case theme.ColorNameBackground:
+		return libraryDarkBackgroundColor
+	case theme.ColorNameForeground:
+		return libraryDarkForegroundColor
+	case theme.ColorNameDisabled:
+		return libraryDarkDisabledColor
+	case theme.ColorNameButton:
+		return libraryDarkButtonColor
+	case theme.ColorNameHover:
+		return libraryDarkHoverColor
+	}
+	return d.Theme.Color(name, variant)
 }
 
 // New builds a Library view and immediately starts loading the folder
@@ -259,8 +318,10 @@ type View struct {
 // hideDuplicateSeriesNames and hideFileExtensions are those settings'
 // initial values (from config); see SetHideDuplicateSeriesNames and
 // SetHideFileExtensions to change them after construction.
-func New(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), hideDuplicateSeriesNames bool, hideFileExtensions bool, onToggleFullScreen func()) *View {
-	return newView(win, worker, state, onSettings, onOpenComic, initialFolderPath, onFolderChanged, fyne.Do, hideDuplicateSeriesNames, hideFileExtensions, onToggleFullScreen)
+// blackBackground is the "Background color" setting's initial value; see
+// SetBlackBackground to change it after construction.
+func New(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool, onToggleFullScreen func()) *View {
+	return newView(win, worker, state, onSettings, onOpenComic, initialFolderPath, onFolderChanged, fyne.Do, hideDuplicateSeriesNames, hideFileExtensions, blackBackground, onToggleFullScreen)
 }
 
 // newView is New's real constructor, taking dispatch explicitly so tests
@@ -271,32 +332,89 @@ func New(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings 
 // caller's next line overwrites it (confirmed directly: go test -race
 // flagged exactly this when the field was mutated post-construction
 // instead).
-func newView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), dispatch func(func()), hideDuplicateSeriesNames bool, hideFileExtensions bool, onToggleFullScreen func()) *View {
-	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, covers: newCoverLoader(coverCacheCapacity, coverWorkers), onOpenComic: onOpenComic, initialFolderPath: initialFolderPath, onFolderChanged: onFolderChanged, hideDuplicateSeriesNames: hideDuplicateSeriesNames, hideFileExtensions: hideFileExtensions, onToggleFullScreen: onToggleFullScreen, selected: -1, folderChildMemory: make(map[int64]int64)}
+func newView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), dispatch func(func()), hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool, onToggleFullScreen func()) *View {
+	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, covers: newCoverLoader(coverCacheCapacity, coverWorkers), onOpenComic: onOpenComic, initialFolderPath: initialFolderPath, onFolderChanged: onFolderChanged, hideDuplicateSeriesNames: hideDuplicateSeriesNames, hideFileExtensions: hideFileExtensions, blackBackground: blackBackground, onToggleFullScreen: onToggleFullScreen, selected: -1, folderChildMemory: make(map[int64]int64)}
 
 	unreadCheck := widget.NewCheck("Unread first", func(checked bool) {
 		v.unreadFirst = checked
 		v.refreshGrid()
 	})
-	settingsBtn := widget.NewButtonWithIcon("", theme.SettingsIcon(), onSettings)
-	toolbar := container.NewHBox(unreadCheck, layout.NewSpacer(), settingsBtn)
+	v.settingsBtn = newLibrarySettingsButton(v.blackBackground, onSettings)
+	toolbar := container.NewHBox(unreadCheck, layout.NewSpacer(), v.settingsBtn)
 
 	v.breadcrumbRow = container.NewHBox()
 	v.grid = widget.NewGridWrap(v.itemCount, v.createItem, v.updateItem)
-	v.gridContainer = container.New(layout.NewCustomPaddedLayout(0, 0, gridPadding, 0), container.NewThemeOverride(v.grid, gridThemeOverride{theme.DefaultTheme()}))
+	v.gridTheme = container.NewThemeOverride(v.grid, gridThemeOverride{v.baseTheme()})
+	v.gridContainer = container.New(layout.NewCustomPaddedLayout(0, 0, gridPadding, 0), v.gridTheme)
 
 	topRow := container.New(layout.NewCustomPaddedLayout(0, 0, breadcrumbPadding, breadcrumbPadding), container.NewVBox(v.breadcrumbRow, toolbar))
 
-	v.container = container.NewBorder(
+	innerContent := container.NewBorder(
 		topRow,
 		nil, nil, nil,
 		v.gridContainer,
 	)
+	v.outerTheme = container.NewThemeOverride(innerContent, v.baseTheme())
+	v.bgRect = canvas.NewRectangle(v.backgroundFillColor())
+	v.container = container.NewStack(v.bgRect, v.outerTheme)
 
 	win.Canvas().SetOnTypedKey(v.typedKey)
 
 	v.refreshTree()
 	return v
+}
+
+// baseTheme returns the theme every color lookup within this View should
+// ultimately resolve against: libraryDarkTheme (wrapping the plain
+// default theme) when blackBackground is set, otherwise the plain default
+// theme itself. gridThemeOverride (wrapping v.grid, so every tile's title
+// label included) is constructed from this rather than a hardcoded
+// theme.DefaultTheme() literal -- unlike mutedTheme's per-tile status
+// label override (see tile.go), which stays deliberately pinned to the
+// plain default theme (see the View.blackBackground field's doc comment)
+// -- because gridThemeOverride wraps the *entire* grid, including every
+// tile's title label: leaving it hardcoded would silently block
+// SetBlackBackground's outer override from ever reaching that text.
+func (v *View) baseTheme() fyne.Theme {
+	if v.blackBackground {
+		return libraryDarkTheme{theme.DefaultTheme()}
+	}
+	return theme.DefaultTheme()
+}
+
+// backgroundFillColor returns bgRect's fill for the current
+// blackBackground state: solid black when on, transparent (letting the
+// window's own ordinary background show through unchanged) when off.
+func (v *View) backgroundFillColor() color.Color {
+	if v.blackBackground {
+		return libraryDarkBackgroundColor
+	}
+	return color.Transparent
+}
+
+// SetBlackBackground updates the Library view's "Background color"
+// setting: true paints bgRect solid black and rewires both ThemeOverrides
+// (the grid's own, and the outer one wrapping the whole view) to
+// libraryDarkTheme, so tile titles and toolbar/breadcrumb text/buttons
+// switch to near-white; false restores the ordinary theme background. A
+// no-op if black already matches the current state, same guard shape as
+// SetHideDuplicateSeriesNames/SetHideFileExtensions.
+func (v *View) SetBlackBackground(black bool) {
+	if v.blackBackground == black {
+		return
+	}
+	v.blackBackground = black
+
+	v.bgRect.FillColor = v.backgroundFillColor()
+	v.bgRect.Refresh()
+
+	v.gridTheme.Theme = gridThemeOverride{v.baseTheme()}
+	v.gridTheme.Refresh()
+
+	v.outerTheme.Theme = v.baseTheme()
+	v.outerTheme.Refresh()
+
+	v.settingsBtn.SetDark(black)
 }
 
 // typedKey handles F (toggle fullscreen), Backspace (go up one folder
@@ -684,6 +802,11 @@ func (v *View) refreshBreadcrumb() {
 		}
 	}
 	v.breadcrumbRow.Refresh()
+	// container.ThemeOverride's own doc comment: content added to its
+	// subtree *after* construction (like these freshly-built buttons)
+	// needs an explicit Refresh() on the override itself to pick up its
+	// theme, otherwise they can stay colored stale until a later refresh
+	v.outerTheme.Refresh()
 }
 
 func (v *View) showComicMenu(c yacreader.Comic, e *fyne.PointEvent) {

@@ -77,7 +77,7 @@ func (a *application) openLibrary(dir, name string) {
 	if err := config.Save(a.configPath, a.cfg); err != nil {
 		dialog.ShowError(err, a.win)
 	}
-	a.libraryView = library.New(a.win, a.worker, a.state, a.openSettings, a.onOpenComic, a.cfg.LastFolderPath, a.onFolderChanged, a.cfg.HideDuplicateSeriesNames, a.cfg.HideFileExtensions, a.toggleFullScreen)
+	a.libraryView = library.New(a.win, a.worker, a.state, a.openSettings, a.onOpenComic, a.cfg.LastFolderPath, a.onFolderChanged, a.cfg.HideDuplicateSeriesNames, a.cfg.HideFileExtensions, a.cfg.LibraryBlackBackground, a.toggleFullScreen)
 	a.win.SetContent(a.libraryView.CanvasObject())
 }
 
@@ -109,10 +109,11 @@ func (a *application) openSettings() {
 	if hasExisting {
 		current = a.cfg.Libraries[0]
 	}
-	settings.Show(a.win, current, hasExisting, a.cfg.HideDuplicateSeriesNames, a.cfg.HideFileExtensions, firstrun.PickLibrary,
-		func(name, dir string, hideDuplicateSeriesNames bool, hideFileExtensions bool) {
+	settings.Show(a.win, current, hasExisting, a.cfg.HideDuplicateSeriesNames, a.cfg.HideFileExtensions, a.cfg.LibraryBlackBackground, firstrun.PickLibrary,
+		func(name, dir string, hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool) {
 			a.cfg.HideDuplicateSeriesNames = hideDuplicateSeriesNames
 			a.cfg.HideFileExtensions = hideFileExtensions
+			a.cfg.LibraryBlackBackground = blackBackground
 			if hasExisting && dir == current.Dir {
 				a.renameLibrary(name)
 			} else {
@@ -121,6 +122,7 @@ func (a *application) openSettings() {
 			if a.libraryView != nil {
 				a.libraryView.SetHideDuplicateSeriesNames(hideDuplicateSeriesNames)
 				a.libraryView.SetHideFileExtensions(hideFileExtensions)
+				a.libraryView.SetBlackBackground(blackBackground)
 			}
 		},
 		func() {
@@ -146,7 +148,7 @@ func (a *application) onOpenComic(c yacreader.Comic) {
 				dialog.ShowError(err, a.win)
 				return
 			}
-			view := reader.New(a.win, a.worker, a.state, issueDisplayName(c), a.state.CoverPath(c.Hash), result.(image.Image), a.backToLibrary, a.cfg.ReaderBackgroundWhite, a.onReaderBackgroundColorChanged, reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode), a.onReaderPageDisplayModeChanged, a.cfg.ReaderSpreadAutoDetect, a.onReaderSpreadAutoDetectChanged, a.cfg.ReaderDetectBorders, a.onReaderDetectBordersChanged, a.cfg.ReaderBorderDetectionSensitive, a.onReaderBorderSensitivityChanged, a.cfg.ReaderShowProgressRing, a.onReaderShowProgressRingChanged, a.toggleFullScreen)
+			view := reader.New(a.win, a.worker, a.state, issueDisplayName(c), a.state.CoverPath(c.Hash), result.(image.Image), a.backToLibrary, a.cfg.ReaderBackgroundBlack, a.onReaderBackgroundColorChanged, reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode), a.onReaderPageDisplayModeChanged, a.cfg.ReaderSpreadAutoDetect, a.onReaderSpreadAutoDetectChanged, a.cfg.ReaderDetectBorders, a.onReaderDetectBordersChanged, a.cfg.ReaderBorderDetectionSensitive, a.onReaderBorderSensitivityChanged, a.cfg.ReaderShowProgressRing, a.onReaderShowProgressRingChanged, a.toggleFullScreen)
 			a.win.SetContent(view.CanvasObject())
 			a.win.SetTitle(windowTitleForComic(c))
 		})
@@ -192,12 +194,12 @@ func stripKnownExtension(name string) string {
 // onReaderBackgroundColorChanged persists a Reading Settings background-
 // color change (see internal/reader.View's onBackgroundColorChanged
 // param). Updates background and titlebar color immediately.
-func (a *application) onReaderBackgroundColorChanged(white bool) {
-	a.cfg.ReaderBackgroundWhite = white
+func (a *application) onReaderBackgroundColorChanged(black bool) {
+	a.cfg.ReaderBackgroundBlack = black
 	if err := config.Save(a.configPath, a.cfg); err != nil {
 		dialog.ShowError(err, a.win)
 	}
-	applyTitleBarDarkMode(!white)
+	applyTitleBarDarkMode(black)
 }
 
 // onReaderPageDisplayModeChanged persists the pages-per-screen dropdown's
@@ -388,7 +390,6 @@ func main() {
 	// timing), and finishes before openLibrary/openSettings ever submits
 	// the first bit of async content-loading work.
 	win.Show()
-	applyTitleBarDarkMode(!cfg.ReaderBackgroundWhite)
 	if cfg.WindowMaximized {
 		// win.Resize above already set the window to its remembered
 		// normal (non-maximized) size; maximizing it now, on top of
@@ -411,8 +412,12 @@ func main() {
 		a.cfg.HideFileExtensions = true
 		a.cfg.ReaderSpreadAutoDetect = true
 		a.cfg.ReaderShowProgressRing = true
+		a.cfg.LibraryBlackBackground = true
+		a.cfg.ReaderBackgroundBlack = true
 		a.openSettings()
 	}
+
+	applyTitleBarDarkMode(a.cfg.ReaderBackgroundBlack)
 
 	fyneApp.Run()
 }

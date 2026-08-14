@@ -14,7 +14,7 @@ func TestShowReadingSettings_SeedsToggleFromCurrentValue(t *testing.T) {
 	d := showReadingSettings(win, true, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {})
 
 	if !d.toggle.Toggled {
-		t.Error("toggle.Toggled = false, want true (seeded from backgroundWhite=true)")
+		t.Error("toggle.Toggled = false, want true (seeded from backgroundBlack=true)")
 	}
 }
 
@@ -27,7 +27,7 @@ func TestShowReadingSettings_ToggleChange_AppliesImmediately(t *testing.T) {
 
 	var called bool
 	var got bool
-	d := showReadingSettings(win, false, func(white bool) { called = true; got = white }, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {})
+	d := showReadingSettings(win, false, func(black bool) { called = true; got = black }, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {})
 
 	test.Tap(d.toggle)
 

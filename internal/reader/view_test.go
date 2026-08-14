@@ -144,12 +144,12 @@ func (f *fakeEngine) CloseComic() error {
 // reasoning as internal/library's identically-named helper: Fyne's test
 // driver doesn't marshal fyne.Do the way the real desktop driver does, so
 // tests route dispatch through a channel drained on the test's own
-// goroutine instead. backgroundWhite defaults to false (black) and
+// goroutine instead. backgroundBlack defaults to true (black) and
 // onBackgroundColorChanged to nil -- see newTestViewWithBackground for
 // tests that need to control or observe those.
 func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, onBack func()) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, "", "", firstPage, onBack, false, nil, PageDisplaySingle, nil, false, nil, false, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, "", "", firstPage, onBack, true, nil, PageDisplaySingle, nil, false, nil, false, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -165,9 +165,9 @@ func testToggleFullScreen(win fyne.Window) func() {
 // newTestViewWithBackground is newTestView plus explicit control over the
 // background-color constructor param and its change callback, for tests
 // that exercise the Reading Settings background-color feature.
-func newTestViewWithBackground(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, backgroundWhite bool, onBackgroundColorChanged func(bool)) (*View, chan func()) {
+func newTestViewWithBackground(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, backgroundBlack bool, onBackgroundColorChanged func(bool)) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, "", "", firstPage, func() {}, backgroundWhite, onBackgroundColorChanged, PageDisplaySingle, nil, false, nil, false, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, "", "", firstPage, func() {}, backgroundBlack, onBackgroundColorChanged, PageDisplaySingle, nil, false, nil, false, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -179,7 +179,7 @@ func newTestViewWithBackground(win fyne.Window, worker *engineworker.Worker, sta
 // must drainOne(t, pending) once before asserting on the initial display.
 func newTestViewWithPages(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, pageMode PageDisplayMode, onPageDisplayModeChanged func(PageDisplayMode)) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, "", "", firstPage, func() {}, false, nil, pageMode, onPageDisplayModeChanged, false, nil, false, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, "", "", firstPage, func() {}, true, nil, pageMode, onPageDisplayModeChanged, false, nil, false, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -190,7 +190,7 @@ func newTestViewWithPages(win fyne.Window, worker *engineworker.Worker, state En
 // once before asserting on the initial display.
 func newTestViewWithAutoDetect(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, pageMode PageDisplayMode, autoDetectSpreads bool) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, "", "", firstPage, func() {}, false, nil, pageMode, nil, autoDetectSpreads, nil, false, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, "", "", firstPage, func() {}, true, nil, pageMode, nil, autoDetectSpreads, nil, false, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -199,7 +199,7 @@ func newTestViewWithAutoDetect(win fyne.Window, worker *engineworker.Worker, sta
 // for tests exercising the "Detect page borders" feature.
 func newTestViewWithDetectBorders(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, detectBorders bool, onDetectBordersChanged func(bool)) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, "", "", firstPage, func() {}, false, nil, PageDisplaySingle, nil, false, nil, detectBorders, onDetectBordersChanged, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, "", "", firstPage, func() {}, true, nil, PageDisplaySingle, nil, false, nil, detectBorders, onDetectBordersChanged, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -209,7 +209,7 @@ func newTestViewWithDetectBorders(win fyne.Window, worker *engineworker.Worker, 
 // meaningless without detectBorders also on, so both are set together.
 func newTestViewWithBorderSensitivity(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, detectBorders, borderSensitive bool, onBorderSensitivityChanged func(bool)) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, "", "", firstPage, func() {}, false, nil, PageDisplaySingle, nil, false, nil, detectBorders, nil, borderSensitive, onBorderSensitivityChanged, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, "", "", firstPage, func() {}, true, nil, PageDisplaySingle, nil, false, nil, detectBorders, nil, borderSensitive, onBorderSensitivityChanged, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -218,7 +218,7 @@ func newTestViewWithBorderSensitivity(win fyne.Window, worker *engineworker.Work
 // tests exercising the "Show circular progress bar" feature.
 func newTestViewWithProgressRing(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, showProgressRing bool, onShowProgressRingChanged func(bool)) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, "", "", firstPage, func() {}, false, nil, PageDisplaySingle, nil, false, nil, false, nil, false, nil, showProgressRing, onShowProgressRingChanged, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	v := newView(win, worker, state, "", "", firstPage, func() {}, true, nil, PageDisplaySingle, nil, false, nil, false, nil, false, nil, showProgressRing, onShowProgressRingChanged, testToggleFullScreen(win), func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -1116,9 +1116,10 @@ func TestView_TopBar_OverlaysWithoutShrinkingPageImage(t *testing.T) {
 }
 
 // TestView_InitialBackgroundColor_FromConstructorParam confirms New's
-// backgroundWhite param seeds pageArea's letterbox background --
-// defaulting to black is enforced by the caller (cmd/longbox-reader's
-// Config.ReaderBackgroundWhite zero value), not by View itself.
+// backgroundBlack param seeds pageArea's letterbox background --
+// defaulting to black for a brand new install is enforced by the caller
+// (cmd/longbox-reader's main() seeding Config.ReaderBackgroundBlack to
+// true), not by View itself.
 func TestView_InitialBackgroundColor_FromConstructorParam(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{pages: testPages(1), current: 0}
@@ -1126,40 +1127,40 @@ func TestView_InitialBackgroundColor_FromConstructorParam(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, _ := newTestViewWithBackground(win, worker, engine, testPage(), true, nil)
+	v, _ := newTestViewWithBackground(win, worker, engine, testPage(), false, nil)
 
 	if v.pageArea.bg.FillColor != color.White {
-		t.Errorf("pageArea.bg.FillColor = %v, want white (backgroundWhite=true passed to New)", v.pageArea.bg.FillColor)
+		t.Errorf("pageArea.bg.FillColor = %v, want white (backgroundBlack=false passed to New)", v.pageArea.bg.FillColor)
 	}
 }
 
-// TestView_SetBackgroundWhite_UpdatesPageAreaAndCallsCallback covers the
+// TestView_SetBackgroundBlack_UpdatesPageAreaAndCallsCallback covers the
 // Reading Settings toggle's effect (see readingsettings.go/topbar.go's
 // settings cog): applying immediately means the page area's letterbox
 // color must change right away, and the change must be reported back to
 // the caller (main.go persists it to config.json) via
 // onBackgroundColorChanged.
-func TestView_SetBackgroundWhite_UpdatesPageAreaAndCallsCallback(t *testing.T) {
+func TestView_SetBackgroundBlack_UpdatesPageAreaAndCallsCallback(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{pages: testPages(1), current: 0}
 	worker := engineworker.New()
 	defer worker.Close()
 
 	var called bool
-	var gotWhite bool
+	var gotBlack bool
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, _ := newTestViewWithBackground(win, worker, engine, testPage(), false, func(white bool) {
+	v, _ := newTestViewWithBackground(win, worker, engine, testPage(), true, func(black bool) {
 		called = true
-		gotWhite = white
+		gotBlack = black
 	})
 
-	v.setBackgroundWhite(true)
+	v.setBackgroundBlack(false)
 
 	if v.pageArea.bg.FillColor != color.White {
-		t.Errorf("pageArea.bg.FillColor = %v after setBackgroundWhite(true), want white", v.pageArea.bg.FillColor)
+		t.Errorf("pageArea.bg.FillColor = %v after setBackgroundBlack(false), want white", v.pageArea.bg.FillColor)
 	}
-	if !called || !gotWhite {
-		t.Errorf("onBackgroundColorChanged called = %v with %v, want true with true", called, gotWhite)
+	if !called || gotBlack {
+		t.Errorf("onBackgroundColorChanged called = %v with %v, want true with false", called, gotBlack)
 	}
 }
 
@@ -1207,7 +1208,7 @@ func TestView_BackButton_TracksBarVisibility_AcrossShowAndAutoHide(t *testing.T)
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestViewWithBackground(win, worker, engine, testPage(), true, nil)
+	v, pending := newTestViewWithBackground(win, worker, engine, testPage(), false, nil)
 	win.SetContent(v.CanvasObject())
 
 	if v.backButton.bg.FillColor != color.White {
@@ -1225,24 +1226,24 @@ func TestView_BackButton_TracksBarVisibility_AcrossShowAndAutoHide(t *testing.T)
 	}
 }
 
-// TestView_SetBackgroundWhite_SyncsBackButtonPageColor confirms a
+// TestView_SetBackgroundBlack_SyncsBackButtonPageColor confirms a
 // Reading Settings background-color change also updates backButton's
 // own page-matching scheme, not just pageArea's letterbox color.
-func TestView_SetBackgroundWhite_SyncsBackButtonPageColor(t *testing.T) {
+func TestView_SetBackgroundBlack_SyncsBackButtonPageColor(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{pages: testPages(1), current: 0}
 	worker := engineworker.New()
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, _ := newTestViewWithBackground(win, worker, engine, testPage(), false, nil)
+	v, _ := newTestViewWithBackground(win, worker, engine, testPage(), true, nil)
 	win.SetContent(v.CanvasObject())
 
-	v.setBackgroundWhite(true)
+	v.setBackgroundBlack(false)
 	v.backButton.SetBarVisible(false) // simulate the bars having already faded
 
 	if v.backButton.bg.FillColor != color.White {
-		t.Errorf("backButton.bg.FillColor = %v, want white after setBackgroundWhite(true) while bars hidden", v.backButton.bg.FillColor)
+		t.Errorf("backButton.bg.FillColor = %v, want white after setBackgroundBlack(false) while bars hidden", v.backButton.bg.FillColor)
 	}
 }
 
@@ -1250,7 +1251,7 @@ func TestView_SetBackgroundWhite_SyncsBackButtonPageColor(t *testing.T) {
 // pageMode param seeds topBar's dropdown to the right option, and that
 // changing the selection reports back through onPageDisplayModeChanged --
 // the same round trip
-// TestView_SetBackgroundWhite_UpdatesPageAreaAndCallsCallback covers for
+// TestView_SetBackgroundBlack_UpdatesPageAreaAndCallsCallback covers for
 // the background-color toggle.
 func TestView_PageDisplayMode_SeedsDropdownAndInvokesCallback(t *testing.T) {
 	_ = test.NewApp()
@@ -1757,22 +1758,22 @@ func TestView_SetShowProgressRing_TogglesVisibilityAndCallsCallback(t *testing.T
 	}
 }
 
-// TestView_SetBackgroundWhite_SyncsProgressRingColor confirms a Reading
+// TestView_SetBackgroundBlack_SyncsProgressRingColor confirms a Reading
 // Settings background-color change also updates progressRing's own
 // contrast color, not just pageArea's letterbox color and backButton.
-func TestView_SetBackgroundWhite_SyncsProgressRingColor(t *testing.T) {
+func TestView_SetBackgroundBlack_SyncsProgressRingColor(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{pages: testPages(1), current: 0}
 	worker := engineworker.New()
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, _ := newTestViewWithBackground(win, worker, engine, testPage(), false, nil)
+	v, _ := newTestViewWithBackground(win, worker, engine, testPage(), true, nil)
 
-	v.setBackgroundWhite(true)
+	v.setBackgroundBlack(false)
 
 	if !v.progressRing.pageWhite {
-		t.Error("progressRing.pageWhite = false after setBackgroundWhite(true), want true")
+		t.Error("progressRing.pageWhite = false after setBackgroundBlack(false), want true")
 	}
 }
 

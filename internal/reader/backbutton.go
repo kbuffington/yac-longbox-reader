@@ -106,7 +106,7 @@ func (b *backButton) SetBarVisible(visible bool) {
 }
 
 // SetPageBackgroundWhite mirrors the Reading Settings "Background
-// color" toggle (see View.setBackgroundWhite). Only affects the
+// color" toggle (see View.setBackgroundBlack). Only affects the
 // button's own color scheme once the bars are hidden.
 func (b *backButton) SetPageBackgroundWhite(white bool) {
 	if white == b.pageWhite {

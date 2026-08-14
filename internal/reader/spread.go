@@ -7,7 +7,7 @@ import "image"
 // persisted via internal/config.Config.ReaderPageDisplayMode. Exported so
 // cmd/longbox-reader/main.go can pass a value across the package boundary
 // without reaching into reader-internal details -- same role
-// ReaderBackgroundWhite's plain bool plays for the background-color
+// ReaderBackgroundBlack's plain bool plays for the background-color
 // setting, just three-valued instead of two.
 type PageDisplayMode int
 

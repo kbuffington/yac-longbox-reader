@@ -3,6 +3,7 @@ package library
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"testing"
 	"time"
 
@@ -45,10 +46,10 @@ func (f *fakeEngine) SetRead(c yacreader.Comic, read bool) error {
 // running the received closure on drainOne's caller (the test's own
 // goroutine, every time) keeps all Fyne widget work on a single goroutine
 // in tests, sidestepping that limitation entirely.
-func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), hideDuplicateSeriesNames bool, hideFileExtensions bool) (*View, chan func()) {
+func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool) (*View, chan func()) {
 	pending := make(chan func(), 8)
 	onToggleFullScreen := func() { win.SetFullScreen(!win.FullScreen()) }
-	v := newView(win, worker, state, onSettings, onOpenComic, initialFolderPath, onFolderChanged, func(fn func()) { pending <- fn }, hideDuplicateSeriesNames, hideFileExtensions, onToggleFullScreen)
+	v := newView(win, worker, state, onSettings, onOpenComic, initialFolderPath, onFolderChanged, func(fn func()) { pending <- fn }, hideDuplicateSeriesNames, hideFileExtensions, blackBackground, onToggleFullScreen)
 	return v, pending
 }
 
@@ -89,6 +90,131 @@ func drainUntil(t *testing.T, pending chan func(), cond func() bool) {
 		case <-time.After(remaining):
 			t.Fatal("condition was not met within 2s of dispatched UI updates")
 		}
+	}
+}
+
+// TestLibraryDarkTheme_Color_RedirectsBackgroundForegroundDisabled
+// confirms libraryDarkTheme -- the Library view's "Background color"
+// black-mode override (see View.baseTheme) -- redirects the colors that
+// make the black background and its text/buttons readable.
+// ColorNameButton/ColorNameHover are the regression-test half of this:
+// widget.Button's LowImportance style (used by refreshBreadcrumb's
+// buttons) shows no fill at all until hovered, at which point it blends
+// ColorNameButton (base) with ColorNameHover (a translucent tint) --
+// left un-redirected, that blend used Fyne's plain default theme's
+// light-mode-tuned hover color, painting a light-grey box behind the
+// near-white breadcrumb text on hover and making it unreadable.
+func TestLibraryDarkTheme_Color_RedirectsBackgroundForegroundDisabled(t *testing.T) {
+	base := theme.DefaultTheme()
+	d := libraryDarkTheme{base}
+
+	if got := d.Color(theme.ColorNameBackground, theme.VariantLight); got != libraryDarkBackgroundColor {
+		t.Errorf("Color(ColorNameBackground) = %v, want %v", got, libraryDarkBackgroundColor)
+	}
+	if got := d.Color(theme.ColorNameForeground, theme.VariantLight); got != libraryDarkForegroundColor {
+		t.Errorf("Color(ColorNameForeground) = %v, want %v", got, libraryDarkForegroundColor)
+	}
+	if got := d.Color(theme.ColorNameDisabled, theme.VariantLight); got != libraryDarkDisabledColor {
+		t.Errorf("Color(ColorNameDisabled) = %v, want %v", got, libraryDarkDisabledColor)
+	}
+	if got := d.Color(theme.ColorNameButton, theme.VariantLight); got != libraryDarkButtonColor {
+		t.Errorf("Color(ColorNameButton) = %v, want %v", got, libraryDarkButtonColor)
+	}
+	if got := d.Color(theme.ColorNameHover, theme.VariantLight); got != libraryDarkHoverColor {
+		t.Errorf("Color(ColorNameHover) = %v, want %v", got, libraryDarkHoverColor)
+	}
+}
+
+// TestLibraryDarkTheme_Color_PassesThroughOtherNames confirms the
+// override is scoped to exactly those three names -- every other
+// color/size/font/icon lookup must still resolve normally, same as
+// gridThemeOverride/mutedTheme.
+func TestLibraryDarkTheme_Color_PassesThroughOtherNames(t *testing.T) {
+	base := theme.DefaultTheme()
+	d := libraryDarkTheme{base}
+
+	got := d.Color(theme.ColorNamePrimary, theme.VariantLight)
+	want := base.Color(theme.ColorNamePrimary, theme.VariantLight)
+	if got != want {
+		t.Errorf("Color(ColorNamePrimary) = %v, want unchanged %v", got, want)
+	}
+}
+
+func TestNewView_BlackBackgroundTrue_PaintsBlackBgRect(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}}}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, true)
+
+	if v.bgRect.FillColor != libraryDarkBackgroundColor {
+		t.Errorf("bgRect.FillColor = %v, want %v (black mode on)", v.bgRect.FillColor, libraryDarkBackgroundColor)
+	}
+}
+
+func TestNewView_BlackBackgroundFalse_LeavesBgRectTransparent(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}}}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
+
+	if v.bgRect.FillColor != color.Transparent {
+		t.Errorf("bgRect.FillColor = %v, want color.Transparent (black mode off)", v.bgRect.FillColor)
+	}
+}
+
+func TestView_SetBlackBackground_UpdatesBgRectColorLive(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}}}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
+
+	v.SetBlackBackground(true)
+	if v.bgRect.FillColor != libraryDarkBackgroundColor {
+		t.Errorf("bgRect.FillColor after SetBlackBackground(true) = %v, want %v", v.bgRect.FillColor, libraryDarkBackgroundColor)
+	}
+
+	v.SetBlackBackground(false)
+	if v.bgRect.FillColor != color.Transparent {
+		t.Errorf("bgRect.FillColor after SetBlackBackground(false) = %v, want color.Transparent", v.bgRect.FillColor)
+	}
+}
+
+// TestView_SetBlackBackground_UpdatesGridAndOuterThemeOverrides confirms
+// SetBlackBackground doesn't just repaint bgRect -- it also rewires both
+// ThemeOverrides (the grid's own, and the outer one wrapping the whole
+// view) to the new base theme, which is what actually makes tile titles
+// and toolbar/breadcrumb text/buttons switch to white -- see baseTheme's
+// doc comment for why the grid's override needs its own explicit rebuild
+// rather than inheriting the outer one automatically.
+func TestView_SetBlackBackground_UpdatesGridAndOuterThemeOverrides(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}}}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
+
+	v.SetBlackBackground(true)
+
+	if got := v.outerTheme.Theme.Color(theme.ColorNameBackground, theme.VariantLight); got != libraryDarkBackgroundColor {
+		t.Errorf("outerTheme.Theme's ColorNameBackground = %v, want %v", got, libraryDarkBackgroundColor)
+	}
+	if got := v.gridTheme.Theme.Color(theme.ColorNameBackground, theme.VariantLight); got != libraryDarkBackgroundColor {
+		t.Errorf("gridTheme.Theme's ColorNameBackground = %v, want %v (grid override must compose with the black theme, not stay pinned to the plain default)", got, libraryDarkBackgroundColor)
+	}
+	// gridThemeOverride's own suppression must still hold after rewiring.
+	if got := v.gridTheme.Theme.Color(theme.ColorNameShadow, theme.VariantLight); got != color.Transparent {
+		t.Errorf("gridTheme.Theme's ColorNameShadow = %v, want color.Transparent (gridThemeOverride's own suppression)", got)
 	}
 }
 
@@ -166,7 +292,7 @@ func TestView_SetHideDuplicateSeriesNames_UpdatesDisplayedLabels(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -247,7 +373,7 @@ func TestView_SetHideFileExtensions_UpdatesDisplayedLabels(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -282,7 +408,7 @@ func TestView_RendersFoldersThenComics(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending) // 1/2: folder tree load, which kicks off the comics load
@@ -308,7 +434,7 @@ func TestView_ContextMenuMarksRead(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending) // 1/2: folder tree load, which kicks off the comics load
@@ -347,7 +473,7 @@ func TestView_InitialFolderPath_ResolvesToSavedFolder(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "/Saga", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "/Saga", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending) // 1/2: folder tree load, which resolves initialFolderPath and kicks off the comics load
@@ -373,7 +499,7 @@ func TestView_InitialFolderPath_UnknownFolder_FallsBackToRoot(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "/deleted-folder", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "/deleted-folder", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -398,7 +524,7 @@ func TestView_OpenFolder_NotifiesFolderChanged(t *testing.T) {
 
 	var notified []string
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(p string) { notified = append(notified, p) }, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(p string) { notified = append(notified, p) }, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending) // folder tree load -- also fires the initial notify (root, since initialFolderPath is "")
@@ -425,7 +551,7 @@ func TestView_TappingComicTile_InvokesOnOpenComic(t *testing.T) {
 
 	var opened *yacreader.Comic
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(c yacreader.Comic) { opened = &c }, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(c yacreader.Comic) { opened = &c }, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -460,7 +586,7 @@ func TestView_UpdateItem_SetsStatusLabelText(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -541,7 +667,7 @@ func TestView_UpdateItem_SetsProgressBar(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -579,7 +705,7 @@ func TestView_UpdateItem_RecycledFromComicToFolder_HidesProgressBar(t *testing.T
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -624,7 +750,7 @@ func TestView_Refresh_RefetchesComicsInCurrentFolder(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -654,7 +780,7 @@ func TestView_KeyF_TogglesFullScreen(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, _ := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, _ := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	handler := win.Canvas().OnTypedKey()
@@ -687,7 +813,7 @@ func TestView_KeyBackspace_GoesUpOneFolderLevel(t *testing.T) {
 
 	var notified []string
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(p string) { notified = append(notified, p) }, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(p string) { notified = append(notified, p) }, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending) // folder tree load -- also fires the initial notify (root)
@@ -726,7 +852,7 @@ func TestView_KeyBackspace_AtRoot_DoesNothing(t *testing.T) {
 
 	var notified []string
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(p string) { notified = append(notified, p) }, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(p string) { notified = append(notified, p) }, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending) // folder tree load
@@ -761,7 +887,7 @@ func TestSelectIndex_ClampsIntoRange(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -784,7 +910,7 @@ func TestSelectIndex_NoOpOnEmptyFolder(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -808,7 +934,7 @@ func TestClearSelection_ResetsToMinusOne(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -829,7 +955,7 @@ func TestActivateItem_OutOfRange_NoOp(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) { opened = true }, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) { opened = true }, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -859,7 +985,7 @@ func TestActivateItem_Comic_SelectsAndInvokesOnOpenComic(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(c yacreader.Comic) { opened = &c }, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(c yacreader.Comic) { opened = &c }, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -888,7 +1014,7 @@ func TestActivateItem_Folder_SelectsAndDescends(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -918,7 +1044,7 @@ func TestView_TappingTile_MovesSelectionCursor(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -953,7 +1079,7 @@ func TestView_KeyLeftRight_MovesSelectionByOne(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -995,7 +1121,7 @@ func TestView_KeyHomeEnd_JumpsToFirstAndLast(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -1034,7 +1160,7 @@ func TestView_KeyUpDown_MovesSelectionByColumnCount(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 	win.Resize(fyne.NewSize(1200, 800))
 
@@ -1085,7 +1211,7 @@ func TestView_KeyPageUpDown_MovesSelectionByVisibleRowCount(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 	win.Resize(fyne.NewSize(1200, 800))
 
@@ -1134,7 +1260,7 @@ func TestView_KeyPageDown_ClampsAtLastIndex(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -1162,7 +1288,7 @@ func TestView_KeyEnter_ActivatesSelectedItem(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(c yacreader.Comic) { opened = &c }, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(c yacreader.Comic) { opened = &c }, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -1197,7 +1323,7 @@ func TestRefreshGrid_PreservesSelectionAcrossUnreadFirstReorder(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -1230,7 +1356,7 @@ func TestRefreshGrid_PreservesSelectionAcrossRelabel(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -1256,7 +1382,7 @@ func TestRefreshGrid_NothingSelected_StaysUnselected(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -1284,7 +1410,7 @@ func TestView_Backspace_RestoresLastDescendedFolder(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -1302,6 +1428,36 @@ func TestView_Backspace_RestoresLastDescendedFolder(t *testing.T) {
 	}
 }
 
+// TestView_BlackBackgroundAtStartup_BreadcrumbButtonPicksUpDarkTheme is
+// the regression test for a reported bug: breadcrumb buttons are created
+// inside refreshBreadcrumb, called well after newView already
+// constructed outerTheme -- container.ThemeOverride's own doc comment
+// warns that items added to its content *after* construction need an
+// explicit Refresh() call on the override for them to pick up its theme,
+// which refreshBreadcrumb didn't do -- so a startup with blackBackground
+// already true rendered breadcrumb text in Fyne's plain default colors
+// instead of libraryDarkTheme's, until something else (e.g. a later
+// SetBlackBackground call) happened to refresh outerTheme.
+func TestView_BlackBackgroundAtStartup_BreadcrumbButtonPicksUpDarkTheme(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}}}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, true)
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	btn := v.breadcrumbRow.Objects[0].(*widget.Button)
+	got := btn.Theme().Color(theme.ColorNameForeground, theme.VariantDark)
+	if got != libraryDarkForegroundColor {
+		t.Errorf("breadcrumb button's resolved ColorNameForeground = %v, want %v (libraryDarkForegroundColor)", got, libraryDarkForegroundColor)
+	}
+}
+
 func TestView_BreadcrumbClick_RestoresFolder_AcrossMultipleLevels(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{
@@ -1316,7 +1472,7 @@ func TestView_BreadcrumbClick_RestoresFolder_AcrossMultipleLevels(t *testing.T) 
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -1363,7 +1519,7 @@ func TestView_DescendIntoNeverVisitedFolder_ClearsSelection(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -1398,7 +1554,7 @@ func TestView_Refresh_RestoresOpenedComicSelectionAfterReorder(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 	v.unreadFirst = true
 
@@ -1433,7 +1589,7 @@ func TestView_MarkReadViaContextMenu_PreservesSelectionAfterReorder(t *testing.T
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 	v.unreadFirst = true
 
@@ -1462,7 +1618,7 @@ func TestView_UpdateItem_SetsSelectionOutlineForSelectedTile(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -1502,7 +1658,7 @@ func TestView_UpdateItem_ReflectsChangedDataOnRepeatedCallsAtSameIndex(t *testin
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -1542,7 +1698,7 @@ func TestView_Refresh_ReinstallsKeyHandler(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending) // 1/2: folder tree load, which kicks off the comics load
@@ -1600,7 +1756,7 @@ func TestView_UpdateItem_ComicCover_ShowsPlaceholderThenLoadsAsync(t *testing.T)
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -1643,7 +1799,7 @@ func TestView_UpdateItem_ComicCover_CacheHitSkipsPlaceholder(t *testing.T) {
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -1679,7 +1835,7 @@ func TestView_UpdateItem_ComicCover_MissingFileShowsBrokenImageAsync(t *testing.
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -1704,7 +1860,25 @@ func TestView_UpdateItem_FolderWithFirstChildHash_ShowsCoverAndStack(t *testing.
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
+
+	// Blocks the real decode until release closes, so the "still the
+	// placeholder immediately after updateItem" assertion below is
+	// deterministic rather than racing a real background goroutine
+	// (which, for a tiny 4x5 fixture, can finish fast enough to flake) --
+	// same pattern (and the same reason for swapping in a whole new
+	// coverLoader rather than mutating the existing one's decode field)
+	// as TestView_UpdateItem_StaleCoverResult_DoesNotOverwriteRecycledTile.
+	// Installed before win.SetContent/the first drain, since GridWrap's
+	// own internal Refresh -- not just this test's later explicit
+	// updateItem call -- can itself kick off the same hash's decode.
+	release := make(chan struct{})
+	v.covers = newCoverLoader(coverCacheCapacity, coverWorkers)
+	v.covers.decode = func(path string) (image.Image, error) {
+		<-release
+		return decodeCover(path)
+	}
+
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -1724,6 +1898,7 @@ func TestView_UpdateItem_FolderWithFirstChildHash_ShowsCoverAndStack(t *testing.
 		t.Error("folder tile with a FirstChildHash should show both stack layers immediately, not wait for the cover decode")
 	}
 
+	close(release)
 	drainUntil(t, pending, func() bool { return tl.image.Image != coverPlaceholder })
 
 	if b := tl.image.Image.Bounds(); b.Dx() != 4 || b.Dy() != 5 {
@@ -1743,7 +1918,7 @@ func TestView_UpdateItem_FolderWithoutFirstChildHash_ShowsPlainFolderIcon(t *tes
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -1784,7 +1959,7 @@ func TestView_UpdateItem_RecycledFromFolderToComic_HidesFolderStack(t *testing.T
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)
@@ -1831,7 +2006,7 @@ func TestView_UpdateItem_StaleCoverResult_DoesNotOverwriteRecycledTile(t *testin
 	defer worker.Close()
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
-	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false)
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false)
 	win.SetContent(v.CanvasObject())
 
 	drainOne(t, pending)

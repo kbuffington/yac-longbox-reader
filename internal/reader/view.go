@@ -93,8 +93,8 @@ type View struct {
 
 	// onBackgroundColorChanged reports a Reading Settings background-color
 	// change to the caller (cmd/longbox-reader persists it to config.json)
-	// -- see setBackgroundWhite.
-	onBackgroundColorChanged func(white bool)
+	// -- see setBackgroundBlack.
+	onBackgroundColorChanged func(black bool)
 
 	// onPageDisplayModeChanged reports a pages-per-screen dropdown
 	// selection to the caller (cmd/longbox-reader persists it to
@@ -158,7 +158,7 @@ type View struct {
 	pageArea       *pageArea
 	container      *fyne.Container
 
-	backgroundWhite bool
+	backgroundBlack bool
 	pageMode        PageDisplayMode
 
 	// lastScrollPageTurn is when pageAreaScrolled last turned a page
@@ -173,19 +173,19 @@ type View struct {
 // thumbnail's file path (a decode failure or empty path shows a
 // broken-cover placeholder instead). onBack is called once the comic has
 // been closed (see back), so the caller can swap window content back to
-// the Library view. backgroundWhite seeds the page area's letterbox
-// background (see internal/config.Config's ReaderBackgroundWhite, whose
-// zero value is false/black); onBackgroundColorChanged is called with
-// the new value whenever the Reading Settings dialog's toggle changes
-// it, so the caller can persist it.
-func New(win fyne.Window, worker *engineworker.Worker, state Engine, title string, coverPath string, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), detectBorders bool, onDetectBordersChanged func(detect bool), borderSensitive bool, onBorderSensitivityChanged func(sensitive bool), showProgressRing bool, onShowProgressRingChanged func(show bool), onToggleFullScreen func()) *View {
-	return newView(win, worker, state, title, coverPath, firstPage, onBack, backgroundWhite, onBackgroundColorChanged, pageMode, onPageDisplayModeChanged, autoDetectSpreads, onSpreadAutoDetectChanged, detectBorders, onDetectBordersChanged, borderSensitive, onBorderSensitivityChanged, showProgressRing, onShowProgressRingChanged, onToggleFullScreen, fyne.Do)
+// the Library view. backgroundBlack seeds the page area's letterbox
+// background (see internal/config.Config's ReaderBackgroundBlack);
+// onBackgroundColorChanged is called with the new value whenever the
+// Reading Settings dialog's toggle changes it, so the caller can persist
+// it.
+func New(win fyne.Window, worker *engineworker.Worker, state Engine, title string, coverPath string, firstPage image.Image, onBack func(), backgroundBlack bool, onBackgroundColorChanged func(black bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), detectBorders bool, onDetectBordersChanged func(detect bool), borderSensitive bool, onBorderSensitivityChanged func(sensitive bool), showProgressRing bool, onShowProgressRingChanged func(show bool), onToggleFullScreen func()) *View {
+	return newView(win, worker, state, title, coverPath, firstPage, onBack, backgroundBlack, onBackgroundColorChanged, pageMode, onPageDisplayModeChanged, autoDetectSpreads, onSpreadAutoDetectChanged, detectBorders, onDetectBordersChanged, borderSensitive, onBorderSensitivityChanged, showProgressRing, onShowProgressRingChanged, onToggleFullScreen, fyne.Do)
 }
 
 // newView is New's real constructor, taking dispatch explicitly so tests
 // can install their channel-based dispatch -- same reasoning as
 // internal/library's newView.
-func newView(win fyne.Window, worker *engineworker.Worker, state Engine, title string, coverPath string, firstPage image.Image, onBack func(), backgroundWhite bool, onBackgroundColorChanged func(white bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), detectBorders bool, onDetectBordersChanged func(detect bool), borderSensitive bool, onBorderSensitivityChanged func(sensitive bool), showProgressRing bool, onShowProgressRingChanged func(show bool), onToggleFullScreen func(), dispatch func(func())) *View {
+func newView(win fyne.Window, worker *engineworker.Worker, state Engine, title string, coverPath string, firstPage image.Image, onBack func(), backgroundBlack bool, onBackgroundColorChanged func(black bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), detectBorders bool, onDetectBordersChanged func(detect bool), borderSensitive bool, onBorderSensitivityChanged func(sensitive bool), showProgressRing bool, onShowProgressRingChanged func(show bool), onToggleFullScreen func(), dispatch func(func())) *View {
 	v := &View{
 		worker:                     worker,
 		state:                      state,
@@ -193,7 +193,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, title s
 		dispatch:                   dispatch,
 		onBack:                     onBack,
 		onBackgroundColorChanged:   onBackgroundColorChanged,
-		backgroundWhite:            backgroundWhite,
+		backgroundBlack:            backgroundBlack,
 		onPageDisplayModeChanged:   onPageDisplayModeChanged,
 		pageMode:                   pageMode,
 		autoDetectSpreads:          autoDetectSpreads,
@@ -209,19 +209,19 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, title s
 
 	v.topBar = newTopBar(v.pageMode, v.openReadingSettings, v.setPageDisplayMode)
 	v.progressBar = newProgressBar(state.PageCount(), v.seekPage)
-	v.progressRing = newProgressRing(backgroundWhite)
+	v.progressRing = newProgressRing(!backgroundBlack)
 	if showProgressRing {
 		v.progressRing.Show()
 	} else {
 		v.progressRing.Hide()
 	}
 	v.coverPanel = newCoverPanel(title, coverPath, win, v.dispatch)
-	v.backButton = newBackButton(backgroundWhite, v.back)
+	v.backButton = newBackButton(!backgroundBlack, v.back)
 
 	v.pageImageLeft = newReaderPageImage()
 	v.pageImageRight = newReaderPageImage()
 	v.pageImageRight.Hide()
-	v.pageArea = newPageArea(v.pageImageLeft, v.pageImageRight, backgroundColor(backgroundWhite), v.pageAreaTapped)
+	v.pageArea = newPageArea(v.pageImageLeft, v.pageImageRight, backgroundColor(!backgroundBlack), v.pageAreaTapped)
 	v.pageArea.SetOnScrolled(v.pageAreaScrolled)
 
 	// pageArea is the sole layer that determines the window's content
@@ -482,22 +482,26 @@ func (v *View) pageAreaScrolled(deltaY float32) {
 // openReadingSettings shows the Reading Settings dialog (the settings
 // cog's only action -- see topbar.go), seeded with the current settings
 // state and wired to apply changes immediately via
-// setBackgroundWhite/setSpreadAutoDetect/setDetectBorders/setBorderSensitivity.
+// setBackgroundBlack/setSpreadAutoDetect/setDetectBorders/setBorderSensitivity.
 func (v *View) openReadingSettings() {
-	showReadingSettings(v.win, v.backgroundWhite, v.setBackgroundWhite, v.autoDetectSpreads, v.setSpreadAutoDetect, v.detectBorders, v.setDetectBorders, v.borderSensitive, v.setBorderSensitivity, v.showProgressRing, v.setShowProgressRing)
+	showReadingSettings(v.win, v.backgroundBlack, v.setBackgroundBlack, v.autoDetectSpreads, v.setSpreadAutoDetect, v.detectBorders, v.setDetectBorders, v.borderSensitive, v.setBorderSensitivity, v.showProgressRing, v.setShowProgressRing)
 }
 
-// setBackgroundWhite applies a Reading Settings background-color change
+// setBackgroundBlack applies a Reading Settings background-color change
 // immediately (no Save/Cancel staging) to the live page area, then
 // reports it to the caller via onBackgroundColorChanged so it can be
-// persisted.
-func (v *View) setBackgroundWhite(white bool) {
-	v.backgroundWhite = white
+// persisted. backButton/progressRing's own SetPageBackgroundWhite still
+// wants the literal white/black pixel value, not the black-polarity
+// setting, so it's negated here once, at this single boundary between
+// the two -- not threaded as a negation through any further call site.
+func (v *View) setBackgroundBlack(black bool) {
+	v.backgroundBlack = black
+	white := !black
 	v.pageArea.SetBackgroundColor(backgroundColor(white))
 	v.backButton.SetPageBackgroundWhite(white)
 	v.progressRing.SetPageBackgroundWhite(white)
 	if v.onBackgroundColorChanged != nil {
-		v.onBackgroundColorChanged(white)
+		v.onBackgroundColorChanged(black)
 	}
 }
 
