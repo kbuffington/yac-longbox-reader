@@ -5,8 +5,12 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+
+	"longbox-reader/internal/config"
+	"longbox-reader/internal/firstrun"
 )
 
 // libraryRowActiveColor fills the radio dot when a row is the staged-active
@@ -94,3 +98,97 @@ func (r *libraryRowDotRenderer) Refresh() {
 }
 
 func (r *libraryRowDotRenderer) Destroy() {}
+
+// libraryRowEditingBackgroundColor subtly highlights whichever row's
+// Path/Name are currently loaded into the dialog's shared form fields --
+// independent of libraryRowActiveColor, since viewing/renaming a library
+// and staging it as active are two separate actions (see the design doc).
+var libraryRowEditingBackgroundColor = color.NRGBA{R: 0x80, G: 0x80, B: 0x80, A: 0x28}
+
+// libraryRow is one row in the Settings dialog's library list. Rows are
+// immutable once built -- Dialog.refreshLibraryList discards and recreates
+// the whole list from current state on any change, rather than mutating
+// rows in place, so this widget has no Set* methods.
+//
+// Three independent tap targets, matching the design doc's Interaction
+// flows section: the radio dot calls onActivate, the row body (name/path)
+// calls onSelect, and the trash icon calls onDelete -- none of the three
+// also triggers either of the others. This split exists because "view/
+// rename a library" and "stage it as active" must stay independent:
+// otherwise renaming a library that isn't currently active would always
+// also stage it active, and Save would then unnecessarily reopen it.
+type libraryRow struct {
+	widget.BaseWidget
+	onSelect func()
+
+	dot       *libraryRowDot
+	nameLabel *widget.Label
+	pathLabel *widget.Label
+	trashBtn  *widget.Button
+	bg        *canvas.Rectangle
+}
+
+func newLibraryRow(lib config.LibraryConfig, active, editing bool, onActivate, onSelect, onDelete func()) *libraryRow {
+	nameLabel := widget.NewLabel(lib.Name)
+	nameLabel.TextStyle = fyne.TextStyle{Bold: true}
+	pathLabel := widget.NewLabel(firstrun.DisplayPath(lib.Dir))
+	pathLabel.Importance = widget.LowImportance
+
+	trashBtn := widget.NewButtonWithIcon("", theme.DeleteIcon(), onDelete)
+	trashBtn.Importance = widget.LowImportance
+
+	bg := canvas.NewRectangle(color.Transparent)
+	if editing {
+		bg.FillColor = libraryRowEditingBackgroundColor
+	}
+
+	r := &libraryRow{
+		onSelect:  onSelect,
+		dot:       newLibraryRowDot(active, onActivate),
+		nameLabel: nameLabel,
+		pathLabel: pathLabel,
+		trashBtn:  trashBtn,
+		bg:        bg,
+	}
+	r.ExtendBaseWidget(r)
+	return r
+}
+
+func (r *libraryRow) Tapped(_ *fyne.PointEvent) {
+	if r.onSelect != nil {
+		r.onSelect()
+	}
+}
+
+func (r *libraryRow) CreateRenderer() fyne.WidgetRenderer {
+	body := container.NewVBox(r.nameLabel, r.pathLabel)
+	layout := container.NewBorder(nil, nil, r.dot, r.trashBtn, body)
+	return &libraryRowRenderer{bg: r.bg, layout: layout}
+}
+
+type libraryRowRenderer struct {
+	bg     *canvas.Rectangle
+	layout *fyne.Container
+}
+
+func (rr *libraryRowRenderer) Objects() []fyne.CanvasObject {
+	return []fyne.CanvasObject{rr.bg, rr.layout}
+}
+
+func (rr *libraryRowRenderer) MinSize() fyne.Size {
+	return rr.layout.MinSize()
+}
+
+func (rr *libraryRowRenderer) Layout(size fyne.Size) {
+	rr.bg.Resize(size)
+	rr.bg.Move(fyne.NewPos(0, 0))
+	rr.layout.Resize(size)
+	rr.layout.Move(fyne.NewPos(0, 0))
+}
+
+func (rr *libraryRowRenderer) Refresh() {
+	rr.Layout(rr.layout.Size())
+	canvas.Refresh(rr.bg)
+}
+
+func (rr *libraryRowRenderer) Destroy() {}

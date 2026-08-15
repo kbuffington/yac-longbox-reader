@@ -6,6 +6,8 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
+
+	"longbox-reader/internal/config"
 )
 
 func TestNewLibraryRowDot_Active_FillsWithAccentColor(t *testing.T) {
@@ -42,5 +44,118 @@ func TestLibraryRowDot_MinSize_IsNotCollapsed(t *testing.T) {
 	min := d.MinSize()
 	if min.Width < 2 || min.Height < 2 {
 		t.Fatalf("MinSize() = %v, want a real, explicitly set size", min)
+	}
+}
+
+func TestNewLibraryRow_ShowsNameAndPath(t *testing.T) {
+	_ = test.NewApp()
+	lib := config.LibraryConfig{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}
+	r := newLibraryRow(lib, false, false, func() {}, func() {}, func() {})
+
+	if r.nameLabel.Text != "Image" {
+		t.Errorf("nameLabel.Text = %q, want %q", r.nameLabel.Text, "Image")
+	}
+	if want := `F:\Comics\Image`; r.pathLabel.Text != want {
+		t.Errorf("pathLabel.Text = %q, want %q", r.pathLabel.Text, want)
+	}
+}
+
+func TestNewLibraryRow_Active_DotIsActive(t *testing.T) {
+	_ = test.NewApp()
+	lib := config.LibraryConfig{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}
+	r := newLibraryRow(lib, true, false, func() {}, func() {}, func() {})
+
+	if !r.dot.active {
+		t.Error("dot.active = false, want true")
+	}
+}
+
+func TestNewLibraryRow_Editing_HighlightsBackground(t *testing.T) {
+	_ = test.NewApp()
+	lib := config.LibraryConfig{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}
+	r := newLibraryRow(lib, false, true, func() {}, func() {}, func() {})
+
+	if r.bg.FillColor != libraryRowEditingBackgroundColor {
+		t.Errorf("bg.FillColor = %v, want %v (editing)", r.bg.FillColor, libraryRowEditingBackgroundColor)
+	}
+}
+
+func TestNewLibraryRow_NotEditing_TransparentBackground(t *testing.T) {
+	_ = test.NewApp()
+	lib := config.LibraryConfig{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}
+	r := newLibraryRow(lib, false, false, func() {}, func() {}, func() {})
+
+	if r.bg.FillColor != color.Transparent {
+		t.Errorf("bg.FillColor = %v, want transparent", r.bg.FillColor)
+	}
+}
+
+func TestLibraryRow_TapBody_InvokesOnSelectOnly(t *testing.T) {
+	_ = test.NewApp()
+	lib := config.LibraryConfig{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}
+	var selected, activated, deleted bool
+	r := newLibraryRow(lib, false, false,
+		func() { activated = true },
+		func() { selected = true },
+		func() { deleted = true },
+	)
+
+	r.Tapped(&fyne.PointEvent{})
+
+	if !selected {
+		t.Error("onSelect was not called")
+	}
+	if activated || deleted {
+		t.Error("tapping the row body also fired onActivate/onDelete, want only onSelect")
+	}
+}
+
+func TestLibraryRow_TapDot_InvokesOnActivateOnly(t *testing.T) {
+	_ = test.NewApp()
+	lib := config.LibraryConfig{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}
+	var selected, activated, deleted bool
+	r := newLibraryRow(lib, false, false,
+		func() { activated = true },
+		func() { selected = true },
+		func() { deleted = true },
+	)
+
+	r.dot.Tapped(&fyne.PointEvent{})
+
+	if !activated {
+		t.Error("onActivate was not called")
+	}
+	if selected || deleted {
+		t.Error("tapping the dot also fired onSelect/onDelete, want only onActivate")
+	}
+}
+
+func TestLibraryRow_TapTrash_InvokesOnDeleteOnly(t *testing.T) {
+	_ = test.NewApp()
+	lib := config.LibraryConfig{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}
+	var selected, activated, deleted bool
+	r := newLibraryRow(lib, false, false,
+		func() { activated = true },
+		func() { selected = true },
+		func() { deleted = true },
+	)
+
+	r.trashBtn.Tapped(&fyne.PointEvent{})
+
+	if !deleted {
+		t.Error("onDelete was not called")
+	}
+	if selected || activated {
+		t.Error("tapping the trash icon also fired onSelect/onActivate, want only onDelete")
+	}
+}
+
+func TestLibraryRow_MinSize_IsNotCollapsed(t *testing.T) {
+	_ = test.NewApp()
+	lib := config.LibraryConfig{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}
+	r := newLibraryRow(lib, false, false, func() {}, func() {}, func() {})
+	min := r.MinSize()
+	if min.Width < 2 || min.Height < 2 {
+		t.Fatalf("MinSize() = %v, want a real size", min)
 	}
 }
