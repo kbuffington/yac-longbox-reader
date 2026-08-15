@@ -230,6 +230,7 @@ type View struct {
 	unreadFirst              bool
 	hideDuplicateSeriesNames bool
 	hideFileExtensions       bool
+	libraryName              string
 	cachedItems              []gridItem
 
 	// selected is the keyboard/mouse selection cursor: an index into
@@ -319,9 +320,10 @@ func (d libraryDarkTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVari
 // initial values (from config); see SetHideDuplicateSeriesNames and
 // SetHideFileExtensions to change them after construction.
 // blackBackground is the "Background color" setting's initial value; see
-// SetBlackBackground to change it after construction.
-func New(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool, onToggleFullScreen func()) *View {
-	return newView(win, worker, state, onSettings, onOpenComic, initialFolderPath, onFolderChanged, fyne.Do, hideDuplicateSeriesNames, hideFileExtensions, blackBackground, onToggleFullScreen)
+// SetBlackBackground to change it after construction. libraryName is the
+// active library's configured friendly name, shown as root breadcrumb label.
+func New(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool, libraryName string, onToggleFullScreen func()) *View {
+	return newView(win, worker, state, onSettings, onOpenComic, initialFolderPath, onFolderChanged, fyne.Do, hideDuplicateSeriesNames, hideFileExtensions, blackBackground, libraryName, onToggleFullScreen)
 }
 
 // newView is New's real constructor, taking dispatch explicitly so tests
@@ -332,8 +334,8 @@ func New(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings 
 // caller's next line overwrites it (confirmed directly: go test -race
 // flagged exactly this when the field was mutated post-construction
 // instead).
-func newView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), dispatch func(func()), hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool, onToggleFullScreen func()) *View {
-	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, covers: newCoverLoader(coverCacheCapacity, coverWorkers), onOpenComic: onOpenComic, initialFolderPath: initialFolderPath, onFolderChanged: onFolderChanged, hideDuplicateSeriesNames: hideDuplicateSeriesNames, hideFileExtensions: hideFileExtensions, blackBackground: blackBackground, onToggleFullScreen: onToggleFullScreen, selected: -1, folderChildMemory: make(map[int64]int64)}
+func newView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), dispatch func(func()), hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool, libraryName string, onToggleFullScreen func()) *View {
+	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, covers: newCoverLoader(coverCacheCapacity, coverWorkers), onOpenComic: onOpenComic, initialFolderPath: initialFolderPath, onFolderChanged: onFolderChanged, hideDuplicateSeriesNames: hideDuplicateSeriesNames, hideFileExtensions: hideFileExtensions, blackBackground: blackBackground, libraryName: libraryName, onToggleFullScreen: onToggleFullScreen, selected: -1, folderChildMemory: make(map[int64]int64)}
 
 	unreadCheck := widget.NewCheck("Unread first", func(checked bool) {
 		v.unreadFirst = checked
@@ -525,6 +527,17 @@ func (v *View) SetHideDuplicateSeriesNames(hide bool) {
 func (v *View) SetHideFileExtensions(hide bool) {
 	v.hideFileExtensions = hide
 	v.refreshGrid()
+}
+
+// SetLibraryName updates the root breadcrumb's label -- called after a
+// rename via the Settings dialog. A no-op if name already matches the
+// current value.
+func (v *View) SetLibraryName(name string) {
+	if v.libraryName == name {
+		return
+	}
+	v.libraryName = name
+	v.refreshBreadcrumb()
 }
 
 func (v *View) itemCount() int { return len(v.cachedItems) }
@@ -792,7 +805,10 @@ func (v *View) refreshBreadcrumb() {
 		idx := i
 		label := n.Name
 		if i == 0 {
-			label = "Library"
+			label = v.libraryName
+			if label == "" {
+				label = "Library"
+			}
 		}
 		btn := widget.NewButton(label, func() { v.openBreadcrumb(idx) })
 		btn.Importance = widget.LowImportance
