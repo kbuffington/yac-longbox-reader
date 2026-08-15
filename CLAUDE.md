@@ -18,7 +18,7 @@ go test ./...            # run all tests
 go test ./engine/comic/... -run TestSession_NavigationAndAutoRead -v   # single test
 ```
 
-**IMPORTANT!:** Whenever possible bare commands should never be run. ALWAYS defer to using one of the existing scripts enumerated below if it will handle your use case, and be willing to create new scripts if new functionality is needed. *DO NOT FORGET!*
+**IMPORTANT!:** Whenever possible bare commands should never be run. ALWAYS defer to using one of the existing scripts enumerated below if it will handle your use case, and be willing to create new scripts if new functionality is needed. Also, if you need temporary storage for logging, there is a /scratch directory in the repo that is created for this use and is .gitignored. Use it in conjunction with the scripts whenever possible. *DO NOT FORGET!*
 
 **Race detector:** `go test ./... -race` requires cgo (Go's race detector is built on ThreadSanitizer, a C/C++ runtime, and needs a C compiler regardless of whether this project's own code uses cgo — it doesn't). A C toolchain (MinGW-w64) is installed at `C:\ProgramData\mingw64\mingw64\bin` for this purpose only. Do not invoke directly, instead run `verify.ps1`.
 This codebase has a history of concurrency bugs that only `-race` or targeted stress tests caught (see "Concurrency gotchas" below) — run it after touching anything in `engine/cache` or `engine/progress`, or anything that opens a `*sql.DB`.
