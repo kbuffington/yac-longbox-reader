@@ -1,6 +1,6 @@
 # To-do List
 
-These are items that we need to implement for longbox-reader. They are prioritized in order and should be picked off from top and working down. Check items that are completed as you go.
+These are items that we need to implement for longbox-reader. They are prioritized in order and should be picked off from top and working down. Check items that are completed as you go. Unless otherwise stated in the Todo item, or in chat, I will do all final reviews, so get everything working and leave it uncommitted and await approval before advancing to the next item.
 
 ## Items
 
