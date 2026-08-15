@@ -1082,12 +1082,94 @@ func TestView_Bars_AutoHideAfterDelay(t *testing.T) {
 	}
 }
 
+// TestView_ShowBars_AnimatesSlideProgressToOne confirms showBars drives
+// barsSlideProgress to fully-shown (1). Fyne's test driver ticks
+// animations synchronously to completion inside Start() (see
+// fyne.io/fyne/v2/test/driver.go's StartAnimation), so this is
+// deterministic here even though the real glfw driver spreads it over
+// barsSlideDuration.
+func TestView_ShowBars_AnimatesSlideProgressToOne(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestView(win, worker, engine, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+
+	v.showBars()
+
+	if v.barsSlideProgress != 1 {
+		t.Errorf("barsSlideProgress = %v after showBars(), want 1", v.barsSlideProgress)
+	}
+}
+
+func TestView_HideBars_AnimatesSlideProgressToZero(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestView(win, worker, engine, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+
+	v.showBars()
+	v.hideBars()
+
+	if v.barsSlideProgress != 0 {
+		t.Errorf("barsSlideProgress = %v after hideBars(), want 0", v.barsSlideProgress)
+	}
+}
+
+// TestView_ShowBars_PositionsTopBarFlushWithTopEdge confirms the real
+// topBar widget (not the pure-math barsSlideLayout tests' fixed-size
+// stand-ins) actually ends up in its fully-shown position after
+// showBars(), and TestView_HideBars_PositionsTopBarAboveTopEdge below
+// confirms the fully-hidden one after hideBars().
+func TestView_ShowBars_PositionsTopBarFlushWithTopEdge(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestView(win, worker, engine, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+	win.Resize(fyne.NewSize(400, 400))
+
+	v.showBars()
+
+	if got := v.topBar.Position().Y; got != 0 {
+		t.Errorf("topBar.Position().Y = %v after showBars(), want 0", got)
+	}
+}
+
+func TestView_HideBars_PositionsTopBarAboveTopEdge(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestView(win, worker, engine, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+	win.Resize(fyne.NewSize(400, 400))
+
+	v.showBars()
+	v.hideBars()
+
+	wantY := -v.topBar.MinSize().Height
+	if got := v.topBar.Position().Y; got != wantY {
+		t.Errorf("topBar.Position().Y = %v after hideBars(), want %v (fully above the top edge)", got, wantY)
+	}
+}
+
 // TestView_ShowBars_ResizesToCurrentWindowSize_AfterHiddenDuringResize is
 // the regression test for a real layout bug: container.NewBorder skips
-// resizing its top/bottom/left/right children while they're Hidden (see
-// layout.NewBorderLayout's Layout implementation) -- so if topBar/
-// progressBar were hidden at the moment the window resized (e.g. an F
-// fullscreen toggle after they'd already auto-hidden), they kept
+// resizing its top/bottom/left/right children while they're Hidden so if topBar/
+// progressBar were hidden at the moment the window resized , they'd keep
 // whatever stale width they'd last been resized to. Showing them again
 // afterward would then draw them either short of the window's new right
 // edge (window grew) or overflowing past it (window shrank), because

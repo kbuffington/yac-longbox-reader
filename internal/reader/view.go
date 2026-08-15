@@ -48,6 +48,10 @@ var progressBarHideDelay = 3 * time.Second
 // needs to change to do that.
 var autoHideBarsEnabled = false
 
+// barsSlideDuration is how long topBar/progressBar take to slide fully
+// in or out of view (see View.animateBars).
+const barsSlideDuration = 300 * time.Millisecond
+
 // scrollPageTurnCooldown is the minimum time between two scroll-wheel-
 // triggered page turns (see View.pageAreaScrolled) -- continuous wheel
 // spin generates many Scrolled events in quick succession, and turning a
@@ -146,17 +150,21 @@ type View struct {
 
 	busy bool // true while a page-turn/close request is in flight
 
-	topBar         *topBar
-	progressBar    *progressBar
-	progressRing   *progressRing
-	coverPanel     *coverPanel
-	backButton     *backButton
-	barsLayer      *fyne.Container
-	barsHideTimer  *time.Timer
-	pageImageLeft  *canvas.Image
-	pageImageRight *canvas.Image
-	pageArea       *pageArea
-	container      *fyne.Container
+	topBar        *topBar
+	progressBar   *progressBar
+	progressRing  *progressRing
+	coverPanel    *coverPanel
+	backButton    *backButton
+	barsLayer     *fyne.Container
+	barsHideTimer *time.Timer
+	barsAnimation *fyne.Animation
+	// barsSlideProgress is topBar/progressBar's current slide position,
+	// 0 (fully hidden) to 1 (fully shown).
+	barsSlideProgress float32
+	pageImageLeft     *canvas.Image
+	pageImageRight    *canvas.Image
+	pageArea          *pageArea
+	container         *fyne.Container
 
 	backgroundBlack bool
 	pageMode        PageDisplayMode
@@ -267,9 +275,9 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	v.pageArea.SetOnScrolled(v.pageAreaScrolled)
 
 	// pageArea is the sole layer that determines the window's content
-	// size: both fading bars float over it as a single Border (top=topBar,
-	// bottom=progressBar, center=coverPanel) stacked on top, so
-	// showing/hiding any of them -- via the show/hide interaction or
+	// size: both fading bars float over it as a single barsSlideLayout
+	// (top=topBar, bottom=progressBar, center=coverPanel) stacked on top,
+	// so showing/hiding any of them -- via the show/hide interaction or
 	// fullscreen -- never resizes the image (last in a Stack renders/hit-tests on top --
 	// see layout.NewStackLayout's doc comment and
 	// internal/driver/util.go's FindObjectAtPositionMatching, both
@@ -280,7 +288,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	// visible regardless of the other bars' fade state. Padded to match
 	// topBar's own inner padding so the button lines up with where it
 	// used to sit when it was still part of topBar.
-	v.barsLayer = container.NewBorder(v.topBar, v.progressBar, nil, nil, v.coverPanel)
+	v.barsLayer = container.New(barsSlideLayout{progress: func() float32 { return v.barsSlideProgress }}, v.topBar, v.progressBar, v.coverPanel)
 	backLayer := container.NewBorder(
 		container.New(layout.NewCustomPaddedLayout(progressBarPadding, progressBarPadding, progressBarPadding, progressBarPadding), container.NewHBox(v.backButton)),
 		nil, nil, nil,
@@ -408,47 +416,80 @@ func (v *View) showSpread(left, right image.Image, hasRight, showMore bool) {
 }
 
 // showBars shows both the top bar and the progress bar (plus the page
-// area's semi-transparent dismiss overlay) and restarts the shared
-// auto-hide countdown -- a no-op in practice while autoHideBarsEnabled
-// is false (see resetBarsHideTimer). Called from typedKey's
-// KeyReturn/KeyEnter case (via toggleBars) and pageAreaTapped's
-// center-zone tap, both of which Fyne already dispatches on the UI
-// goroutine, so no v.dispatch needed here -- only resetBarsHideTimer's
-// own delayed callback (fired on its own goroutine by time.AfterFunc)
-// needs that.
+// area's semi-transparent dismiss overlay), sliding them in over
+// barsSlideDuration (see animateBars). Called from typedKey's KeyReturn/KeyEnter
+// case (via toggleBars) and pageAreaTapped's center-zone tap, both of
+// which Fyne already dispatches on the UI goroutine, so no v.dispatch
+// needed here.
 func (v *View) showBars() {
 	v.topBar.Show()
 	v.progressBar.Show()
 	v.coverPanel.Show()
 	v.pageArea.SetOverlayVisible(true)
-	// container.NewBorder's layout skips resizing top/bottom children
-	// while they're Hidden, so if the window was resized (e.g. an F
-	// fullscreen toggle) while topBar/progressBar were hidden, they're
-	// still carrying whatever width they had before that resize.
-	// Refresh forces barsLayer to recompute their size for the window's
-	// current dimensions -- Resize() alone would no-op here since
-	// barsLayer's own size didn't just change, only its children's
-	// Hidden state did.
+	// barsSlideLayout resizes/repositions topBar/progressBar
+	// unconditionally on every Layout() call regardless of their Hidden
+	// state so this Refresh() only needs to force a
+	// layout pass, not work around a resize-while-hidden gap. Still
+	// needed: barsLayer's own size didn't just change on a plain
+	// Show()/animateBars() call, only its children's state did, so
+	// nothing would otherwise trigger a Layout() this frame.
 	v.barsLayer.Refresh()
 	v.backButton.SetBarVisible(true)
 	v.resetBarsHideTimer()
+	v.animateBars(1)
 }
 
-// hideBars hides both bars and the dismiss overlay together, and stops
-// any pending auto-hide timer. Called by toggleBars, pageAreaTapped (any
-// zone, while shown), typedKey's KeyEscape case (menus-shown branch),
-// resetBarsHideTimer's own delayed callback (only reachable while
-// autoHideBarsEnabled), and once from newView to establish the reader's
-// initial hidden-menus state.
+// hideBars hides the cover panel and the dismiss overlay immediately then starts
+// sliding the bars themselves out (see animateBars), actually Hide()ing
+// them only once that slide visually completes so they don't vanish
+// mid-animation. Stops any
+// pending auto-hide timer immediately. Called by toggleBars,
+// pageAreaTapped (any zone, while shown), typedKey's KeyEscape case
+// (menus-shown branch), resetBarsHideTimer's own delayed callback (only
+// reachable while autoHideBarsEnabled), and once from newView to
+// establish the reader's initial hidden-menus state.
 func (v *View) hideBars() {
-	v.topBar.Hide()
-	v.progressBar.Hide()
 	v.coverPanel.Hide()
 	v.pageArea.SetOverlayVisible(false)
 	v.backButton.SetBarVisible(false)
 	if v.barsHideTimer != nil {
 		v.barsHideTimer.Stop()
 	}
+	v.animateBars(0)
+}
+
+// animateBars starts (or redirects, if one is already in flight) a
+// barsSlideDuration slide of topBar/progressBar toward target (1 = fully
+// shown, 0 = fully hidden), updating barsSlideProgress every tick and
+// refreshing barsLayer to match. Reaching target 0 additionally Hides
+// topBar/progressBar once the slide is visually complete.
+//
+// Fyne's glfw driver ticks animations from its own main event/render
+// loop (internal/driver/glfw/loop.go), the same goroutine that dispatches
+// every other UI event this View handles -- so, unlike
+// resetBarsHideTimer's time.AfterFunc callback, Tick here needs no
+// v.dispatch wrapping. Fyne's test driver instead ticks synchronously to
+// completion inside Start() (fyne.io/fyne/v2/test/driver.go), which is
+// what makes showBars/hideBars's effects deterministic in tests despite
+// this being "an animation."
+func (v *View) animateBars(target float32) {
+	if v.barsAnimation != nil {
+		v.barsAnimation.Stop()
+	}
+	from := v.barsSlideProgress
+	anim := fyne.NewAnimation(barsSlideDuration, func(t float32) {
+		v.barsSlideProgress = from + (target-from)*t
+		v.barsLayer.Refresh()
+		if t >= 1 {
+			v.barsAnimation = nil
+			if target == 0 {
+				v.topBar.Hide()
+				v.progressBar.Hide()
+			}
+		}
+	})
+	v.barsAnimation = anim
+	anim.Start()
 }
 
 // toggleBars shows the menus if hidden, hides them if shown --
