@@ -1453,7 +1453,7 @@ EOF
 
 - [ ] **Step 1: Rewrite `openLibrary`**
 
-Replace (lines 46-93 as of this plan's writing):
+Replace (matched by exact code text below, not line numbers -- this block runs from `openLibrary`'s doc comment through the end of `renameLibrary`, roughly lines 46-103 as of this plan's writing):
 
 ```go
 // openLibrary opens dir as the active library: a new enginestate.State (a
@@ -1711,6 +1711,7 @@ EOF
 - [ ] **Step 1: Build and launch**
 
 ```powershell
+New-Item -ItemType Directory -Force scratch | Out-Null
 .\build-gui.ps1
 .\run-gui.ps1 -LogPath scratch\gui.log
 ```
@@ -1725,7 +1726,7 @@ If only one library is configured, this step needs a second real `.yacreaderlibr
 
 - [ ] **Step 4: Add a second library and switch to it**
 
-Tap "Add Library", pick a different `.yacreaderlibrary` folder (ask the user for a path if none is already known -- this can't be determined from the repo alone), confirm it's appended to the list and its dot is filled (auto-activated). Tap Save. Confirm: the engine reopens (Library view now shows the new library's content), and the OS title bar/background color follow that library's own black-background setting if it differs.
+Tap "Add Library", pick a different `.yacreaderlibrary` folder (ask the user for a path if none is already known -- this can't be determined from the repo alone), confirm it's appended to the list and its dot is filled (auto-activated). Tap Save. Confirm the engine reopens -- the Library view now shows the new library's content. (`LibraryBlackBackground` is a single global setting, not per-library, so the title bar/background color won't change from this switch alone -- that's expected, not a bug to chase.)
 
 - [ ] **Step 5: Delete the active library**
 
@@ -1742,6 +1743,8 @@ Open Settings, delete every row except one. Confirm Save stays enabled with one 
 ```
 
 No commit for this task -- it's verification only, not a code change.
+
+**Note on this task's coverage:** the unit tests added in Task 4 exercise the dot/row-body/trash three-way tap-target split only via direct `.Tapped()` calls on the Go objects, not real driver-level hit-testing at specific pixel coordinates -- and this repo's `send-keys.ps1` only drives keyboard input, not mouse clicks. So this task's screenshot-based checks confirm layout but can't script-verify that clicking each of the three regions actually routes to the right one; do at least one manual mouse pass (actually clicking the dot vs. the row body vs. the trash icon) outside the scripted steps above.
 
 ---
 
