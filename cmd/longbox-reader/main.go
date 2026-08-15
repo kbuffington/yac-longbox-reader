@@ -45,13 +45,14 @@ type application struct {
 
 // openLibrary opens dir as the active library: a new enginestate.State (a
 // new set of SQLite connections against dir's library.ydb/progress.db),
-// closing the old one only once the new one has succeeded. Called only
-// when dir is actually new (a fresh pick, or the very first library ever
-// configured) -- openSettings' branch below is what keeps a rename-only
-// Save from reaching this path, since briefly holding two sets of
-// connections open against the *same* files, or rebuilding libraryView
-// (discarding its unreadFirst/scroll state), would both be pointless for
-// a change that never touched the actual library content.
+// closing the old one only once the new one has succeeded, then rebuilds
+// libraryView. Callers are responsible for staging a.cfg.Libraries (and
+// resetting a.cfg.LastFolderPath, if switching to a genuinely different
+// library) before calling this -- openLibrary itself only sets
+// a.cfg.ActiveLibraryDir = dir and persists, since "did the active
+// library actually change" is something only a caller comparing before/
+// after values can answer (see openSettings and main()'s startup block,
+// its two callers).
 func (a *application) openLibrary(dir, name string) {
 	progressPath := filepath.Join(filepath.Dir(a.configPath), "progress.db")
 	state, err := enginestate.Open(dir, progressPath)
@@ -63,17 +64,7 @@ func (a *application) openLibrary(dir, name string) {
 		a.state.Close()
 	}
 	a.state = state
-	var currentDir string
-	if len(a.cfg.Libraries) > 0 {
-		currentDir = a.cfg.Libraries[0].Dir
-	}
-	if dir != currentDir {
-		// Switching to a different library: the saved folder path belongs
-		// to the previous one and is meaningless (or, worse, coincidentally
-		// valid but wrong) here.
-		a.cfg.LastFolderPath = ""
-	}
-	a.cfg.Libraries = []config.LibraryConfig{{Name: name, Dir: dir}}
+	a.cfg.ActiveLibraryDir = dir
 	if err := config.Save(a.configPath, a.cfg); err != nil {
 		dialog.ShowError(err, a.win)
 	}
@@ -92,16 +83,6 @@ func (a *application) openLibrary(dir, name string) {
 	applyTitleBarDarkMode(a.cfg.LibraryBlackBackground)
 }
 
-// renameLibrary updates just the active library's friendly name, without
-// touching a.state or rebuilding a.libraryView -- see openLibrary's doc
-// comment for why that matters.
-func (a *application) renameLibrary(name string) {
-	a.cfg.Libraries[0].Name = name
-	if err := config.Save(a.configPath, a.cfg); err != nil {
-		dialog.ShowError(err, a.win)
-	}
-}
-
 func (a *application) onFolderChanged(path string) {
 	a.cfg.LastFolderPath = path
 	if err := config.Save(a.configPath, a.cfg); err != nil {
@@ -115,31 +96,42 @@ func (a *application) onFolderChanged(path string) {
 // when no library is configured yet, so first run and later changes go
 // through the same dialog.
 func (a *application) openSettings() {
-	current := config.LibraryConfig{}
-	hasExisting := len(a.cfg.Libraries) > 0
-	if hasExisting {
-		current = a.cfg.Libraries[0]
-	}
-	settings.Show(a.win, current, hasExisting, a.cfg.HideDuplicateSeriesNames, a.cfg.HideFileExtensions, a.cfg.LibraryBlackBackground, firstrun.PickLibrary,
-		func(name, dir string, hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool) {
+	previousActiveDir := a.cfg.ActiveLibraryDir
+	settings.Show(a.win, a.cfg.Libraries, previousActiveDir,
+		a.cfg.HideDuplicateSeriesNames, a.cfg.HideFileExtensions, a.cfg.LibraryBlackBackground,
+		firstrun.PickLibrary,
+		func(libraries []config.LibraryConfig, activeDir string, hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool) {
 			a.cfg.HideDuplicateSeriesNames = hideDuplicateSeriesNames
 			a.cfg.HideFileExtensions = hideFileExtensions
 			a.cfg.LibraryBlackBackground = blackBackground
-			if hasExisting && dir == current.Dir {
-				a.renameLibrary(name)
+			a.cfg.Libraries = libraries
+
+			if activeDir != previousActiveDir {
+				// activeDir must be set before ActiveLibrary() resolves
+				// below -- that helper reads a.cfg.ActiveLibraryDir, so
+				// resolving it first would still return the outgoing
+				// library, not the newly-selected one.
+				a.cfg.ActiveLibraryDir = activeDir
+				a.cfg.LastFolderPath = ""
+				lib, _ := a.cfg.ActiveLibrary()
+				a.openLibrary(lib.Dir, lib.Name)
 			} else {
-				a.openLibrary(dir, name)
-			}
-			if a.libraryView != nil {
-				a.libraryView.SetHideDuplicateSeriesNames(hideDuplicateSeriesNames)
-				a.libraryView.SetHideFileExtensions(hideFileExtensions)
-				a.libraryView.SetBlackBackground(blackBackground)
-				a.libraryView.SetLibraryName(name)
+				a.cfg.ActiveLibraryDir = activeDir
+				if err := config.Save(a.configPath, a.cfg); err != nil {
+					dialog.ShowError(err, a.win)
+				}
+				if a.libraryView != nil {
+					lib, _ := a.cfg.ActiveLibrary()
+					a.libraryView.SetHideDuplicateSeriesNames(hideDuplicateSeriesNames)
+					a.libraryView.SetHideFileExtensions(hideFileExtensions)
+					a.libraryView.SetBlackBackground(blackBackground)
+					a.libraryView.SetLibraryName(lib.Name)
+				}
 			}
 			applyTitleBarDarkMode(a.cfg.LibraryBlackBackground)
 		},
 		func() {
-			if !hasExisting {
+			if len(a.cfg.Libraries) == 0 {
 				a.quit()
 			}
 		},
@@ -431,8 +423,7 @@ func main() {
 		restoreMaximized()
 	}
 
-	if len(cfg.Libraries) > 0 {
-		lib := cfg.Libraries[0]
+	if lib, ok := cfg.ActiveLibrary(); ok {
 		a.openLibrary(lib.Dir, lib.Name)
 	} else {
 		// New install, never configured before: default "Hide file
