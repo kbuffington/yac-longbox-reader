@@ -6,9 +6,45 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/theme"
 
 	"longbox-reader/internal/config"
 )
+
+// TestMutedTheme_Color_RedirectsDisabledToPlaceHolder is the regression
+// test for a legibility bug caught in manual GUI verification: a row's
+// path text (widget.LowImportance, i.e. theme.ColorNameDisabled) was
+// nearly invisible -- #e3e3e3 on white. Same root cause and same fix as
+// internal/library/tile.go's identically-named mutedTheme (duplicated
+// here per this codebase's small-cross-package-duplication precedent,
+// same as toggleSwitch): redirect ColorNameDisabled to
+// ColorNamePlaceHolder (#888888 light / #b2b2b2 dark), still muted but
+// actually readable.
+func TestMutedTheme_Color_RedirectsDisabledToPlaceHolder(t *testing.T) {
+	base := theme.DefaultTheme()
+	mt := mutedTheme{base}
+
+	for _, variant := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark} {
+		got := mt.Color(theme.ColorNameDisabled, variant)
+		want := base.Color(theme.ColorNamePlaceHolder, variant)
+		if got != want {
+			t.Errorf("variant %v: Color(ColorNameDisabled) = %v, want %v (PlaceHolder's color)", variant, got, want)
+		}
+	}
+}
+
+// TestMutedTheme_Color_PassesThroughOtherNames confirms every other color
+// lookup on the row (e.g. the bold name label) resolves normally.
+func TestMutedTheme_Color_PassesThroughOtherNames(t *testing.T) {
+	base := theme.DefaultTheme()
+	mt := mutedTheme{base}
+
+	got := mt.Color(theme.ColorNameForeground, theme.VariantLight)
+	want := base.Color(theme.ColorNameForeground, theme.VariantLight)
+	if got != want {
+		t.Errorf("Color(ColorNameForeground) = %v, want unchanged %v", got, want)
+	}
+}
 
 func TestNewLibraryRowDot_Active_FillsWithAccentColor(t *testing.T) {
 	_ = test.NewApp()

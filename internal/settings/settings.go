@@ -232,6 +232,15 @@ func (d *Dialog) deleteRow(dir string) {
 // (see libraryRow's doc comment), so any change to the list or either
 // piece of staged selection state means discarding and recreating every
 // row rather than mutating one in place.
+//
+// The trailing Refresh() is load-bearing, not defensive: rebuilding while
+// still inside the tapped row's own event handler (e.g. activateRow,
+// called from libraryRowDot.Tapped) discards that row out from under the
+// in-flight event, and without an explicit Refresh() the new dot's color
+// doesn't actually repaint on screen until some unrelated later redraw
+// nudges the canvas -- confirmed via manual GUI testing, same class of
+// undocumented Fyne refresh-propagation gap as container.ThemeOverride's
+// (see CLAUDE.md's Fyne theming notes).
 func (d *Dialog) refreshLibraryList() {
 	d.libraryListContainer.RemoveAll()
 	for _, lib := range d.libraries {
@@ -243,6 +252,7 @@ func (d *Dialog) refreshLibraryList() {
 		)
 		d.libraryListContainer.Add(row)
 	}
+	d.libraryListContainer.Refresh()
 }
 
 // onLibraryPicked is pickLibrary's onChosen callback for Add Library. A

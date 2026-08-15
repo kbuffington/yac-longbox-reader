@@ -99,6 +99,27 @@ func (r *libraryRowDotRenderer) Refresh() {
 
 func (r *libraryRowDotRenderer) Destroy() {}
 
+// mutedTheme redirects widget.LowImportance's color lookup
+// (theme.ColorNameDisabled) to theme.ColorNamePlaceHolder instead.
+// ColorNameDisabled is deliberately very low contrast in both of Fyne's
+// built-in themes (#e3e3e3 on light, #39393a on dark) -- meant for
+// inactive controls, not secondary-but-still-legible text like a row's
+// path. PlaceHolder's color (#888888 light / #b2b2b2 dark) is still
+// visibly muted but stays readable. Duplicated from
+// internal/library/tile.go's identically-named, unexported type rather
+// than exported across the package boundary -- same precedent as
+// internal/settings/toggle.go's toggleSwitch.
+type mutedTheme struct {
+	fyne.Theme
+}
+
+func (m mutedTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) color.Color {
+	if name == theme.ColorNameDisabled {
+		return m.Theme.Color(theme.ColorNamePlaceHolder, variant)
+	}
+	return m.Theme.Color(name, variant)
+}
+
 // libraryRowEditingBackgroundColor subtly highlights whichever row's
 // Path/Name are currently loaded into the dialog's shared form fields --
 // independent of libraryRowActiveColor, since viewing/renaming a library
@@ -161,7 +182,8 @@ func (r *libraryRow) Tapped(_ *fyne.PointEvent) {
 }
 
 func (r *libraryRow) CreateRenderer() fyne.WidgetRenderer {
-	body := container.NewVBox(r.nameLabel, r.pathLabel)
+	mutedPath := container.NewThemeOverride(r.pathLabel, mutedTheme{theme.DefaultTheme()})
+	body := container.NewVBox(r.nameLabel, mutedPath)
 	layout := container.NewBorder(nil, nil, r.dot, r.trashBtn, body)
 	return &libraryRowRenderer{bg: r.bg, layout: layout}
 }
