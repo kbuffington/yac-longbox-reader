@@ -21,11 +21,11 @@ type LibraryConfig struct {
 }
 
 // Config is this app's local settings: the configured libraries and the
-// last window size/maximize state. Libraries currently only ever holds
-// zero or one entry -- there is no "add library"/switcher UI yet, so
-// Libraries[0] (when present) is simply the active library. A future
-// multi-library feature would add an explicit "which one is active"
-// field; that isn't modeled yet since nothing can exercise it. No window
+// last window size/maximize state. Libraries holds every configured
+// library; ActiveLibraryDir names which one is active, by Dir (not
+// index, so it survives add/delete/reorder) -- see ActiveLibrary(), which
+// resolves it and is what every other package should call rather than
+// reading Libraries directly. No window
 // *position* field -- Fyne's standard desktop API doesn't expose a
 // reliable cross-platform way to get/set window position, only size, so
 // persisting one wouldn't be usable. WindowMaximized is set only where a
@@ -83,6 +83,7 @@ type LibraryConfig struct {
 // "Background color" Black/White toggle for the Library view
 type Config struct {
 	Libraries                      []LibraryConfig `json:"libraries"`
+	ActiveLibraryDir               string          `json:"activeLibraryDir,omitempty"`
 	WindowWidth                    int             `json:"windowWidth,omitempty"`
 	WindowHeight                   int             `json:"windowHeight,omitempty"`
 	WindowMaximized                bool            `json:"windowMaximized,omitempty"`
@@ -98,6 +99,23 @@ type Config struct {
 	LibraryBlackBackground         bool            `json:"libraryBlackBackground,omitempty"`
 }
 
+// ActiveLibrary returns the entry in c.Libraries whose Dir matches
+// c.ActiveLibraryDir, falling back to Libraries[0] if ActiveLibraryDir is
+// empty or doesn't match any entry (e.g. an old config written before this
+// field existed, or hand-edited JSON). ok is false only when Libraries
+// itself is empty.
+func (c Config) ActiveLibrary() (lib LibraryConfig, ok bool) {
+	for _, l := range c.Libraries {
+		if l.Dir == c.ActiveLibraryDir {
+			return l, true
+		}
+	}
+	if len(c.Libraries) > 0 {
+		return c.Libraries[0], true
+	}
+	return LibraryConfig{}, false
+}
+
 // Path returns this app's config file path in the OS user-config
 // directory. Does not check whether the file or its parent directory
 // actually exist yet.
@@ -111,10 +129,11 @@ func Path() (string, error) {
 
 // Load reads and parses the config file at path. Any failure -- the file
 // doesn't exist yet (first run), its contents are corrupt, the libraries
-// list is empty, or its first entry has an empty Dir -- collapses to
-// ok=false: per the design spec, "if missing or invalid, the first-run
-// picker runs." There is no case where this function should be treated as
-// a fatal error by its caller. Deliberately no migration from an older
+// list is empty, or ActiveLibrary() resolves to an entry with an empty
+// Dir -- collapses to ok=false: per the design spec, "if missing or
+// invalid, the first-run picker runs." There is no case where this
+// function should be treated as a fatal error by its caller. Deliberately
+// no migration from an older
 // build's flat "libraryDir" field: that shape has no "libraries" key at
 // all, so it falls straight into the empty-list case below and reads as
 // unconfigured, same as first run.
@@ -126,7 +145,8 @@ func Load(path string) (cfg Config, ok bool) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return Config{}, false
 	}
-	if len(cfg.Libraries) == 0 || cfg.Libraries[0].Dir == "" {
+	lib, ok := cfg.ActiveLibrary()
+	if !ok || lib.Dir == "" {
 		return Config{}, false
 	}
 	return cfg, true

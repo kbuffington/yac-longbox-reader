@@ -64,10 +64,66 @@ func TestLoad_OldFlatLibraryDirField_ReturnsNotOK(t *testing.T) {
 	}
 }
 
+func TestActiveLibrary_MatchesActiveLibraryDir(t *testing.T) {
+	cfg := Config{
+		Libraries: []LibraryConfig{
+			{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`},
+			{Name: "Manga", Dir: `E:\Comics\Manga\.yacreaderlibrary`},
+		},
+		ActiveLibraryDir: `E:\Comics\Manga\.yacreaderlibrary`,
+	}
+	lib, ok := cfg.ActiveLibrary()
+	if !ok {
+		t.Fatal("ActiveLibrary() ok = false, want true")
+	}
+	if lib.Name != "Manga" {
+		t.Errorf("ActiveLibrary() = %+v, want the Manga entry", lib)
+	}
+}
+
+func TestActiveLibrary_EmptyActiveLibraryDir_FallsBackToFirst(t *testing.T) {
+	cfg := Config{
+		Libraries: []LibraryConfig{
+			{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`},
+			{Name: "Manga", Dir: `E:\Comics\Manga\.yacreaderlibrary`},
+		},
+	}
+	lib, ok := cfg.ActiveLibrary()
+	if !ok {
+		t.Fatal("ActiveLibrary() ok = false, want true")
+	}
+	if lib.Name != "Image" {
+		t.Errorf("ActiveLibrary() = %+v, want Libraries[0] (Image) since ActiveLibraryDir is empty", lib)
+	}
+}
+
+func TestActiveLibrary_StaleActiveLibraryDir_FallsBackToFirst(t *testing.T) {
+	cfg := Config{
+		Libraries:        []LibraryConfig{{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}},
+		ActiveLibraryDir: `D:\Deleted\.yacreaderlibrary`,
+	}
+	lib, ok := cfg.ActiveLibrary()
+	if !ok {
+		t.Fatal("ActiveLibrary() ok = false, want true")
+	}
+	if lib.Name != "Image" {
+		t.Errorf("ActiveLibrary() = %+v, want Libraries[0] fallback for a non-matching ActiveLibraryDir", lib)
+	}
+}
+
+func TestActiveLibrary_EmptyLibraries_ReturnsNotOK(t *testing.T) {
+	cfg := Config{}
+	_, ok := cfg.ActiveLibrary()
+	if ok {
+		t.Error("ActiveLibrary() ok = true for an empty Libraries list, want false")
+	}
+}
+
 func TestSave_ThenLoad_RoundTrips(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "config.json")
 	want := Config{
 		Libraries:                      []LibraryConfig{{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}},
+		ActiveLibraryDir:               `F:\Comics\Image\.yacreaderlibrary`,
 		WindowWidth:                    1280,
 		WindowHeight:                   800,
 		WindowMaximized:                true,
