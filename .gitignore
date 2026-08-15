@@ -6,3 +6,4 @@
 *.png
 !engine/archive/testdata/**
 out.*
+scratch/
