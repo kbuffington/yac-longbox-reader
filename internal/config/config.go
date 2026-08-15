@@ -20,6 +20,16 @@ type LibraryConfig struct {
 	Dir  string `json:"dir"`
 }
 
+// Bookmark is one bookmarked folder: which library it belongs to (by
+// Dir, matching LibraryConfig/ActiveLibraryDir's own convention) and the
+// folder's Path within that library's tree (yacreader.Folder.Path's
+// format, e.g. "/A/B" -- not an OS filesystem path). New bookmarks are
+// inserted at index 0 of Config.Bookmarks (most-recently-added first).
+type Bookmark struct {
+	LibraryDir string `json:"libraryDir"`
+	Path       string `json:"path"`
+}
+
 // Config is this app's local settings: the configured libraries and the
 // last window size/maximize state. Libraries holds every configured
 // library; ActiveLibraryDir names which one is active, by Dir (not
@@ -97,6 +107,7 @@ type Config struct {
 	ReaderBorderDetectionSensitive bool            `json:"readerBorderDetectionSensitive,omitempty"`
 	ReaderShowProgressRing         bool            `json:"readerShowProgressRing,omitempty"`
 	LibraryBlackBackground         bool            `json:"libraryBlackBackground,omitempty"`
+	Bookmarks                      []Bookmark      `json:"bookmarks,omitempty"`
 }
 
 // ActiveLibrary returns the entry in c.Libraries whose Dir matches

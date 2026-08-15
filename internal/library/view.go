@@ -249,14 +249,20 @@ type View struct {
 	container     *fyne.Container
 	settingsBtn   *librarySettingsButton
 	storageBtn    *libraryStorageButton
+	bookmarkBtn   *bookmarkButton
 
 	// libraries/activeLibraryDir/onSwitchLibrary back the breadcrumb
 	// row's library-switcher popup (see openLibrarySwitcher) -- unrelated
 	// to path/root, which only ever describe the active library's own
-	// folder tree.
+	// folder tree. bookmarks/onToggleBookmark/onOpenBookmark back that
+	// same popup's bookmarks section and bookmarkBtn's toolbar toggle --
+	// see refreshBookmarkButton/toggleBookmark.
 	libraries        []LibraryEntry
 	activeLibraryDir string
 	onSwitchLibrary  func(dir string)
+	bookmarks        []BookmarkEntry
+	onToggleBookmark func(path string)
+	onOpenBookmark   func(BookmarkEntry)
 
 	// blackBackground is the Settings dialog's "Background color"
 	// Black/White toggle (see internal/settings.Show); bgRect/gridTheme/
@@ -357,6 +363,19 @@ type Options struct {
 	Libraries        []LibraryEntry
 	ActiveLibraryDir string
 	OnSwitchLibrary  func(dir string)
+	// Bookmarks feeds the switcher popup's bookmarks section (see
+	// buildLibrarySwitcherMenu) and bookmarkBtn's initial toolbar state
+	// -- every configured bookmark, across every library. OnToggleBookmark
+	// is called with the current folder's Path when the toolbar bookmark
+	// icon is tapped (see toggleBookmark) -- the caller decides add vs.
+	// remove by checking its own bookmarks list, and reports the result
+	// back via SetBookmarks. OnOpenBookmark is called with a selected
+	// popup bookmark item; the caller owns switching library (if needed)
+	// and navigating to its Path, same division of responsibility as
+	// OnSwitchLibrary/OnSettings.
+	Bookmarks        []BookmarkEntry
+	OnToggleBookmark func(path string)
+	OnOpenBookmark   func(BookmarkEntry)
 	// OnToggleFullScreen is the shared F-key handler (see typedKey).
 	OnToggleFullScreen func()
 }
@@ -378,14 +397,15 @@ func New(win fyne.Window, worker *engineworker.Worker, state Engine, opts Option
 // instead). dispatch stays its own parameter rather than an Options
 // field -- it's a test seam, not user-facing configuration.
 func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Options, dispatch func(func())) *View {
-	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, covers: newCoverLoader(coverCacheCapacity, coverWorkers), onOpenComic: opts.OnOpenComic, initialFolderPath: opts.InitialFolderPath, onFolderChanged: opts.OnFolderChanged, hideDuplicateSeriesNames: opts.HideDuplicateSeriesNames, hideFileExtensions: opts.HideFileExtensions, blackBackground: opts.BlackBackground, libraryName: opts.LibraryName, libraries: opts.Libraries, activeLibraryDir: opts.ActiveLibraryDir, onSwitchLibrary: opts.OnSwitchLibrary, onToggleFullScreen: opts.OnToggleFullScreen, selected: -1, folderChildMemory: make(map[int64]int64)}
+	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, covers: newCoverLoader(coverCacheCapacity, coverWorkers), onOpenComic: opts.OnOpenComic, initialFolderPath: opts.InitialFolderPath, onFolderChanged: opts.OnFolderChanged, hideDuplicateSeriesNames: opts.HideDuplicateSeriesNames, hideFileExtensions: opts.HideFileExtensions, blackBackground: opts.BlackBackground, libraryName: opts.LibraryName, libraries: opts.Libraries, activeLibraryDir: opts.ActiveLibraryDir, onSwitchLibrary: opts.OnSwitchLibrary, bookmarks: opts.Bookmarks, onToggleBookmark: opts.OnToggleBookmark, onOpenBookmark: opts.OnOpenBookmark, onToggleFullScreen: opts.OnToggleFullScreen, selected: -1, folderChildMemory: make(map[int64]int64)}
 
 	unreadCheck := widget.NewCheck("Unread first", func(checked bool) {
 		v.unreadFirst = checked
 		v.refreshGrid()
 	})
 	v.settingsBtn = newLibrarySettingsButton(v.blackBackground, opts.OnSettings)
-	toolbar := container.NewHBox(unreadCheck, layout.NewSpacer(), v.settingsBtn)
+	v.bookmarkBtn = newBookmarkButton(v.blackBackground, v.toggleBookmark)
+	toolbar := container.NewHBox(unreadCheck, layout.NewSpacer(), v.bookmarkBtn, v.settingsBtn)
 
 	v.storageBtn = newLibraryStorageButton(v.blackBackground, v.openLibrarySwitcher)
 	v.breadcrumbRow = container.NewHBox()
@@ -462,6 +482,7 @@ func (v *View) SetBlackBackground(black bool) {
 
 	v.settingsBtn.SetDark(black)
 	v.storageBtn.SetDark(black)
+	v.bookmarkBtn.SetDark(black)
 }
 
 // typedKey handles F (toggle fullscreen), Backspace (go up one folder
@@ -801,8 +822,74 @@ func (v *View) refreshComicsAndGrid() {
 				v.restoreRememberedChild(current.ID)
 			}
 			v.refreshBreadcrumb()
+			v.refreshBookmarkButton()
 		})
 	})
+}
+
+// NavigateToPath descends v.path to the folder whose Path equals path,
+// if one exists in the already-loaded tree (see FindPathChain) -- a
+// no-op otherwise (e.g. the folder was deleted/moved/renamed since a
+// bookmark to it was saved). Used by cmd/longbox-reader's
+// OnOpenBookmark handler when the bookmarked folder is in the library
+// already open (no engine reopen needed); switching libraries first
+// goes through openLibrary's own InitialFolderPath resolution instead,
+// same mechanism as this app's startup.
+func (v *View) NavigateToPath(path string) {
+	if v.root == nil {
+		return
+	}
+	chain := FindPathChain(v.root, path)
+	if chain == nil {
+		return
+	}
+	v.path = chain
+	v.notifyFolderChanged()
+	v.refreshComicsAndGrid()
+}
+
+// toggleBookmark is bookmarkBtn's tap handler: reports the current
+// folder's Path to onToggleBookmark, which owns deciding add vs. remove
+// (by checking its own bookmarks list) and reports the result back via
+// SetBookmarks. A no-op if onToggleBookmark is nil, or if v.path is
+// empty (shouldn't happen once the tree has loaded).
+func (v *View) toggleBookmark() {
+	if v.onToggleBookmark == nil || len(v.path) == 0 {
+		return
+	}
+	v.onToggleBookmark(v.path[len(v.path)-1].Path)
+}
+
+// SetBookmarks updates the full bookmarks list (switcher popup section
+// and bookmarkBtn's toolbar state) -- called by cmd/longbox-reader after
+// any bookmark change: a toolbar toggle (see toggleBookmark), or a future
+// edit-bookmarks dialog (todo item 17).
+func (v *View) SetBookmarks(bookmarks []BookmarkEntry) {
+	v.bookmarks = bookmarks
+	v.refreshBookmarkButton()
+}
+
+// refreshBookmarkButton shows/hides bookmarkBtn (visible only while
+// browsing inside a folder, hidden at the library root -- per the todo's
+// own wording) and, while visible, sets its bookmarked state by checking
+// whether the current folder's (LibraryDir, Path) appears in v.bookmarks.
+// Called after every navigation (refreshComicsAndGrid) and after
+// SetBookmarks.
+func (v *View) refreshBookmarkButton() {
+	if len(v.path) <= 1 {
+		v.bookmarkBtn.Hide()
+		return
+	}
+	v.bookmarkBtn.Show()
+	current := v.path[len(v.path)-1]
+	bookmarked := false
+	for _, b := range v.bookmarks {
+		if b.LibraryDir == v.activeLibraryDir && b.Path == current.Path {
+			bookmarked = true
+			break
+		}
+	}
+	v.bookmarkBtn.SetBookmarked(bookmarked)
 }
 
 // restoreRememberedChild selects the child folder last descended into
@@ -891,7 +978,11 @@ func (v *View) openLibrarySwitcher() {
 	if v.onSwitchLibrary == nil {
 		return
 	}
-	menu := buildLibrarySwitcherMenu(v.libraries, v.activeLibraryDir, v.onSwitchLibrary)
+	onOpenBookmark := v.onOpenBookmark
+	if onOpenBookmark == nil {
+		onOpenBookmark = func(BookmarkEntry) {}
+	}
+	menu := buildLibrarySwitcherMenu(v.libraries, v.activeLibraryDir, v.bookmarks, v.onSwitchLibrary, onOpenBookmark)
 	widget.ShowPopUpMenuAtRelativePosition(menu, v.win.Canvas(), fyne.NewPos(0, libraryStorageButtonSize), v.storageBtn)
 }
 

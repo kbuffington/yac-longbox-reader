@@ -80,6 +80,9 @@ func (a *application) openLibrary(dir, name string) {
 		Libraries:                toLibraryEntries(a.cfg.Libraries),
 		ActiveLibraryDir:         dir,
 		OnSwitchLibrary:          a.switchActiveLibrary,
+		Bookmarks:                toBookmarkEntries(a.cfg.Bookmarks),
+		OnToggleBookmark:         a.onToggleBookmark,
+		OnOpenBookmark:           a.onOpenBookmark,
 		OnToggleFullScreen:       a.toggleFullScreen,
 	})
 	a.win.SetContent(a.libraryView.CanvasObject())
@@ -95,6 +98,71 @@ func toLibraryEntries(libs []config.LibraryConfig) []library.LibraryEntry {
 		entries[i] = library.LibraryEntry{Name: lib.Name, Dir: lib.Dir}
 	}
 	return entries
+}
+
+// toBookmarkEntries converts config.Config's own bookmark shape into
+// library.BookmarkEntry, the plain local type internal/library uses
+// instead -- same decoupling reasoning as toLibraryEntries.
+func toBookmarkEntries(bookmarks []config.Bookmark) []library.BookmarkEntry {
+	entries := make([]library.BookmarkEntry, len(bookmarks))
+	for i, b := range bookmarks {
+		entries[i] = library.BookmarkEntry{LibraryDir: b.LibraryDir, Path: b.Path}
+	}
+	return entries
+}
+
+// onToggleBookmark is library.View's OnToggleBookmark callback (the
+// toolbar bookmark icon): removes a bookmark for path in the active
+// library if one already exists there, otherwise adds one at the front
+// of a.cfg.Bookmarks (todo's own "adding a new bookmark inserts it at
+// the first entry" requirement). Persists, then pushes the updated list
+// back so the toolbar icon and switcher popup both reflect it.
+func (a *application) onToggleBookmark(path string) {
+	for i, b := range a.cfg.Bookmarks {
+		if b.LibraryDir == a.cfg.ActiveLibraryDir && b.Path == path {
+			a.cfg.Bookmarks = append(a.cfg.Bookmarks[:i], a.cfg.Bookmarks[i+1:]...)
+			a.saveBookmarks()
+			return
+		}
+	}
+	a.cfg.Bookmarks = append([]config.Bookmark{{LibraryDir: a.cfg.ActiveLibraryDir, Path: path}}, a.cfg.Bookmarks...)
+	a.saveBookmarks()
+}
+
+// saveBookmarks persists a.cfg (bookmarks changed) and pushes the
+// current list back into libraryView -- shared by onToggleBookmark and,
+// eventually, the item-17 edit-bookmarks dialog.
+func (a *application) saveBookmarks() {
+	if err := config.Save(a.configPath, a.cfg); err != nil {
+		dialog.ShowError(err, a.win)
+	}
+	if a.libraryView != nil {
+		a.libraryView.SetBookmarks(toBookmarkEntries(a.cfg.Bookmarks))
+	}
+}
+
+// onOpenBookmark is library.View's OnOpenBookmark callback (a bookmark
+// selected from the switcher popup): navigates directly if b's library
+// is already active (no engine reopen), otherwise stages b.Path as
+// LastFolderPath and opens that library -- openLibrary's own
+// InitialFolderPath resolution (same mechanism this app's startup uses)
+// lands on the bookmarked folder once its tree loads. A no-op if b's
+// LibraryDir doesn't match any configured library (shouldn't happen --
+// the popup is built from a.cfg.Bookmarks itself).
+func (a *application) onOpenBookmark(b library.BookmarkEntry) {
+	if b.LibraryDir == a.cfg.ActiveLibraryDir {
+		if a.libraryView != nil {
+			a.libraryView.NavigateToPath(b.Path)
+		}
+		return
+	}
+	for _, lib := range a.cfg.Libraries {
+		if lib.Dir == b.LibraryDir {
+			a.cfg.LastFolderPath = b.Path
+			a.openLibrary(lib.Dir, lib.Name)
+			return
+		}
+	}
 }
 
 // switchActiveLibrary is library.View's OnSwitchLibrary callback, wired

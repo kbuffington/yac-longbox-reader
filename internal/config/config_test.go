@@ -137,6 +137,9 @@ func TestSave_ThenLoad_RoundTrips(t *testing.T) {
 		ReaderBorderDetectionSensitive: true,
 		ReaderShowProgressRing:         true,
 		LibraryBlackBackground:         true,
+		Bookmarks: []Bookmark{
+			{LibraryDir: `F:\Comics\Image\.yacreaderlibrary`, Path: "/Saga"},
+		},
 	}
 
 	if err := Save(path, want); err != nil {

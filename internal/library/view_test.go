@@ -83,6 +83,24 @@ func newTestViewWithLibraries(win fyne.Window, worker *engineworker.Worker, stat
 	return v, pending
 }
 
+// newTestViewWithBookmarks is newTestView plus explicit control over the
+// ActiveLibraryDir/Bookmarks/OnToggleBookmark/OnOpenBookmark constructor
+// params, for tests that exercise bookmarkBtn and the switcher popup's
+// bookmarks section.
+func newTestViewWithBookmarks(win fyne.Window, worker *engineworker.Worker, state Engine, activeLibraryDir string, bookmarks []BookmarkEntry, onToggleBookmark func(string), onOpenBookmark func(BookmarkEntry)) (*View, chan func()) {
+	pending := make(chan func(), 8)
+	opts := Options{
+		OnOpenComic:      func(yacreader.Comic) {},
+		OnFolderChanged:  func(string) {},
+		ActiveLibraryDir: activeLibraryDir,
+		Bookmarks:        bookmarks,
+		OnToggleBookmark: onToggleBookmark,
+		OnOpenBookmark:   onOpenBookmark,
+	}
+	v := newView(win, worker, state, opts, func(fn func()) { pending <- fn })
+	return v, pending
+}
+
 // drainOne waits for one dispatched closure and runs it on the calling
 // (test) goroutine, then returns. Fails the test if none arrives within
 // 2 seconds.
@@ -1567,6 +1585,171 @@ func TestView_SetLibraries_UpdatesLiveForNextSwitcherOpen(t *testing.T) {
 
 	if len(v.libraries) != 2 || v.libraries[1].Name != "Image" {
 		t.Errorf("v.libraries = %+v, want the updated two-entry list", v.libraries)
+	}
+}
+
+// TestView_BookmarkButton_HiddenAtRoot_VisibleInFolder confirms the
+// toolbar bookmark icon only shows once inside a folder, per the todo's
+// own wording ("not the root of a Library").
+func TestView_BookmarkButton_HiddenAtRoot_VisibleInFolder(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "A", Path: "/A"},
+		},
+		comics: map[int64][]yacreader.Comic{},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	if v.bookmarkBtn.Visible() {
+		t.Error("bookmarkBtn.Visible() = true at library root, want false")
+	}
+
+	v.activateItem(0) // descend into A
+	drainOne(t, pending)
+
+	if !v.bookmarkBtn.Visible() {
+		t.Error("bookmarkBtn.Visible() = false inside folder A, want true")
+	}
+}
+
+// TestView_ToggleBookmark_ReportsCurrentFolderPath confirms tapping the
+// toolbar icon reports the current folder's Path -- not, say, its Node
+// ID or display name -- matching Bookmark.Path's own convention.
+func TestView_ToggleBookmark_ReportsCurrentFolderPath(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "A", Path: "/A"},
+		},
+		comics: map[int64][]yacreader.Comic{},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	var gotPath string
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithBookmarks(win, worker, engine, "", nil, func(path string) { gotPath = path }, nil)
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	v.activateItem(0) // descend into A
+	drainOne(t, pending)
+
+	v.toggleBookmark()
+
+	if gotPath != "/A" {
+		t.Errorf("onToggleBookmark called with %q, want %q", gotPath, "/A")
+	}
+}
+
+// TestView_SetBookmarks_MarksCurrentFolderBookmarked confirms
+// refreshBookmarkButton matches on both LibraryDir and Path -- a
+// same-Path bookmark in a *different* library must not show as
+// bookmarked here.
+func TestView_SetBookmarks_MarksCurrentFolderBookmarked(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "A", Path: "/A"},
+		},
+		comics: map[int64][]yacreader.Comic{},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithBookmarks(win, worker, engine, `F:\Comics\Marvel\.yacreaderlibrary`, nil, nil, nil)
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending)
+	drainOne(t, pending)
+	v.activateItem(0) // descend into A
+	drainOne(t, pending)
+
+	v.SetBookmarks([]BookmarkEntry{
+		{LibraryDir: `E:\Comics\Image\.yacreaderlibrary`, Path: "/A"}, // same Path, different library
+	})
+	if v.bookmarkBtn.bookmarked {
+		t.Error("bookmarkBtn.bookmarked = true for a bookmark in a different library, want false")
+	}
+
+	v.SetBookmarks([]BookmarkEntry{
+		{LibraryDir: `F:\Comics\Marvel\.yacreaderlibrary`, Path: "/A"},
+	})
+	if !v.bookmarkBtn.bookmarked {
+		t.Error("bookmarkBtn.bookmarked = false for a matching (LibraryDir, Path) bookmark, want true")
+	}
+}
+
+// TestView_NavigateToPath_DescendsToMatchingFolder confirms the switcher
+// popup's bookmark-click path (same library, no engine reopen needed)
+// lands on the right folder.
+func TestView_NavigateToPath_DescendsToMatchingFolder(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "A", Path: "/A"},
+			{ID: 3, ParentID: 2, Name: "B", Path: "/A/B"},
+		},
+		comics: map[int64][]yacreader.Comic{},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	v.NavigateToPath("/A/B")
+	drainOne(t, pending)
+
+	if got := v.path[len(v.path)-1].Path; got != "/A/B" {
+		t.Errorf("current folder Path = %q, want %q", got, "/A/B")
+	}
+	if len(v.path) != 3 {
+		t.Errorf("len(v.path) = %d, want 3 (root, A, B)", len(v.path))
+	}
+}
+
+// TestView_NavigateToPath_UnknownPath_IsNoOp confirms a bookmark whose
+// folder no longer exists (deleted/moved/renamed since it was saved)
+// leaves the current folder untouched rather than erroring.
+func TestView_NavigateToPath_UnknownPath_IsNoOp(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "A", Path: "/A"},
+		},
+		comics: map[int64][]yacreader.Comic{},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	v.NavigateToPath("/does-not-exist")
+
+	if got := v.path[len(v.path)-1].Path; got != "/" {
+		t.Errorf("current folder Path = %q, want %q (unchanged)", got, "/")
 	}
 }
 
