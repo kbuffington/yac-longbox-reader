@@ -94,29 +94,17 @@ func (a *application) openLibrary(dir, name string) {
 }
 
 // libraryFileExists reports whether dir (a .yacreaderlibrary directory)
-// still has its library.ydb file on disk -- the same file both
-// enginestate.Open and firstrun.resolveLibraryDir check for. Checked
-// explicitly, ahead of attempting the open, so a moved/renamed/unplugged
+// still has its library.ydb file on disk, so a moved/renamed/unplugged
 // library (e.g. an external drive that isn't currently connected) gets
 // this app's own friendly "Library not found" dialog (see
-// promptMissingLibrary) instead of a raw SQLite "unable to open database
-// file" error.
+// promptMissingLibrary) instead of a raw SQLite error.
 func libraryFileExists(dir string) bool {
 	_, err := os.Stat(filepath.Join(dir, "library.ydb"))
 	return err == nil
 }
 
 // promptMissingLibrary shows "Library no longer found at <path>" with
-// Cancel/Remove options -- openLibrary's fallback whenever dir turns out
-// to be missing (see libraryFileExists), covering both places that can
-// happen per the todo this implements: app open (main()'s startup call)
-// and switching libraries (switchActiveLibrary, a cross-library
-// onOpenBookmark, and Settings' Save when it changes the active
-// library) -- all of them funnel through this same openLibrary
-// chokepoint. Remove drops dir's entry from a.cfg.Libraries and persists;
-// Cancel leaves it untouched, e.g. for a drive the user expects to
-// reconnect later -- either way, the dialog itself never touches
-// a.state/a.libraryView.
+// Cancel/Remove options.
 //
 // Neither choice should ever strand the user on a blank, non-interactive
 // window: if a.libraryView is already showing a valid library (this was
