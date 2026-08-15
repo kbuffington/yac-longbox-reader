@@ -80,64 +80,95 @@ func Show(
 
 ### `Dialog` additions
 
+Selecting a row to view/rename it and marking a row as the library that
+becomes active on Save are **two independent actions**, not one — tapping a
+row to look at or rename it must not, by itself, stage a library switch, or
+renaming an inactive library would always trigger a reopen. So the dialog
+tracks two separate pieces of staged state instead of the single `d.dir`
+this section originally described:
+
 - `libraries []config.LibraryConfig` — a local staged copy of the list.
   Add/Delete mutate it directly; Cancel simply discards it, since nothing is
   persisted until Save (same staged-until-Save pattern the dialog already
   uses for a single folder pick today).
-- `d.dir` (existing field) keeps doing the same job it does today — the
-  `Dir` of whichever entry is currently selected/staged as active — now
-  additionally used to look up which row in `d.libraries` is highlighted.
+- `d.editingDir` — the `Dir` of whichever entry's Path/Name are currently
+  loaded into `d.pathLabel`/`d.nameEntry` for viewing/renaming. Changed only
+  by tapping a row's body or by Add Library.
+- `d.activeDir` (replaces the old `d.dir`) — the `Dir` of whichever entry is
+  staged to become active on Save; this is what's passed to `onSave`.
+  Changed only by tapping a row's radio dot, or by Add Library (a freshly
+  added library is staged as both editing and active — see below).
 - `libraryList *fyne.Container` — holds one `libraryRow` widget per entry in
-  `d.libraries`; rebuilt by `refreshLibraryList()` whenever the list or
-  selection changes.
+  `d.libraries`; rebuilt by `refreshLibraryList()` whenever the list,
+  `d.editingDir`, or `d.activeDir` changes. A row's radio dot fills when its
+  `Dir == d.activeDir`; a row gets a subtle background highlight when its
+  `Dir == d.editingDir` (independent of the dot — the two can point at
+  different rows, e.g. you're renaming library B while library A stays the
+  staged-active one).
 
 ### `libraryRow` widget (new file, `internal/settings/libraryrow.go`)
 
 A custom widget (same "own drawn widget instead of `widget.Button`" pattern
 already established by `internal/library/settingsbutton.go` and
-`internal/settings/toggle.go`), matching the chosen mockup layout: a radio
-dot (filled red when active/selected, empty grey ring otherwise), the
-library's name (bold) and path (smaller, muted) stacked in the middle, and a
-trash icon on the right.
+`internal/settings/toggle.go`): a radio dot on the left (filled red when
+`active`, empty grey ring otherwise — reusing `progressBarFillColor` from
+`internal/library/tile.go`, this app's existing reading-progress accent
+color, not a danger/destructive signal), the library's name (bold) and path
+(smaller, muted) stacked in the middle (highlighted background when
+`editing`), and a trash icon on the right. Chosen over a highlighted-row
+alternative in an earlier visual mockup pass during brainstorming (not
+committed to the repo).
 
 ```go
-func newLibraryRow(lib config.LibraryConfig, active bool, onSelect func(), onDelete func()) *libraryRow
+func newLibraryRow(lib config.LibraryConfig, active bool, editing bool, onActivate func(), onSelect func(), onDelete func()) *libraryRow
 ```
 
-Tapping anywhere in the row except the trash icon calls `onSelect`; tapping
-the trash icon calls `onDelete` and does not also trigger `onSelect`.
+Three independent tap targets: the radio dot calls `onActivate`; the rest of
+the row's body calls `onSelect`; the trash icon calls `onDelete`. None of the
+three trigger either of the others.
 
 ### Interaction flows
 
-- **Select a row** — before switching, **commits the in-progress name
-  edit**: writes `d.nameEntry.Text` into `d.libraries[current d.dir].Name`.
-  Then loads the newly-selected row's `Dir`/`Name` into `d.pathLabel`/
-  `d.nameEntry` (exactly like today's post-pick behavior), sets `d.dir`,
-  refreshes the list to move the highlight, and enables Save. Without the
-  commit step, renaming library A then clicking to library B without saving
-  would silently drop A's edit.
+- **Select a row** (tapping its body, not the radio dot) — before switching,
+  **commits the in-progress name edit**: writes `d.nameEntry.Text` into
+  `d.libraries[current d.editingDir].Name`. Then loads the newly-selected
+  row's `Dir`/`Name` into `d.pathLabel`/`d.nameEntry` (exactly like today's
+  post-pick behavior), sets `d.editingDir`, and refreshes the list to move
+  the highlight. Does **not** touch `d.activeDir` or Save's enabled state.
+  Without the commit step, renaming library A then clicking to view library
+  B without saving would silently drop A's edit.
+- **Activate a row** (tapping its radio dot) — sets `d.activeDir` to that
+  row's `Dir`, refreshes the list to move the dot, and enables Save. Does
+  **not** touch `d.editingDir`/`d.pathLabel`/`d.nameEntry` — you can activate
+  a library without it being the one currently shown in the form.
 - **Add Library** (renamed from "Open Library" — see below) — calls
   `pickLibrary` exactly as today. If the picked `Dir` already exists in
   `d.libraries`, shows an error dialog ("This library is already added")
   and leaves everything else untouched. Otherwise appends a new entry
   (name defaulted via `filepath.Base(firstrun.DisplayPath(dir))`, same
-  derivation as today), then runs the Select flow against it so it's
-  immediately staged and ready to rename.
+  derivation as today), then runs **both** the Select and Activate flows
+  against it — a freshly added library is immediately staged as active and
+  ready to rename, matching the single-library dialog's existing "a fresh
+  pick immediately stages and enables Save" behavior.
 - **Rename** — unchanged mechanism (typing in `d.nameEntry`); captured by
-  the commit step above and by Save itself.
+  the commit step above and by Save itself. Always applies to
+  `d.editingDir`'s entry, regardless of which row is active.
 - **Delete** (trash icon on a row) — removes that entry from `d.libraries`
-  by `Dir` match.
-  - If it was the selected row (`Dir == d.dir`): re-run the Select flow
+  by `Dir` match, then independently checks both pieces of state:
+  - If the deleted row's `Dir == d.editingDir`: re-run the Select flow
     against `d.libraries[0]` if any remain; otherwise (list now empty)
-    reset to the placeholder state — `d.dir = ""`, path label shows "No
-    library selected", name field cleared, Save disabled.
-  - If it wasn't selected: just remove it and refresh; selection untouched.
+    reset to the placeholder state — `d.editingDir = ""`, path label shows
+    "No library selected", name field cleared.
+  - If the deleted row's `Dir == d.activeDir`: re-run the Activate flow
+    against `d.libraries[0]` if any remain; otherwise `d.activeDir = ""`
+    and Save is disabled.
+  - A row that's neither is simply removed and the list refreshed.
   - **No confirmation dialog.** The whole Settings dialog is already
     staged-until-Save, so Cancel is the existing undo path — consistent
     with how a wrong folder pick is undone today.
-- **Save** — commits any in-progress name edit for the currently-selected
-  row (same as the Select flow's commit step), then calls
-  `onSave(d.libraries, d.dir, ...)`.
+- **Save** — commits any in-progress name edit for `d.editingDir` (same as
+  the Select flow's commit step), then calls
+  `onSave(d.libraries, d.activeDir, ...)`.
 
 There is no way to re-point an already-added entry's folder path — only
 add/rename/delete, matching the todo's exact wording. If a folder was added
@@ -178,6 +209,7 @@ run and deleting down to zero), so `onSave` never fires with an empty list.
               a.cfg.Libraries = libraries
 
               if activeDir != previousActiveDir {
+                  a.cfg.ActiveLibraryDir = activeDir
                   a.cfg.LastFolderPath = ""
                   lib, _ := a.cfg.ActiveLibrary()
                   a.openLibrary(lib.Dir, lib.Name)
@@ -204,6 +236,11 @@ run and deleting down to zero), so `onSave` never fires with an empty list.
       )
   }
   ```
+  `a.cfg.ActiveLibraryDir` must be set to the *new* `activeDir` **before**
+  calling `a.cfg.ActiveLibrary()` in the switching branch above — that
+  helper resolves purely from `a.cfg.ActiveLibraryDir`
+  (`internal/config`'s `ActiveLibrary()`, above), so resolving it first
+  would still return the outgoing library and reopen the wrong one.
 - **Startup** (`main()`): `if len(cfg.Libraries) > 0 { lib :=
   cfg.Libraries[0]; a.openLibrary(lib.Dir, lib.Name) }` becomes
   `if lib, ok := cfg.ActiveLibrary(); ok { a.openLibrary(lib.Dir, lib.Name) }`.
@@ -232,20 +269,34 @@ run and deleting down to zero), so `onSave` never fires with an empty list.
   empty or stale, `ok=false` when `Libraries` is empty. Update `Load`/`Save`
   round-trip tests for the new field.
 - `internal/settings`:
-  - `libraryRow`: active vs. inactive rendering; tapping the row body fires
-    `onSelect`; tapping the trash icon fires `onDelete` and not `onSelect`.
+  - `libraryRow`: active vs. inactive dot rendering, editing vs.
+    non-editing highlight; tapping the radio dot fires `onActivate` only;
+    tapping the row body fires `onSelect` only; tapping the trash icon
+    fires `onDelete` only — confirm no tap target triggers more than one
+    callback.
   - `Dialog` construction from a multi-entry `libraries`/`activeDir`: the
-    list renders one row per entry, the active one highlighted, path/name
-    fields seeded from the active entry, Save starts enabled.
-  - Select: commits a pending name edit on the previously-selected row
-    before switching; loads the newly-selected row; enables Save.
+    list renders one row per entry, the active one's dot filled, path/name
+    fields seeded from the active entry (both `editingDir`/`activeDir`
+    start equal to the passed-in `activeDir`), Save starts enabled.
+  - Select (row body): commits a pending name edit on the previously-`editingDir`
+    row before switching; loads the newly-selected row into the form;
+    leaves `activeDir`/the radio dot/Save's enabled state untouched.
+  - Activate (radio dot): moves the dot and enables Save; leaves
+    `editingDir`/the form fields untouched. **Renaming a library that isn't
+    active must not move the dot or change `activeDir`** — this is the
+    scenario the interaction-flow split above exists to keep working.
   - Add: rejects a duplicate `Dir` with an error dialog and no list change;
-    a valid pick appends and auto-selects the new entry.
-  - Delete: removing a non-selected row leaves selection untouched; removing
-    the selected row falls back to the first remaining entry, or to the
-    empty placeholder state (Save disabled) when it was the last one.
-  - Save: calls `onSave` with the final list, including any in-progress
-    edit on whichever row is currently selected.
+    a valid pick appends and sets both `editingDir` and `activeDir` to the
+    new entry.
+  - Delete: removing a row that's neither `editingDir` nor `activeDir`
+    leaves both untouched. Removing the `editingDir` row falls back the
+    form to the first remaining entry (or the empty placeholder state).
+    Removing the `activeDir` row independently falls back the dot to the
+    first remaining entry (or clears it, disabling Save) — verify deleting
+    a row that is *both* falls back both pieces of state correctly, and
+    that deleting a row that's only one of the two leaves the other alone.
+  - Save: calls `onSave` with the final list and `activeDir`, including any
+    in-progress edit on whichever row is `editingDir`.
 - `cmd/longbox-reader`: still no test package (existing precedent — thin
   wiring, verified manually per this project's established practice).
   Manual pass: rename a library that isn't active (no reload/flicker of the
@@ -253,6 +304,13 @@ run and deleting down to zero), so `onSave` never fires with an empty list.
   title bar/background follow); delete the active library (falls back to
   another entry and reopens); delete down to the last library (Save stays
   disabled until Add is used again).
+- Doc comments that go stale and need updating alongside this change
+  (same category the 2026-08-04 spec called out for its own changes):
+  `internal/settings/settings.go`'s package doc comment and `Show`'s doc
+  comment both currently describe a single "Open Library" button and a lone
+  active library; update for the list + "Add Library" button. `main.go`'s
+  `library.View.New`/`openLibrary`/startup-block comments that reference
+  `a.cfg.Libraries[0]` should reference `Config.ActiveLibrary()` instead.
 
 ## Future extensibility (not this change)
 
