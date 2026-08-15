@@ -194,6 +194,10 @@ type Options struct {
 	// FirstPage is the comic's current page, already fetched by the
 	// caller via enginestate.State.OpenComic.
 	FirstPage image.Image
+	// Read is whether this comic was already marked read at the moment
+	// it was opened. Reader starts with its bars shown instead of hidden 
+	// in that case, so that it's obvious an issue has already been finished.
+	Read bool
 	// OnBack is called once the comic has been closed (see back), so the
 	// caller can swap window content back to the Library view.
 	OnBack func()
@@ -338,7 +342,11 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 		// OpenComic's own fetch, so this round trip is cheap.
 		v.turnToSpread(state.CurrentPage())
 	}
-	v.hideBars()
+	if opts.Read {
+		v.showBars()
+	} else {
+		v.hideBars()
+	}
 	return v
 }
 

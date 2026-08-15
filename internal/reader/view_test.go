@@ -300,6 +300,23 @@ func newTestViewWithNeighboringComics(win fyne.Window, worker *engineworker.Work
 	return v, pending
 }
 
+// newTestViewWithRead is newTestView plus explicit control over the
+// Read constructor param, for tests exercising the "opened already
+// read" initial-bars-shown behavior.
+func newTestViewWithRead(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, read bool) (*View, chan func()) {
+	pending := make(chan func(), 8)
+	opts := Options{
+		FirstPage:          firstPage,
+		OnBack:             func() {},
+		BackgroundBlack:    true,
+		PageMode:           PageDisplaySingle,
+		Read:               read,
+		OnToggleFullScreen: testToggleFullScreen(win),
+	}
+	v := newView(win, worker, state, opts, func(fn func()) { pending <- fn })
+	return v, pending
+}
+
 // newTestViewWithSkipComic is newTestView plus explicit control over
 // OnSkipPrevious/OnSkipNext (both buttons start enabled, via
 // HasPreviousComic/HasNextComic), for tests exercising the skip-to-
@@ -1598,6 +1615,28 @@ func TestView_MenusStartHidden(t *testing.T) {
 	}
 	if v.pageArea.dismissOverlay.Visible() {
 		t.Error("pageArea.dismissOverlay.Visible() = true immediately after newView, want false")
+	}
+}
+
+// TestView_OpenedRead_MenusStartShown is TestView_MenusStartHidden's
+// counterpart for a comic that's already marked read when opened: the
+// bars start shown instead, so the reader conveys that this issue has
+// already been finished.
+func TestView_OpenedRead_MenusStartShown(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithRead(win, worker, engine, testPage(), true)
+	win.SetContent(v.CanvasObject())
+
+	if !v.topBar.Visible() {
+		t.Error("topBar.Visible() = false immediately after newView for a read comic, want true")
+	}
+	if !v.progressBar.Visible() {
+		t.Error("progressBar.Visible() = false immediately after newView for a read comic, want true")
 	}
 }
 

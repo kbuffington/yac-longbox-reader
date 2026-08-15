@@ -465,6 +465,7 @@ func (a *application) openComicInReader(c yacreader.Comic, landOnLastPageIfRead 
 				Title:                      issueDisplayName(c),
 				CoverPath:                  a.state.CoverPath(c.Hash),
 				FirstPage:                  result.(image.Image),
+				Read:                       c.Read,
 				OnBack:                     a.backToLibrary,
 				BackgroundBlack:            a.cfg.ReaderBackgroundBlack,
 				OnBackgroundColorChanged:   a.onReaderBackgroundColorChanged,
