@@ -23,8 +23,8 @@ func TestResolveLibraryDir_PickedIsYacreaderlibraryFolder(t *testing.T) {
 	}
 }
 
-// TestResolveLibraryDir_PickedIsParentFolder confirms picking the 
-// parent of the hidden .yacreaderlibrary folder resolves to that 
+// TestResolveLibraryDir_PickedIsParentFolder confirms picking the
+// parent of the hidden .yacreaderlibrary folder resolves to that
 // nested .yacreaderlibrary folder.
 func TestResolveLibraryDir_PickedIsParentFolder(t *testing.T) {
 	parent := t.TempDir()

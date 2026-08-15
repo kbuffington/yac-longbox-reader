@@ -67,6 +67,22 @@ func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, onS
 	return v, pending
 }
 
+// newTestViewWithLibraries is newTestView plus explicit control over the
+// Libraries/ActiveLibraryDir/OnSwitchLibrary constructor params, for
+// tests that exercise the breadcrumb row's library-switcher popup.
+func newTestViewWithLibraries(win fyne.Window, worker *engineworker.Worker, state Engine, libraries []LibraryEntry, activeLibraryDir string, onSwitchLibrary func(string)) (*View, chan func()) {
+	pending := make(chan func(), 8)
+	opts := Options{
+		OnOpenComic:      func(yacreader.Comic) {},
+		OnFolderChanged:  func(string) {},
+		Libraries:        libraries,
+		ActiveLibraryDir: activeLibraryDir,
+		OnSwitchLibrary:  onSwitchLibrary,
+	}
+	v := newView(win, worker, state, opts, func(fn func()) { pending <- fn })
+	return v, pending
+}
+
 // drainOne waits for one dispatched closure and runs it on the calling
 // (test) goroutine, then returns. Fails the test if none arrives within
 // 2 seconds.
@@ -1465,7 +1481,7 @@ func TestView_BlackBackgroundAtStartup_BreadcrumbButtonPicksUpDarkTheme(t *testi
 	drainOne(t, pending)
 	drainOne(t, pending)
 
-	btn := v.breadcrumbRow.Objects[0].(*widget.Button)
+	btn := v.breadcrumbRow.Objects[1].(*widget.Button)
 	got := btn.Theme().Color(theme.ColorNameForeground, theme.VariantDark)
 	if got != libraryDarkForegroundColor {
 		t.Errorf("breadcrumb button's resolved ColorNameForeground = %v, want %v (libraryDarkForegroundColor)", got, libraryDarkForegroundColor)
@@ -1475,6 +1491,102 @@ func TestView_BlackBackgroundAtStartup_BreadcrumbButtonPicksUpDarkTheme(t *testi
 // TestView_RefreshBreadcrumb_UsesLibraryNameForRootLabel confirms the
 // root breadcrumb shows the configured library's friendly name (set via
 // the Settings dialog) instead of the literal word "Library".
+// TestView_RefreshBreadcrumb_StorageButtonLeadsTheRow confirms the
+// library-switcher storage icon is always the breadcrumb row's first
+// element, ahead of the library-name/folder-path breadcrumb buttons.
+func TestView_RefreshBreadcrumb_StorageButtonLeadsTheRow(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}}}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "My Comics")
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	if _, ok := v.breadcrumbRow.Objects[0].(*libraryStorageButton); !ok {
+		t.Fatalf("breadcrumbRow.Objects[0] = %T, want *libraryStorageButton", v.breadcrumbRow.Objects[0])
+	}
+	btn := v.breadcrumbRow.Objects[1].(*widget.Button)
+	if btn.Text != "My Comics" {
+		t.Errorf("root breadcrumb label (Objects[1]) = %q, want %q", btn.Text, "My Comics")
+	}
+}
+
+func TestNewView_SeedsLibrariesAndActiveDirFromOptions(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}}}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	libraries := []LibraryEntry{
+		{Name: "Marvel", Dir: `F:\Comics\Marvel\.yacreaderlibrary`},
+		{Name: "Image", Dir: `E:\Comics\Image\.yacreaderlibrary`},
+	}
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithLibraries(win, worker, engine, libraries, libraries[1].Dir, func(string) {})
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	if len(v.libraries) != 2 || v.libraries[0].Name != "Marvel" || v.libraries[1].Name != "Image" {
+		t.Errorf("v.libraries = %+v, want the two configured entries in order", v.libraries)
+	}
+	if v.activeLibraryDir != libraries[1].Dir {
+		t.Errorf("v.activeLibraryDir = %q, want %q", v.activeLibraryDir, libraries[1].Dir)
+	}
+}
+
+// TestView_SetLibraries_UpdatesLiveForNextSwitcherOpen confirms a
+// Settings save that adds/renames/deletes libraries without changing
+// which one is active (cmd/longbox-reader's openSettings "else" branch)
+// still reaches the already-open View's switcher list -- the dropdown is
+// built fresh from v.libraries each time it's opened, so updating the
+// field is all SetLibraries needs to do.
+func TestView_SetLibraries_UpdatesLiveForNextSwitcherOpen(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}}}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	original := []LibraryEntry{{Name: "Marvel", Dir: `F:\Comics\Marvel\.yacreaderlibrary`}}
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithLibraries(win, worker, engine, original, original[0].Dir, func(string) {})
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	updated := []LibraryEntry{
+		original[0],
+		{Name: "Image", Dir: `E:\Comics\Image\.yacreaderlibrary`},
+	}
+	v.SetLibraries(updated)
+
+	if len(v.libraries) != 2 || v.libraries[1].Name != "Image" {
+		t.Errorf("v.libraries = %+v, want the updated two-entry list", v.libraries)
+	}
+}
+
+// TestView_OpenLibrarySwitcher_NilOnSwitchLibrary_DoesNotPanic guards
+// against a nil OnSwitchLibrary.
+func TestView_OpenLibrarySwitcher_NilOnSwitchLibrary_DoesNotPanic(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}}}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	v.openLibrarySwitcher()
+}
+
 func TestView_RefreshBreadcrumb_UsesLibraryNameForRootLabel(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}}}
@@ -1488,7 +1600,7 @@ func TestView_RefreshBreadcrumb_UsesLibraryNameForRootLabel(t *testing.T) {
 	drainOne(t, pending)
 	drainOne(t, pending)
 
-	btn := v.breadcrumbRow.Objects[0].(*widget.Button)
+	btn := v.breadcrumbRow.Objects[1].(*widget.Button)
 	if btn.Text != "My Comics" {
 		t.Errorf("root breadcrumb label = %q, want %q", btn.Text, "My Comics")
 	}
@@ -1511,7 +1623,7 @@ func TestView_RefreshBreadcrumb_EmptyLibraryName_FallsBackToLibrary(t *testing.T
 	drainOne(t, pending)
 	drainOne(t, pending)
 
-	btn := v.breadcrumbRow.Objects[0].(*widget.Button)
+	btn := v.breadcrumbRow.Objects[1].(*widget.Button)
 	if btn.Text != "Library" {
 		t.Errorf("root breadcrumb label = %q, want %q (fallback for an empty libraryName)", btn.Text, "Library")
 	}
@@ -1535,7 +1647,7 @@ func TestView_SetLibraryName_UpdatesRootBreadcrumbLive(t *testing.T) {
 
 	v.SetLibraryName("New Name")
 
-	btn := v.breadcrumbRow.Objects[0].(*widget.Button)
+	btn := v.breadcrumbRow.Objects[1].(*widget.Button)
 	if btn.Text != "New Name" {
 		t.Errorf("root breadcrumb label after SetLibraryName = %q, want %q", btn.Text, "New Name")
 	}

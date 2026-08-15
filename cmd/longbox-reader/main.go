@@ -77,10 +77,44 @@ func (a *application) openLibrary(dir, name string) {
 		HideFileExtensions:       a.cfg.HideFileExtensions,
 		BlackBackground:          a.cfg.LibraryBlackBackground,
 		LibraryName:              name,
+		Libraries:                toLibraryEntries(a.cfg.Libraries),
+		ActiveLibraryDir:         dir,
+		OnSwitchLibrary:          a.switchActiveLibrary,
 		OnToggleFullScreen:       a.toggleFullScreen,
 	})
 	a.win.SetContent(a.libraryView.CanvasObject())
 	applyTitleBarDarkMode(a.cfg.LibraryBlackBackground)
+}
+
+// toLibraryEntries converts config.Config's own library shape into
+// library.LibraryEntry, the plain local type internal/library uses
+// instead -- that package stays decoupled from internal/config.
+func toLibraryEntries(libs []config.LibraryConfig) []library.LibraryEntry {
+	entries := make([]library.LibraryEntry, len(libs))
+	for i, lib := range libs {
+		entries[i] = library.LibraryEntry{Name: lib.Name, Dir: lib.Dir}
+	}
+	return entries
+}
+
+// switchActiveLibrary is library.View's OnSwitchLibrary callback, wired
+// as the breadcrumb row's storage-icon popup's selection handler. A
+// no-op for the already-active library (selecting it from the popup just
+// closes the menu, not an error) or a dir that doesn't match any
+// configured library (shouldn't happen -- the popup is built from
+// a.cfg.Libraries itself). openLibrary sets a.cfg.ActiveLibraryDir = dir
+// itself, matching every other openLibrary caller.
+func (a *application) switchActiveLibrary(dir string) {
+	if dir == a.cfg.ActiveLibraryDir {
+		return
+	}
+	for _, lib := range a.cfg.Libraries {
+		if lib.Dir == dir {
+			a.cfg.LastFolderPath = ""
+			a.openLibrary(lib.Dir, lib.Name)
+			return
+		}
+	}
 }
 
 func (a *application) onFolderChanged(path string) {
@@ -126,6 +160,7 @@ func (a *application) openSettings() {
 					a.libraryView.SetHideFileExtensions(hideFileExtensions)
 					a.libraryView.SetBlackBackground(blackBackground)
 					a.libraryView.SetLibraryName(lib.Name)
+					a.libraryView.SetLibraries(toLibraryEntries(libraries))
 				}
 			}
 			applyTitleBarDarkMode(a.cfg.LibraryBlackBackground)

@@ -62,8 +62,8 @@ func DisplayPath(dir string) string {
 	return filepath.Dir(dir)
 }
 
-// resolveLibraryDir resolves picked folder to the actual 
-// .yacreaderlibrary directory this app stores/passes to the Engine 
+// resolveLibraryDir resolves picked folder to the actual
+// .yacreaderlibrary directory this app stores/passes to the Engine
 // everywhere else. Two shapes are accepted:
 // picked already being a .yacreaderlibrary folder itself (library.ydb
 // directly inside it), or picked being that

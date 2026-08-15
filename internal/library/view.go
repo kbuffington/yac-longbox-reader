@@ -248,6 +248,15 @@ type View struct {
 	gridContainer *fyne.Container
 	container     *fyne.Container
 	settingsBtn   *librarySettingsButton
+	storageBtn    *libraryStorageButton
+
+	// libraries/activeLibraryDir/onSwitchLibrary back the breadcrumb
+	// row's library-switcher popup (see openLibrarySwitcher) -- unrelated
+	// to path/root, which only ever describe the active library's own
+	// folder tree.
+	libraries        []LibraryEntry
+	activeLibraryDir string
+	onSwitchLibrary  func(dir string)
 
 	// blackBackground is the Settings dialog's "Background color"
 	// Black/White toggle (see internal/settings.Show); bgRect/gridTheme/
@@ -338,6 +347,16 @@ type Options struct {
 	// shown as the root breadcrumb's label; see SetLibraryName to change
 	// it after construction (e.g. a rename via the Settings dialog).
 	LibraryName string
+	// Libraries/ActiveLibraryDir feed the breadcrumb row's leading
+	// storage-icon popup (see openLibrarySwitcher): every configured
+	// library, and which one's Dir is currently active (for the Checked
+	// menu item). OnSwitchLibrary is called with a selected entry's Dir
+	// -- the caller (cmd/longbox-reader) owns actually reopening the
+	// engine against it, same as OnSettings owns showing the Settings
+	// dialog.
+	Libraries        []LibraryEntry
+	ActiveLibraryDir string
+	OnSwitchLibrary  func(dir string)
 	// OnToggleFullScreen is the shared F-key handler (see typedKey).
 	OnToggleFullScreen func()
 }
@@ -359,7 +378,7 @@ func New(win fyne.Window, worker *engineworker.Worker, state Engine, opts Option
 // instead). dispatch stays its own parameter rather than an Options
 // field -- it's a test seam, not user-facing configuration.
 func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Options, dispatch func(func())) *View {
-	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, covers: newCoverLoader(coverCacheCapacity, coverWorkers), onOpenComic: opts.OnOpenComic, initialFolderPath: opts.InitialFolderPath, onFolderChanged: opts.OnFolderChanged, hideDuplicateSeriesNames: opts.HideDuplicateSeriesNames, hideFileExtensions: opts.HideFileExtensions, blackBackground: opts.BlackBackground, libraryName: opts.LibraryName, onToggleFullScreen: opts.OnToggleFullScreen, selected: -1, folderChildMemory: make(map[int64]int64)}
+	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, covers: newCoverLoader(coverCacheCapacity, coverWorkers), onOpenComic: opts.OnOpenComic, initialFolderPath: opts.InitialFolderPath, onFolderChanged: opts.OnFolderChanged, hideDuplicateSeriesNames: opts.HideDuplicateSeriesNames, hideFileExtensions: opts.HideFileExtensions, blackBackground: opts.BlackBackground, libraryName: opts.LibraryName, libraries: opts.Libraries, activeLibraryDir: opts.ActiveLibraryDir, onSwitchLibrary: opts.OnSwitchLibrary, onToggleFullScreen: opts.OnToggleFullScreen, selected: -1, folderChildMemory: make(map[int64]int64)}
 
 	unreadCheck := widget.NewCheck("Unread first", func(checked bool) {
 		v.unreadFirst = checked
@@ -368,6 +387,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	v.settingsBtn = newLibrarySettingsButton(v.blackBackground, opts.OnSettings)
 	toolbar := container.NewHBox(unreadCheck, layout.NewSpacer(), v.settingsBtn)
 
+	v.storageBtn = newLibraryStorageButton(v.blackBackground, v.openLibrarySwitcher)
 	v.breadcrumbRow = container.NewHBox()
 	v.grid = widget.NewGridWrap(v.itemCount, v.createItem, v.updateItem)
 	v.gridTheme = container.NewThemeOverride(v.grid, gridThemeOverride{v.baseTheme()})
@@ -441,6 +461,7 @@ func (v *View) SetBlackBackground(black bool) {
 	v.outerTheme.Refresh()
 
 	v.settingsBtn.SetDark(black)
+	v.storageBtn.SetDark(black)
 }
 
 // typedKey handles F (toggle fullscreen), Backspace (go up one folder
@@ -562,6 +583,15 @@ func (v *View) SetLibraryName(name string) {
 	}
 	v.libraryName = name
 	v.refreshBreadcrumb()
+}
+
+// SetLibraries updates the breadcrumb row's library-switcher list, e.g.
+// after a Settings save that added/renamed/deleted libraries without
+// changing which one is active (cmd/longbox-reader's openSettings routes
+// that case here rather than through openLibrary/a full View rebuild).
+// No re-render needed.
+func (v *View) SetLibraries(libraries []LibraryEntry) {
+	v.libraries = libraries
 }
 
 func (v *View) itemCount() int { return len(v.cachedItems) }
@@ -825,6 +855,7 @@ func (v *View) findItemIndex(key selectedItemKey) (int, bool) {
 
 func (v *View) refreshBreadcrumb() {
 	v.breadcrumbRow.RemoveAll()
+	v.breadcrumbRow.Add(v.storageBtn)
 	for i, n := range v.path {
 		idx := i
 		label := n.Name
@@ -847,6 +878,21 @@ func (v *View) refreshBreadcrumb() {
 	// needs an explicit Refresh() on the override itself to pick up its
 	// theme, otherwise they can stay colored stale until a later refresh
 	v.outerTheme.Refresh()
+}
+
+// openLibrarySwitcher is v.storageBtn's tap handler: shows a popup menu
+// (see buildLibrarySwitcherMenu) listing every configured library,
+// anchored just below the storage icon. A no-op if onSwitchLibrary is
+// nil -- unlike OnSettings (guarded inside librarySettingsButton's own
+// Tapped, since it's stored as that widget's onTapped directly),
+// v.storageBtn's onTapped is this bound method itself, always non-nil,
+// so the nil-callback guard has to live in here instead.
+func (v *View) openLibrarySwitcher() {
+	if v.onSwitchLibrary == nil {
+		return
+	}
+	menu := buildLibrarySwitcherMenu(v.libraries, v.activeLibraryDir, v.onSwitchLibrary)
+	widget.ShowPopUpMenuAtRelativePosition(menu, v.win.Canvas(), fyne.NewPos(0, libraryStorageButtonSize), v.storageBtn)
 }
 
 func (v *View) showComicMenu(c yacreader.Comic, e *fyne.PointEvent) {
