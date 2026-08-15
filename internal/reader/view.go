@@ -165,63 +165,105 @@ type View struct {
 	lastScrollPageTurn time.Time
 }
 
-// New builds a Reader view already showing firstPage (the comic's
-// current page, already fetched by the caller via
-// enginestate.State.OpenComic). title and coverPath feed the centered
-// "now reading" card (see coverpanel.go) -- title is the issue's display
-// name (no file extension, no app-name suffix), coverPath its cover
-// thumbnail's file path (a decode failure or empty path shows a
-// broken-cover placeholder instead). onBack is called once the comic has
-// been closed (see back), so the caller can swap window content back to
-// the Library view. backgroundBlack seeds the page area's letterbox
-// background (see internal/config.Config's ReaderBackgroundBlack);
-// onBackgroundColorChanged is called with the new value whenever the
-// Reading Settings dialog's toggle changes it, so the caller can persist
-// it.
-func New(win fyne.Window, worker *engineworker.Worker, state Engine, title string, coverPath string, firstPage image.Image, onBack func(), backgroundBlack bool, onBackgroundColorChanged func(black bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), detectBorders bool, onDetectBordersChanged func(detect bool), borderSensitive bool, onBorderSensitivityChanged func(sensitive bool), showProgressRing bool, onShowProgressRingChanged func(show bool), onToggleFullScreen func()) *View {
-	return newView(win, worker, state, title, coverPath, firstPage, onBack, backgroundBlack, onBackgroundColorChanged, pageMode, onPageDisplayModeChanged, autoDetectSpreads, onSpreadAutoDetectChanged, detectBorders, onDetectBordersChanged, borderSensitive, onBorderSensitivityChanged, showProgressRing, onShowProgressRingChanged, onToggleFullScreen, fyne.Do)
+// Options groups New's construction-time configuration: the comic being
+// opened, the initial value of every Reading Settings toggle, and the
+// callbacks the caller is wired up to receive changes through. Kept as
+// one struct, rather than New growing another positional parameter every
+// time a new setting is added -- win/worker/state stay their own
+// positional parameters since they're required collaborators, not
+// configuration.
+type Options struct {
+	// Title and CoverPath feed the centered "now reading" card (see
+	// coverpanel.go) -- Title is the issue's display name (no file
+	// extension, no app-name suffix), CoverPath its cover thumbnail's
+	// file path (a decode failure or empty path shows a broken-cover
+	// placeholder instead).
+	Title     string
+	CoverPath string
+	// FirstPage is the comic's current page, already fetched by the
+	// caller via enginestate.State.OpenComic.
+	FirstPage image.Image
+	// OnBack is called once the comic has been closed (see back), so the
+	// caller can swap window content back to the Library view.
+	OnBack func()
+
+	// BackgroundBlack seeds the page area's letterbox background (see
+	// internal/config.Config's ReaderBackgroundBlack); OnBackgroundColorChanged
+	// is called with the new value whenever the Reading Settings
+	// dialog's toggle changes it, so the caller can persist it.
+	BackgroundBlack          bool
+	OnBackgroundColorChanged func(black bool)
+
+	PageMode                 PageDisplayMode
+	OnPageDisplayModeChanged func(mode PageDisplayMode)
+
+	AutoDetectSpreads         bool
+	OnSpreadAutoDetectChanged func(auto bool)
+
+	DetectBorders          bool
+	OnDetectBordersChanged func(detect bool)
+
+	BorderSensitive            bool
+	OnBorderSensitivityChanged func(sensitive bool)
+
+	ShowProgressRing          bool
+	OnShowProgressRingChanged func(show bool)
+
+	// OnToggleFullScreen is typedKey's F/Escape fullscreen handler -- see
+	// main.go's application.toggleFullScreen doc comment for why this
+	// routes through the caller rather than calling win.SetFullScreen
+	// directly.
+	OnToggleFullScreen func()
+}
+
+// New builds a Reader view already showing opts.FirstPage. See Options'
+// own field comments for what each configures.
+func New(win fyne.Window, worker *engineworker.Worker, state Engine, opts Options) *View {
+	return newView(win, worker, state, opts, fyne.Do)
 }
 
 // newView is New's real constructor, taking dispatch explicitly so tests
 // can install their channel-based dispatch -- same reasoning as
-// internal/library's newView.
-func newView(win fyne.Window, worker *engineworker.Worker, state Engine, title string, coverPath string, firstPage image.Image, onBack func(), backgroundBlack bool, onBackgroundColorChanged func(black bool), pageMode PageDisplayMode, onPageDisplayModeChanged func(mode PageDisplayMode), autoDetectSpreads bool, onSpreadAutoDetectChanged func(auto bool), detectBorders bool, onDetectBordersChanged func(detect bool), borderSensitive bool, onBorderSensitivityChanged func(sensitive bool), showProgressRing bool, onShowProgressRingChanged func(show bool), onToggleFullScreen func(), dispatch func(func())) *View {
+// internal/library's newView. dispatch stays its own parameter rather
+// than an Options field -- it's a test seam, not user-facing
+// configuration.
+func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Options, dispatch func(func())) *View {
 	v := &View{
 		worker:                     worker,
 		state:                      state,
 		win:                        win,
 		dispatch:                   dispatch,
-		onBack:                     onBack,
-		onBackgroundColorChanged:   onBackgroundColorChanged,
-		backgroundBlack:            backgroundBlack,
-		onPageDisplayModeChanged:   onPageDisplayModeChanged,
-		pageMode:                   pageMode,
-		autoDetectSpreads:          autoDetectSpreads,
-		onSpreadAutoDetectChanged:  onSpreadAutoDetectChanged,
-		detectBorders:              detectBorders,
-		onDetectBordersChanged:     onDetectBordersChanged,
-		borderSensitive:            borderSensitive,
-		onBorderSensitivityChanged: onBorderSensitivityChanged,
-		showProgressRing:           showProgressRing,
-		onShowProgressRingChanged:  onShowProgressRingChanged,
-		onToggleFullScreen:         onToggleFullScreen,
+		onBack:                     opts.OnBack,
+		onBackgroundColorChanged:   opts.OnBackgroundColorChanged,
+		backgroundBlack:            opts.BackgroundBlack,
+		onPageDisplayModeChanged:   opts.OnPageDisplayModeChanged,
+		pageMode:                   opts.PageMode,
+		autoDetectSpreads:          opts.AutoDetectSpreads,
+		onSpreadAutoDetectChanged:  opts.OnSpreadAutoDetectChanged,
+		detectBorders:              opts.DetectBorders,
+		onDetectBordersChanged:     opts.OnDetectBordersChanged,
+		borderSensitive:            opts.BorderSensitive,
+		onBorderSensitivityChanged: opts.OnBorderSensitivityChanged,
+		showProgressRing:           opts.ShowProgressRing,
+		onShowProgressRingChanged:  opts.OnShowProgressRingChanged,
+		onToggleFullScreen:         opts.OnToggleFullScreen,
 	}
 
 	v.topBar = newTopBar(v.pageMode, v.openReadingSettings, v.setPageDisplayMode)
 	v.progressBar = newProgressBar(state.PageCount(), v.seekPage)
-	v.progressRing = newProgressRing(!backgroundBlack)
-	if showProgressRing {
+	v.progressRing = newProgressRing(!opts.BackgroundBlack)
+	if opts.ShowProgressRing {
 		v.progressRing.Show()
 	} else {
 		v.progressRing.Hide()
 	}
-	v.coverPanel = newCoverPanel(title, coverPath, win, v.dispatch)
-	v.backButton = newBackButton(!backgroundBlack, v.back)
+	v.coverPanel = newCoverPanel(opts.Title, opts.CoverPath, win, v.dispatch)
+	v.backButton = newBackButton(!opts.BackgroundBlack, v.back)
 
 	v.pageImageLeft = newReaderPageImage()
 	v.pageImageRight = newReaderPageImage()
 	v.pageImageRight.Hide()
-	v.pageArea = newPageArea(v.pageImageLeft, v.pageImageRight, backgroundColor(!backgroundBlack), v.pageAreaTapped)
+	v.pageArea = newPageArea(v.pageImageLeft, v.pageImageRight, backgroundColor(!opts.BackgroundBlack), v.pageAreaTapped)
 	v.pageArea.SetOnScrolled(v.pageAreaScrolled)
 
 	// pageArea is the sole layer that determines the window's content
@@ -259,7 +301,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, title s
 		// firstPage was already fetched by enginestate.State.OpenComic
 		// before this View was constructed (see this func's own doc
 		// comment), so there's nothing left to fetch.
-		v.showSpread(firstPage, nil, false, false)
+		v.showSpread(opts.FirstPage, nil, false, false)
 	} else {
 		// Two-page modes route the initial render through the same
 		// worker round trip every other navigation uses, so a resumed

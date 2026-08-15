@@ -149,7 +149,14 @@ func (f *fakeEngine) CloseComic() error {
 // tests that need to control or observe those.
 func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, onBack func()) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, "", "", firstPage, onBack, true, nil, PageDisplaySingle, nil, false, nil, false, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	opts := Options{
+		FirstPage:          firstPage,
+		OnBack:             onBack,
+		BackgroundBlack:    true,
+		PageMode:           PageDisplaySingle,
+		OnToggleFullScreen: testToggleFullScreen(win),
+	}
+	v := newView(win, worker, state, opts, func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -167,7 +174,15 @@ func testToggleFullScreen(win fyne.Window) func() {
 // that exercise the Reading Settings background-color feature.
 func newTestViewWithBackground(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, backgroundBlack bool, onBackgroundColorChanged func(bool)) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, "", "", firstPage, func() {}, backgroundBlack, onBackgroundColorChanged, PageDisplaySingle, nil, false, nil, false, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	opts := Options{
+		FirstPage:                firstPage,
+		OnBack:                   func() {},
+		BackgroundBlack:          backgroundBlack,
+		OnBackgroundColorChanged: onBackgroundColorChanged,
+		PageMode:                 PageDisplaySingle,
+		OnToggleFullScreen:       testToggleFullScreen(win),
+	}
+	v := newView(win, worker, state, opts, func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -179,7 +194,15 @@ func newTestViewWithBackground(win fyne.Window, worker *engineworker.Worker, sta
 // must drainOne(t, pending) once before asserting on the initial display.
 func newTestViewWithPages(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, pageMode PageDisplayMode, onPageDisplayModeChanged func(PageDisplayMode)) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, "", "", firstPage, func() {}, true, nil, pageMode, onPageDisplayModeChanged, false, nil, false, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	opts := Options{
+		FirstPage:                firstPage,
+		OnBack:                   func() {},
+		BackgroundBlack:          true,
+		PageMode:                 pageMode,
+		OnPageDisplayModeChanged: onPageDisplayModeChanged,
+		OnToggleFullScreen:       testToggleFullScreen(win),
+	}
+	v := newView(win, worker, state, opts, func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -190,7 +213,15 @@ func newTestViewWithPages(win fyne.Window, worker *engineworker.Worker, state En
 // once before asserting on the initial display.
 func newTestViewWithAutoDetect(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, pageMode PageDisplayMode, autoDetectSpreads bool) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, "", "", firstPage, func() {}, true, nil, pageMode, nil, autoDetectSpreads, nil, false, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	opts := Options{
+		FirstPage:          firstPage,
+		OnBack:             func() {},
+		BackgroundBlack:    true,
+		PageMode:           pageMode,
+		AutoDetectSpreads:  autoDetectSpreads,
+		OnToggleFullScreen: testToggleFullScreen(win),
+	}
+	v := newView(win, worker, state, opts, func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -199,7 +230,16 @@ func newTestViewWithAutoDetect(win fyne.Window, worker *engineworker.Worker, sta
 // for tests exercising the "Detect page borders" feature.
 func newTestViewWithDetectBorders(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, detectBorders bool, onDetectBordersChanged func(bool)) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, "", "", firstPage, func() {}, true, nil, PageDisplaySingle, nil, false, nil, detectBorders, onDetectBordersChanged, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	opts := Options{
+		FirstPage:              firstPage,
+		OnBack:                 func() {},
+		BackgroundBlack:        true,
+		PageMode:               PageDisplaySingle,
+		DetectBorders:          detectBorders,
+		OnDetectBordersChanged: onDetectBordersChanged,
+		OnToggleFullScreen:     testToggleFullScreen(win),
+	}
+	v := newView(win, worker, state, opts, func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -209,7 +249,17 @@ func newTestViewWithDetectBorders(win fyne.Window, worker *engineworker.Worker, 
 // meaningless without detectBorders also on, so both are set together.
 func newTestViewWithBorderSensitivity(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, detectBorders, borderSensitive bool, onBorderSensitivityChanged func(bool)) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, "", "", firstPage, func() {}, true, nil, PageDisplaySingle, nil, false, nil, detectBorders, nil, borderSensitive, onBorderSensitivityChanged, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	opts := Options{
+		FirstPage:                  firstPage,
+		OnBack:                     func() {},
+		BackgroundBlack:            true,
+		PageMode:                   PageDisplaySingle,
+		DetectBorders:              detectBorders,
+		BorderSensitive:            borderSensitive,
+		OnBorderSensitivityChanged: onBorderSensitivityChanged,
+		OnToggleFullScreen:         testToggleFullScreen(win),
+	}
+	v := newView(win, worker, state, opts, func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -218,7 +268,16 @@ func newTestViewWithBorderSensitivity(win fyne.Window, worker *engineworker.Work
 // tests exercising the "Show circular progress bar" feature.
 func newTestViewWithProgressRing(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, showProgressRing bool, onShowProgressRingChanged func(bool)) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	v := newView(win, worker, state, "", "", firstPage, func() {}, true, nil, PageDisplaySingle, nil, false, nil, false, nil, false, nil, showProgressRing, onShowProgressRingChanged, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	opts := Options{
+		FirstPage:                 firstPage,
+		OnBack:                    func() {},
+		BackgroundBlack:           true,
+		PageMode:                  PageDisplaySingle,
+		ShowProgressRing:          showProgressRing,
+		OnShowProgressRingChanged: onShowProgressRingChanged,
+		OnToggleFullScreen:        testToggleFullScreen(win),
+	}
+	v := newView(win, worker, state, opts, func(fn func()) { pending <- fn })
 	return v, pending
 }
 
@@ -501,7 +560,14 @@ func TestView_SetSpreadAutoDetect_ReflowsImmediately(t *testing.T) {
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 	pending := make(chan func(), 8)
 	var gotChange bool
-	v := newView(win, worker, engine, "", "", pages[0], func() {}, false, nil, PageDisplayTwoPage, nil, false, func(auto bool) { gotChange = auto }, false, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	opts := Options{
+		FirstPage:                 pages[0],
+		OnBack:                    func() {},
+		PageMode:                  PageDisplayTwoPage,
+		OnSpreadAutoDetectChanged: func(auto bool) { gotChange = auto },
+		OnToggleFullScreen:        testToggleFullScreen(win),
+	}
+	v := newView(win, worker, engine, opts, func(fn func()) { pending <- fn })
 	win.SetContent(v.CanvasObject())
 	drainOne(t, pending) // plain-path construction, auto-detect starts off: shows (0,1) normally
 
@@ -570,7 +636,14 @@ func TestView_ShowSpread_CropsRightPage_WhenHasRightAndDetectBordersOn(t *testin
 
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 	pending := make(chan func(), 8)
-	v := newView(win, worker, engine, "", "", pages[0], func() {}, false, nil, PageDisplayTwoPage, nil, false, nil, true, nil, false, nil, false, nil, testToggleFullScreen(win), func(fn func()) { pending <- fn })
+	opts := Options{
+		FirstPage:          pages[0],
+		OnBack:             func() {},
+		PageMode:           PageDisplayTwoPage,
+		DetectBorders:      true,
+		OnToggleFullScreen: testToggleFullScreen(win),
+	}
+	v := newView(win, worker, engine, opts, func(fn func()) { pending <- fn })
 	win.SetContent(v.CanvasObject())
 	drainOne(t, pending) // initial turnToSpread from opening in two-page mode
 

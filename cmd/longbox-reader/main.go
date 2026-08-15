@@ -161,7 +161,25 @@ func (a *application) onOpenComic(c yacreader.Comic) {
 				dialog.ShowError(err, a.win)
 				return
 			}
-			view := reader.New(a.win, a.worker, a.state, issueDisplayName(c), a.state.CoverPath(c.Hash), result.(image.Image), a.backToLibrary, a.cfg.ReaderBackgroundBlack, a.onReaderBackgroundColorChanged, reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode), a.onReaderPageDisplayModeChanged, a.cfg.ReaderSpreadAutoDetect, a.onReaderSpreadAutoDetectChanged, a.cfg.ReaderDetectBorders, a.onReaderDetectBordersChanged, a.cfg.ReaderBorderDetectionSensitive, a.onReaderBorderSensitivityChanged, a.cfg.ReaderShowProgressRing, a.onReaderShowProgressRingChanged, a.toggleFullScreen)
+			view := reader.New(a.win, a.worker, a.state, reader.Options{
+				Title:                      issueDisplayName(c),
+				CoverPath:                  a.state.CoverPath(c.Hash),
+				FirstPage:                  result.(image.Image),
+				OnBack:                     a.backToLibrary,
+				BackgroundBlack:            a.cfg.ReaderBackgroundBlack,
+				OnBackgroundColorChanged:   a.onReaderBackgroundColorChanged,
+				PageMode:                   reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode),
+				OnPageDisplayModeChanged:   a.onReaderPageDisplayModeChanged,
+				AutoDetectSpreads:          a.cfg.ReaderSpreadAutoDetect,
+				OnSpreadAutoDetectChanged:  a.onReaderSpreadAutoDetectChanged,
+				DetectBorders:              a.cfg.ReaderDetectBorders,
+				OnDetectBordersChanged:     a.onReaderDetectBordersChanged,
+				BorderSensitive:            a.cfg.ReaderBorderDetectionSensitive,
+				OnBorderSensitivityChanged: a.onReaderBorderSensitivityChanged,
+				ShowProgressRing:           a.cfg.ReaderShowProgressRing,
+				OnShowProgressRingChanged:  a.onReaderShowProgressRingChanged,
+				OnToggleFullScreen:         a.toggleFullScreen,
+			})
 			a.win.SetContent(view.CanvasObject())
 			a.win.SetTitle(windowTitleForComic(c))
 			applyTitleBarDarkMode(a.cfg.ReaderBackgroundBlack)
