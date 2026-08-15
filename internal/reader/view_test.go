@@ -1087,7 +1087,7 @@ func TestView_Bars_AutoHideAfterDelay(t *testing.T) {
 // animations synchronously to completion inside Start() (see
 // fyne.io/fyne/v2/test/driver.go's StartAnimation), so this is
 // deterministic here even though the real glfw driver spreads it over
-// barsSlideDuration.
+// barsSlideInDuration.
 func TestView_ShowBars_AnimatesSlideProgressToOne(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{pages: testPages(1), current: 0}

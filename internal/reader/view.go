@@ -48,9 +48,12 @@ var progressBarHideDelay = 3 * time.Second
 // needs to change to do that.
 var autoHideBarsEnabled = false
 
-// barsSlideDuration is how long topBar/progressBar take to slide fully
-// in or out of view (see View.animateBars).
-const barsSlideDuration = 300 * time.Millisecond
+// barsSlideInDuration/barsSlideOutDuration are how long topBar/
+// progressBar take to slide fully in or out of view.
+const (
+	barsSlideInDuration  = 350 * time.Millisecond
+	barsSlideOutDuration = 250 * time.Millisecond
+)
 
 // scrollPageTurnCooldown is the minimum time between two scroll-wheel-
 // triggered page turns (see View.pageAreaScrolled) -- continuous wheel
@@ -417,7 +420,7 @@ func (v *View) showSpread(left, right image.Image, hasRight, showMore bool) {
 
 // showBars shows both the top bar and the progress bar (plus the page
 // area's semi-transparent dismiss overlay), sliding them in over
-// barsSlideDuration (see animateBars). Called from typedKey's KeyReturn/KeyEnter
+// barsSlideInDuration (see animateBars). Called from typedKey's KeyReturn/KeyEnter
 // case (via toggleBars) and pageAreaTapped's center-zone tap, both of
 // which Fyne already dispatches on the UI goroutine, so no v.dispatch
 // needed here.
@@ -466,11 +469,12 @@ func (v *View) hideBars() {
 	v.animateBars(0)
 }
 
-// animateBars starts (or redirects, if one is already in flight) a
-// barsSlideDuration slide of topBar/progressBar toward target (1 = fully
-// shown, 0 = fully hidden), updating barsSlideProgress every tick and
-// refreshing barsLayer to match. Reaching target 0 additionally Hides
-// topBar/progressBar once the slide is visually complete.
+// animateBars starts (or redirects, if one is already in flight) a slide
+// of topBar/progressBar toward target (1 = fully shown, using
+// barsSlideInDuration; 0 = fully hidden, using barsSlideOutDuration),
+// updating barsSlideProgress every tick and refreshing barsLayer to
+// match. Reaching target 0 additionally Hides topBar/progressBar once the
+// slide is visually complete.
 //
 // Fyne's glfw driver ticks animations from its own main event/render
 // loop (internal/driver/glfw/loop.go), the same goroutine that dispatches
@@ -485,7 +489,11 @@ func (v *View) animateBars(target float32) {
 		v.barsAnimation.Stop()
 	}
 	from := v.barsSlideProgress
-	anim := fyne.NewAnimation(barsSlideDuration, func(t float32) {
+	duration := barsSlideOutDuration
+	if target == 1 {
+		duration = barsSlideInDuration
+	}
+	anim := fyne.NewAnimation(duration, func(t float32) {
 		v.barsSlideProgress = from + (target-from)*t
 		v.barsLayer.Refresh()
 		if t >= 1 {
