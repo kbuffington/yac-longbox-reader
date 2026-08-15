@@ -142,7 +142,9 @@ three trigger either of the others.
   **not** touch `d.editingDir`/`d.pathLabel`/`d.nameEntry` — you can activate
   a library without it being the one currently shown in the form.
 - **Add Library** (renamed from "Open Library" — see below) — calls
-  `pickLibrary` exactly as today. If the picked `Dir` already exists in
+  `pickLibrary` with `d.activeDir` as `startDir` (the picker opens browsing
+  near the currently-active library, same reasoning as today's single-dir
+  case, not near whatever's merely being viewed/renamed). If the picked `Dir` already exists in
   `d.libraries`, shows an error dialog ("This library is already added")
   and leaves everything else untouched. Otherwise appends a new entry
   (name defaulted via `filepath.Base(firstrun.DisplayPath(dir))`, same
@@ -156,9 +158,11 @@ three trigger either of the others.
 - **Delete** (trash icon on a row) — removes that entry from `d.libraries`
   by `Dir` match, then independently checks both pieces of state:
   - If the deleted row's `Dir == d.editingDir`: re-run the Select flow
-    against `d.libraries[0]` if any remain; otherwise (list now empty)
-    reset to the placeholder state — `d.editingDir = ""`, path label shows
-    "No library selected", name field cleared.
+    against `d.libraries[0]` if any remain (its own "commit the in-progress
+    edit" step is moot here, since the row it would have committed to was
+    the one just deleted); otherwise (list now empty) reset to the
+    placeholder state — `d.editingDir = ""`, path label shows "No library
+    selected", name field cleared.
   - If the deleted row's `Dir == d.activeDir`: re-run the Activate flow
     against `d.libraries[0]` if any remain; otherwise `d.activeDir = ""`
     and Save is disabled.
@@ -311,6 +315,10 @@ run and deleting down to zero), so `onSave` never fires with an empty list.
   active library; update for the list + "Add Library" button. `main.go`'s
   `library.View.New`/`openLibrary`/startup-block comments that reference
   `a.cfg.Libraries[0]` should reference `Config.ActiveLibrary()` instead.
+  `internal/config/config.go`'s own `Config` doc comment currently narrates
+  the exact "`Libraries[0]` is active... a future multi-library feature
+  would add an explicit field" convention this spec replaces — update it to
+  describe `ActiveLibraryDir`/`ActiveLibrary()` instead.
 
 ## Future extensibility (not this change)
 
