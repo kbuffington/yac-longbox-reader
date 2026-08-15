@@ -28,10 +28,11 @@ const noLibrarySelected = "No library selected"
 // directly, the same way internal/library/view_test.go reads a *View's
 // fields.
 type Dialog struct {
-	win         fyne.Window
-	pickLibrary func(win fyne.Window, startDir string, onChosen func(dir string), onCancelled func())
-	onSave      func(libraries []config.LibraryConfig, activeDir string, hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool)
-	onCancel    func()
+	win              fyne.Window
+	pickLibrary      func(win fyne.Window, startDir string, onChosen func(dir string), onCancelled func())
+	onSave           func(libraries []config.LibraryConfig, activeDir string, hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool)
+	onCancel         func()
+	onRemoveBookmark func(config.Bookmark)
 
 	dialog                *dialog.CustomDialog
 	pathLabel             *widget.Label
@@ -40,6 +41,7 @@ type Dialog struct {
 	hideDuplicateCheck    *widget.Check
 	hideExtensionsCheck   *widget.Check
 	blackBackgroundToggle *toggleSwitch
+	editBookmarksBtn      *widget.Button
 	saveBtn               *widget.Button
 	cancelBtn             *widget.Button
 	libraryListContainer  *fyne.Container
@@ -47,53 +49,72 @@ type Dialog struct {
 	libraries  []config.LibraryConfig // staged; local copy, mutated by Add/Delete/rename
 	editingDir string                 // Dir of the entry loaded into pathLabel/nameEntry
 	activeDir  string                 // Dir of the entry staged to become active on Save
+	bookmarks  []config.Bookmark      // for the Edit Bookmarks dialog -- see openBookmarks
 }
 
-// Show builds and displays a modal Settings dialog over win.
-//
-// libraries/activeDir describe the presently-configured state: libraries
-// is copied into the dialog's own staged list (Add/Delete/rename only
-// affect that copy until Save), and activeDir seeds both editingDir
-// (which entry's Path/Name show in the form) and activeDir (which entry
-// is staged to become active). An empty libraries slice means first run
-// -- the list renders empty and Save starts disabled.
+// Options groups Show's construction-time configuration -- win stays its
+// own positional parameter since it's a required collaborator, not
+// configuration, same split library.New/reader.New's own Options
+// structs use.
+type Options struct {
+	// Libraries/ActiveDir describe the presently-configured state:
+	// Libraries is copied into the dialog's own staged list (Add/Delete/
+	// rename only affect that copy until Save), and ActiveDir seeds both
+	// editingDir (which entry's Path/Name show in the form) and activeDir
+	// (which entry is staged to become active). An empty Libraries slice
+	// means first run -- the list renders empty and Save starts disabled.
+	Libraries []config.LibraryConfig
+	ActiveDir string
+	// HideDuplicateSeriesNames/HideFileExtensions/BlackBackground are
+	// those settings' current values, seeding their respective controls'
+	// initial state.
+	HideDuplicateSeriesNames bool
+	HideFileExtensions       bool
+	BlackBackground          bool
+	// Bookmarks feeds the Edit Bookmarks dialog (see openBookmarks) --
+	// every configured bookmark, across every library.
+	Bookmarks []config.Bookmark
+	// PickLibrary is firstrun.PickLibrary in production, injected so
+	// tests can fake the folder-picker without touching the real OS
+	// dialog. Add Library calls it with activeDir (not editingDir) as
+	// startDir, so the picker opens already browsing near the currently-
+	// active library regardless of which row merely happens to be
+	// selected for viewing.
+	PickLibrary func(win fyne.Window, startDir string, onChosen func(dir string), onCancelled func())
+	// OnSave is called with the staged (libraries, activeDir,
+	// hideDuplicateSeriesNames, hideFileExtensions, blackBackground) when
+	// Save is pressed; the dialog does not persist or apply anything
+	// itself. OnCancel is called when Cancel is pressed, unconditionally
+	// -- the caller decides what that means.
+	OnSave   func(libraries []config.LibraryConfig, activeDir string, hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool)
+	OnCancel func()
+	// OnRemoveBookmark is called immediately when a bookmark's X is
+	// tapped in the Edit Bookmarks dialog -- removal isn't staged behind
+	// this dialog's own Save/Cancel, matching the toolbar bookmark
+	// toggle's own immediate-apply behavior (see internal/library's
+	// bookmarkButton).
+	OnRemoveBookmark func(config.Bookmark)
+}
+
+// Show builds and displays a modal Settings dialog over win. See
+// Options' own field comments for what each configures.
 //
 // Viewing/renaming a library (tapping its row body) and staging it as
 // active (tapping its radio dot) are independent actions -- see
 // libraryRow's doc comment and
 // docs/superpowers/specs/2026-08-14-multi-library-config-design.md's
 // Interaction flows section for why.
-//
-// pickLibrary is firstrun.PickLibrary in production, injected so tests
-// can fake the folder-picker without touching the real OS dialog. Add
-// Library calls it with activeDir (not editingDir) as startDir, so the
-// picker opens already browsing near the currently-active library
-// regardless of which row merely happens to be selected for viewing.
-//
-// onSave is called with the staged (libraries, activeDir,
-// hideDuplicateSeriesNames, hideFileExtensions, blackBackground) when
-// Save is pressed; the dialog does not persist or apply anything itself.
-// onCancel is called when Cancel is pressed, unconditionally -- the
-// caller decides what that means.
-func Show(
-	win fyne.Window,
-	libraries []config.LibraryConfig,
-	activeDir string,
-	currentHideDuplicateSeriesNames bool,
-	currentHideFileExtensions bool,
-	currentBlackBackground bool,
-	pickLibrary func(win fyne.Window, startDir string, onChosen func(dir string), onCancelled func()),
-	onSave func(libraries []config.LibraryConfig, activeDir string, hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool),
-	onCancel func(),
-) *Dialog {
+func Show(win fyne.Window, opts Options) *Dialog {
 	d := &Dialog{
-		win:         win,
-		pickLibrary: pickLibrary,
-		onSave:      onSave,
-		onCancel:    onCancel,
-		libraries:   append([]config.LibraryConfig(nil), libraries...),
-		editingDir:  activeDir,
-		activeDir:   activeDir,
+		win:              win,
+		pickLibrary:      opts.PickLibrary,
+		onSave:           opts.OnSave,
+		onCancel:         opts.OnCancel,
+		onRemoveBookmark: opts.OnRemoveBookmark,
+		libraries:        append([]config.LibraryConfig(nil), opts.Libraries...),
+		editingDir:       opts.ActiveDir,
+		activeDir:        opts.ActiveDir,
+		bookmarks:        opts.Bookmarks,
 	}
 
 	d.pathLabel = widget.NewLabel(noLibrarySelected)
@@ -101,12 +122,12 @@ func Show(
 	d.loadEditingFields()
 
 	d.hideExtensionsCheck = widget.NewCheck("Hide file extensions on issues", nil)
-	d.hideExtensionsCheck.SetChecked(currentHideFileExtensions)
+	d.hideExtensionsCheck.SetChecked(opts.HideFileExtensions)
 
 	d.hideDuplicateCheck = widget.NewCheck("Hide duplicate series names on issues", nil)
-	d.hideDuplicateCheck.SetChecked(currentHideDuplicateSeriesNames)
+	d.hideDuplicateCheck.SetChecked(opts.HideDuplicateSeriesNames)
 
-	d.blackBackgroundToggle = newToggleSwitch(currentBlackBackground, nil)
+	d.blackBackgroundToggle = newToggleSwitch(opts.BlackBackground, nil)
 
 	d.saveBtn = widget.NewButton("Save", func() {
 		d.commitEditingName()
@@ -126,6 +147,10 @@ func Show(
 		d.pickLibrary(d.win, d.activeDir, d.onLibraryPicked, func() {})
 	})
 
+	d.editBookmarksBtn = widget.NewButton("Edit Bookmarks", func() {
+		d.openBookmarks()
+	})
+
 	d.libraryListContainer = container.NewVBox()
 	d.refreshLibraryList()
 
@@ -137,6 +162,7 @@ func Show(
 		widget.NewFormItem("", d.hideExtensionsCheck),
 		widget.NewFormItem("", d.hideDuplicateCheck),
 		widget.NewFormItem("Background color", bgRow),
+		widget.NewFormItem("", d.editBookmarksBtn),
 	)
 
 	d.dialog = dialog.NewCustomWithoutButtons("Settings", content, win)
@@ -144,6 +170,18 @@ func Show(
 	d.dialog.Show()
 
 	return d
+}
+
+// openBookmarks is editBookmarksBtn's tap handler: shows the Edit
+// Bookmarks dialog (see bookmarksdialog.go) over d.libraries (the
+// staged list -- so a library just renamed in this same Settings
+// session, even before Save, resolves to its fresh name here) and
+// d.bookmarks. Removing a bookmark there calls d.onRemoveBookmark
+// immediately; this dialog doesn't refresh its own d.bookmarks in
+// response, since nothing it currently shows depends on the bookmarks
+// list.
+func (d *Dialog) openBookmarks() {
+	ShowBookmarks(d.win, d.libraries, d.bookmarks, d.onRemoveBookmark)
 }
 
 // commitEditingName writes d.nameEntry.Text into whichever entry in

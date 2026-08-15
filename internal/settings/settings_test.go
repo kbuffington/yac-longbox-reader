@@ -29,7 +29,7 @@ func TestShow_MultiLibrary_RendersOneRowPerEntry(t *testing.T) {
 		{Name: "Manga", Dir: `E:\Comics\Manga\.yacreaderlibrary`},
 	}
 
-	d := Show(win, libraries, libraries[1].Dir, false, false, false, noopPick, noopSave, func() {})
+	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[1].Dir, PickLibrary: noopPick, OnSave: noopSave, OnCancel: func() {}})
 
 	if got := len(d.libraryListContainer.Objects); got != 2 {
 		t.Fatalf("libraryListContainer has %d rows, want 2", got)
@@ -43,7 +43,7 @@ func TestShow_MultiLibrary_ActiveRowDotIsActive(t *testing.T) {
 		{Name: "Manga", Dir: `E:\Comics\Manga\.yacreaderlibrary`},
 	}
 
-	d := Show(win, libraries, libraries[1].Dir, false, false, false, noopPick, noopSave, func() {})
+	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[1].Dir, PickLibrary: noopPick, OnSave: noopSave, OnCancel: func() {}})
 
 	row0 := d.libraryListContainer.Objects[0].(*libraryRow)
 	row1 := d.libraryListContainer.Objects[1].(*libraryRow)
@@ -62,7 +62,7 @@ func TestShow_MultiLibrary_SeedsPathNameFromActiveEntry(t *testing.T) {
 		{Name: "Manga", Dir: `E:\Comics\Manga\.yacreaderlibrary`},
 	}
 
-	d := Show(win, libraries, libraries[1].Dir, false, false, false, noopPick, noopSave, func() {})
+	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[1].Dir, PickLibrary: noopPick, OnSave: noopSave, OnCancel: func() {}})
 
 	if want := `E:\Comics\Manga`; d.pathLabel.Text != want {
 		t.Errorf("pathLabel.Text = %q, want %q", d.pathLabel.Text, want)
@@ -76,7 +76,7 @@ func TestShow_MultiLibrary_SaveStartsEnabled(t *testing.T) {
 	win := newWin(t)
 	libraries := []config.LibraryConfig{{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}}
 
-	d := Show(win, libraries, libraries[0].Dir, false, false, false, noopPick, noopSave, func() {})
+	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[0].Dir, PickLibrary: noopPick, OnSave: noopSave, OnCancel: func() {}})
 
 	if d.saveBtn.Disabled() {
 		t.Error("saveBtn.Disabled() = true, want false (libraries is non-empty)")
@@ -86,7 +86,7 @@ func TestShow_MultiLibrary_SaveStartsEnabled(t *testing.T) {
 func TestShow_EmptyLibraries_ShowsPlaceholderAndDisabledSave(t *testing.T) {
 	win := newWin(t)
 
-	d := Show(win, nil, "", false, false, false, noopPick, noopSave, func() {})
+	d := Show(win, Options{PickLibrary: noopPick, OnSave: noopSave, OnCancel: func() {}})
 
 	if got := len(d.libraryListContainer.Objects); got != 0 {
 		t.Errorf("libraryListContainer has %d rows, want 0", got)
@@ -106,7 +106,7 @@ func TestShow_SeedsHideDuplicateCheckFromCurrentValue(t *testing.T) {
 	win := newWin(t)
 	libraries := []config.LibraryConfig{{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}}
 
-	d := Show(win, libraries, libraries[0].Dir, true, false, false, noopPick, noopSave, func() {})
+	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[0].Dir, HideDuplicateSeriesNames: true, PickLibrary: noopPick, OnSave: noopSave, OnCancel: func() {}})
 
 	if !d.hideDuplicateCheck.Checked {
 		t.Error("hideDuplicateCheck.Checked = false, want true (seeded from currentHideDuplicateSeriesNames)")
@@ -117,7 +117,7 @@ func TestShow_SeedsHideFileExtensionsCheckFromCurrentValue(t *testing.T) {
 	win := newWin(t)
 	libraries := []config.LibraryConfig{{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}}
 
-	d := Show(win, libraries, libraries[0].Dir, false, true, false, noopPick, noopSave, func() {})
+	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[0].Dir, HideFileExtensions: true, PickLibrary: noopPick, OnSave: noopSave, OnCancel: func() {}})
 
 	if !d.hideExtensionsCheck.Checked {
 		t.Error("hideExtensionsCheck.Checked = false, want true (seeded from currentHideFileExtensions)")
@@ -128,7 +128,7 @@ func TestShow_SeedsBlackBackgroundToggleFromCurrentValue(t *testing.T) {
 	win := newWin(t)
 	libraries := []config.LibraryConfig{{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}}
 
-	d := Show(win, libraries, libraries[0].Dir, false, false, true, noopPick, noopSave, func() {})
+	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[0].Dir, BlackBackground: true, PickLibrary: noopPick, OnSave: noopSave, OnCancel: func() {}})
 
 	if !d.blackBackgroundToggle.Toggled {
 		t.Error("blackBackgroundToggle.Toggled = false, want true (seeded from currentBlackBackground)")
@@ -143,7 +143,7 @@ func TestSelectRow_LoadsEntryIntoForm_WithoutTouchingActiveOrSave(t *testing.T) 
 		{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`},
 		{Name: "Manga", Dir: `E:\Comics\Manga\.yacreaderlibrary`},
 	}
-	d := Show(win, libraries, libraries[0].Dir, false, false, false, noopPick, noopSave, func() {})
+	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[0].Dir, PickLibrary: noopPick, OnSave: noopSave, OnCancel: func() {}})
 
 	row1 := d.libraryListContainer.Objects[1].(*libraryRow)
 	row1.Tapped(&fyne.PointEvent{})
@@ -168,7 +168,7 @@ func TestSelectRow_CommitsPendingEditOnPreviousRow(t *testing.T) {
 		{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`},
 		{Name: "Manga", Dir: `E:\Comics\Manga\.yacreaderlibrary`},
 	}
-	d := Show(win, libraries, libraries[0].Dir, false, false, false, noopPick, noopSave, func() {})
+	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[0].Dir, PickLibrary: noopPick, OnSave: noopSave, OnCancel: func() {}})
 
 	d.nameEntry.SetText("My Comics")
 	row1 := d.libraryListContainer.Objects[1].(*libraryRow)
@@ -188,7 +188,7 @@ func TestActivateRow_MovesActiveDot_WithoutTouchingForm(t *testing.T) {
 		{Name: "Manga", Dir: `E:\Comics\Manga\.yacreaderlibrary`},
 	}
 	// activeDir = editingDir = Manga at construction
-	d := Show(win, libraries, libraries[1].Dir, false, false, false, noopPick, noopSave, func() {})
+	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[1].Dir, PickLibrary: noopPick, OnSave: noopSave, OnCancel: func() {}})
 
 	row0 := d.libraryListContainer.Objects[0].(*libraryRow)
 	row0.dot.Tapped(&fyne.PointEvent{})
@@ -217,7 +217,7 @@ func TestAddLibrary_ValidPick_AppendsSelectsAndActivates(t *testing.T) {
 		capturedOnChosen = onChosen
 	}
 
-	d := Show(win, libraries, libraries[0].Dir, false, false, false, fakePick, noopSave, func() {})
+	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[0].Dir, PickLibrary: fakePick, OnSave: noopSave, OnCancel: func() {}})
 	test.Tap(d.addLibBtn)
 
 	if gotStartDir != libraries[0].Dir {
@@ -265,7 +265,7 @@ func TestAddLibrary_UsesActiveDirAsStartDir_EvenWhenEditingDirDiffers(t *testing
 	}
 
 	// activeDir = editingDir = Image at construction
-	d := Show(win, libraries, libraries[0].Dir, false, false, false, fakePick, noopSave, func() {})
+	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[0].Dir, PickLibrary: fakePick, OnSave: noopSave, OnCancel: func() {}})
 	row1 := d.libraryListContainer.Objects[1].(*libraryRow)
 	row1.Tapped(&fyne.PointEvent{}) // selects (not activates) Manga -- editingDir now diverges from activeDir
 
@@ -285,7 +285,7 @@ func TestAddLibrary_DuplicateDir_LeavesListUnchanged(t *testing.T) {
 		capturedOnChosen = onChosen
 	}
 
-	d := Show(win, libraries, libraries[0].Dir, false, false, false, fakePick, noopSave, func() {})
+	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[0].Dir, PickLibrary: fakePick, OnSave: noopSave, OnCancel: func() {}})
 	test.Tap(d.addLibBtn)
 	capturedOnChosen(libraries[0].Dir) // pick the folder that's already added
 
@@ -306,7 +306,7 @@ func TestDeleteRow_NonSelectedRow_LeavesStateUntouched(t *testing.T) {
 		{Name: "Manga", Dir: `E:\Comics\Manga\.yacreaderlibrary`},
 		{Name: "Sandman", Dir: `D:\Comics\Sandman\.yacreaderlibrary`},
 	}
-	d := Show(win, libraries, libraries[0].Dir, false, false, false, noopPick, noopSave, func() {})
+	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[0].Dir, PickLibrary: noopPick, OnSave: noopSave, OnCancel: func() {}})
 
 	row2 := d.libraryListContainer.Objects[2].(*libraryRow)
 	row2.trashBtn.Tapped(&fyne.PointEvent{})
@@ -322,7 +322,7 @@ func TestDeleteRow_NonSelectedRow_LeavesStateUntouched(t *testing.T) {
 func TestDeleteRow_EditingAndActiveRow_LastOne_ResetsToEmptyPlaceholder(t *testing.T) {
 	win := newWin(t)
 	libraries := []config.LibraryConfig{{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}}
-	d := Show(win, libraries, libraries[0].Dir, false, false, false, noopPick, noopSave, func() {})
+	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[0].Dir, PickLibrary: noopPick, OnSave: noopSave, OnCancel: func() {}})
 
 	row0 := d.libraryListContainer.Objects[0].(*libraryRow)
 	row0.trashBtn.Tapped(&fyne.PointEvent{})
@@ -351,7 +351,7 @@ func TestDeleteRow_EditingAndActiveRow_FallsBackBothToFirstRemaining(t *testing.
 		{Name: "Manga", Dir: `E:\Comics\Manga\.yacreaderlibrary`},
 	}
 	// editingDir = activeDir = Manga at construction
-	d := Show(win, libraries, libraries[1].Dir, false, false, false, noopPick, noopSave, func() {})
+	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[1].Dir, PickLibrary: noopPick, OnSave: noopSave, OnCancel: func() {}})
 
 	row1 := d.libraryListContainer.Objects[1].(*libraryRow)
 	row1.trashBtn.Tapped(&fyne.PointEvent{})
@@ -385,7 +385,7 @@ func TestSave_CommitsPendingEditAndInvokesOnSaveWithFinalState(t *testing.T) {
 	}
 
 	// editingDir = activeDir = Manga at construction
-	d := Show(win, libraries, libraries[1].Dir, false, false, false, noopPick, onSave, func() {})
+	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[1].Dir, PickLibrary: noopPick, OnSave: onSave, OnCancel: func() {}})
 	d.nameEntry.SetText("My Manga")
 	test.Tap(d.saveBtn)
 
@@ -406,7 +406,7 @@ func TestSave_InvokesOnSaveWithCheckboxAndToggleValues(t *testing.T) {
 		gotHideDup, gotHideExt, gotBlack = hideDuplicateSeriesNames, hideFileExtensions, blackBackground
 	}
 
-	d := Show(win, libraries, libraries[0].Dir, false, false, false, noopPick, onSave, func() {})
+	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[0].Dir, PickLibrary: noopPick, OnSave: onSave, OnCancel: func() {}})
 	d.hideDuplicateCheck.SetChecked(true)
 	d.hideExtensionsCheck.SetChecked(true)
 	d.blackBackgroundToggle.SetToggled(true)
@@ -421,7 +421,7 @@ func TestCancel_InvokesOnCancel(t *testing.T) {
 	win := newWin(t)
 
 	var called bool
-	d := Show(win, nil, "", false, false, false, noopPick, noopSave, func() { called = true })
+	d := Show(win, Options{PickLibrary: noopPick, OnSave: noopSave, OnCancel: func() { called = true }})
 	test.Tap(d.cancelBtn)
 
 	if !called {

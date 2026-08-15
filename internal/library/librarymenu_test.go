@@ -84,10 +84,10 @@ func TestBuildLibrarySwitcherMenu_BookmarksAppearAfterSeparator(t *testing.T) {
 	if !menu.Items[2].IsSeparator {
 		t.Errorf("menu.Items[2].IsSeparator = false, want true (divider between libraries and bookmarks)")
 	}
-	if want := "Marvel >> v1"; menu.Items[3].Label != want {
+	if want := "Marvel > v1"; menu.Items[3].Label != want {
 		t.Errorf("menu.Items[3].Label = %q, want %q", menu.Items[3].Label, want)
 	}
-	if want := "Image >> Saga"; menu.Items[4].Label != want {
+	if want := "Image > Saga"; menu.Items[4].Label != want {
 		t.Errorf("menu.Items[4].Label = %q, want %q", menu.Items[4].Label, want)
 	}
 }

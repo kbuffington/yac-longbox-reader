@@ -30,7 +30,7 @@ type BookmarkEntry struct {
 // libraries first (one item per entry in its configured order, labeled
 // by Name, the entry whose Dir matches activeDir shown Checked), then --
 // only if bookmarks is non-empty -- a separator followed by one item per
-// bookmark, labeled "<library name> >> <last path segment>" (the
+// bookmark, labeled "<library name> > <last path segment>" (the
 // library name resolved by matching Dir against libraries; an unresolved
 // Dir, e.g. a deleted library, falls back to showing the Dir itself
 // rather than a blank label).
@@ -58,7 +58,7 @@ func buildLibrarySwitcherMenu(libraries []LibraryEntry, activeDir string, bookma
 			if name == "" {
 				name = b.LibraryDir
 			}
-			label := name + " >> " + lastPathSegment(b.Path)
+			label := name + " > " + lastPathSegment(b.Path)
 			items = append(items, fyne.NewMenuItem(label, func() { onOpenBookmark(b) }))
 		}
 	}

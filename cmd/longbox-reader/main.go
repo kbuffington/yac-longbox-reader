@@ -141,6 +141,22 @@ func (a *application) saveBookmarks() {
 	}
 }
 
+// onRemoveBookmark is internal/settings' Edit Bookmarks dialog's
+// OnRemoveBookmark callback: removes b from a.cfg.Bookmarks (matched by
+// full equality -- Bookmark is a plain two-string struct, so == is exact
+// and cheap) and persists via the same saveBookmarks helper
+// onToggleBookmark uses. A no-op if b isn't found (shouldn't happen --
+// the dialog is built from a.cfg.Bookmarks itself).
+func (a *application) onRemoveBookmark(b config.Bookmark) {
+	for i, existing := range a.cfg.Bookmarks {
+		if existing == b {
+			a.cfg.Bookmarks = append(a.cfg.Bookmarks[:i], a.cfg.Bookmarks[i+1:]...)
+			a.saveBookmarks()
+			return
+		}
+	}
+}
+
 // onOpenBookmark is library.View's OnOpenBookmark callback (a bookmark
 // selected from the switcher popup): navigates directly if b's library
 // is already active (no engine reopen), otherwise stages b.Path as
@@ -199,10 +215,15 @@ func (a *application) onFolderChanged(path string) {
 // through the same dialog.
 func (a *application) openSettings() {
 	previousActiveDir := a.cfg.ActiveLibraryDir
-	settings.Show(a.win, a.cfg.Libraries, previousActiveDir,
-		a.cfg.HideDuplicateSeriesNames, a.cfg.HideFileExtensions, a.cfg.LibraryBlackBackground,
-		firstrun.PickLibrary,
-		func(libraries []config.LibraryConfig, activeDir string, hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool) {
+	settings.Show(a.win, settings.Options{
+		Libraries:                a.cfg.Libraries,
+		ActiveDir:                previousActiveDir,
+		HideDuplicateSeriesNames: a.cfg.HideDuplicateSeriesNames,
+		HideFileExtensions:       a.cfg.HideFileExtensions,
+		BlackBackground:          a.cfg.LibraryBlackBackground,
+		Bookmarks:                a.cfg.Bookmarks,
+		PickLibrary:              firstrun.PickLibrary,
+		OnSave: func(libraries []config.LibraryConfig, activeDir string, hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool) {
 			a.cfg.HideDuplicateSeriesNames = hideDuplicateSeriesNames
 			a.cfg.HideFileExtensions = hideFileExtensions
 			a.cfg.LibraryBlackBackground = blackBackground
@@ -233,12 +254,13 @@ func (a *application) openSettings() {
 			}
 			applyTitleBarDarkMode(a.cfg.LibraryBlackBackground)
 		},
-		func() {
+		OnCancel: func() {
 			if len(a.cfg.Libraries) == 0 {
 				a.quit()
 			}
 		},
-	)
+		OnRemoveBookmark: a.onRemoveBookmark,
+	})
 }
 
 // onOpenComic opens c on the worker goroutine (archive I/O, potentially
