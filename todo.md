@@ -1,6 +1,7 @@
 # To-do List
 
 These are items that we need to implement for longbox-reader. They are prioritized in order and should be picked off from top and working down. Check items that are completed as you go. Unless otherwise stated in the Todo item, or in chat, I will do all final reviews, so get everything working and leave it uncommitted and await approval before advancing to the next item.
+Do not ever reference todo item numbers in the code. These are ephemeral and subject to change or be deleted.
 
 ## Items
 
@@ -19,6 +20,7 @@ These are items that we need to implement for longbox-reader. They are prioritiz
 - [x] Libraries that no longer exist at app open/library switch should display a dialog that says "library no longer found at <path>" and gives you the option to cancel or remove.
 - [x] The reading settings/progress bars should animate in at 350ms and animate out at 250ms
 - [x] Active library in the config file should be a 0-based index and not a string.
-- [ ] In reading mode, on the bottom progress bar, we want to add some space before and after the progress bar. To the left of the progress bar, we want a IconNameMediaSkipPrevious button that will be enabled as long as there is another comic available in the library listing before this comic, and on the other size a IconNameMediaSkipNext button if there is an issue after this one in the library listing. This next/previous comic interaction will be based on the sorting of the comics in the library view (right now alphabetical but we will be able to change this in the future). These buttons should be dimmed if there is no next/previous comic in the library list. For now just get these buttons to display accurately, no functionality needed.
+- [x] In reading mode, on the bottom progress bar, we want to add some space before and after the progress bar. To the left of the progress bar, we want a IconNameMediaSkipPrevious button that will be enabled as long as there is another comic available in the library listing before this comic, and on the other size a IconNameMediaSkipNext button if there is an issue after this one in the library listing. This next/previous comic interaction will be based on the sorting of the comics in the library view (right now alphabetical but we will be able to change this in the future). These buttons should be dimmed if there is no next/previous comic in the library list. For now just get these buttons to display accurately, no functionality needed.
 - [ ] Clicking on the next/previous comic buttons should open the next/previous comic, to the current page of that issue. If a comic has been read, it should open to the last page.
-- [ ] Opening a comic that has been marked as read should display the settings/progress bar view, to convey to the user that they are at the end of the issue.
+- [ ] Opening a comic that has been marked as read should trigger a display of the settings/progress bar view, to convey to the user that they are at the end of the issue.
+<!-- - [ ] Now that we have the ability to display  -->

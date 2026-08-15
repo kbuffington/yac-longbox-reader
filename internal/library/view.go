@@ -730,6 +730,30 @@ func (v *View) activateItem(idx int) {
 	}
 }
 
+// NeighboringComics reports whether a comic before/after the one
+// identified by hash exists in the current folder's listing, per
+// v.cachedItems -- the exact order currently displayed (comics sorted
+// alphabetically by title/filename, or unread-first if that checkbox is
+// on; see buildItems). Used by the Reader's skip-to-previous/skip-to-
+// next-comic buttons: cmd/longbox-reader's onOpenComic calls this with
+// the comic it's about to open, since it's always the same folder this
+// exact View is currently showing. Both false if hash isn't found
+// (shouldn't happen for that caller) or its neighbor in cachedItems is a
+// folder, not a comic -- buildItems always lists folders before comics,
+// so only the first comic in a folder that also has subfolders can have
+// a folder as its immediate predecessor.
+func (v *View) NeighboringComics(hash string) (hasPrevious, hasNext bool) {
+	for i, item := range v.cachedItems {
+		if item.comic == nil || item.comic.Hash != hash {
+			continue
+		}
+		hasPrevious = i > 0 && v.cachedItems[i-1].comic != nil
+		hasNext = i+1 < len(v.cachedItems) && v.cachedItems[i+1].comic != nil
+		return
+	}
+	return false, false
+}
+
 // setTileCover shows hash's cover on t: immediately from v.covers'
 // cache if it's already been decoded, otherwise a grey placeholder
 // while the decode runs in the background (see coverloader.go -- doing

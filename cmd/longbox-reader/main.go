@@ -389,6 +389,11 @@ func (a *application) openSettings() {
 // Also sets the OS window's title bar to the issue being read (see
 // windowTitleForComic) -- backToLibrary resets it back to appTitle alone.
 func (a *application) onOpenComic(c yacreader.Comic) {
+	// a.libraryView is still showing the exact folder c was tapped from
+	// (it isn't swapped out until the fyne.Do below), so its cachedItems
+	// already reflect the current listing order -- computed up front
+	// since it doesn't depend on the async archive-open result below.
+	hasPrevious, hasNext := a.libraryView.NeighboringComics(c.Hash)
 	a.worker.Submit(func() (any, error) {
 		return a.state.OpenComic(c)
 	}, func(result any, err error) {
@@ -414,6 +419,8 @@ func (a *application) onOpenComic(c yacreader.Comic) {
 				OnBorderSensitivityChanged: a.onReaderBorderSensitivityChanged,
 				ShowProgressRing:           a.cfg.ReaderShowProgressRing,
 				OnShowProgressRingChanged:  a.onReaderShowProgressRingChanged,
+				HasPreviousComic:           hasPrevious,
+				HasNextComic:               hasNext,
 				OnToggleFullScreen:         a.toggleFullScreen,
 			})
 			a.win.SetContent(view.CanvasObject())

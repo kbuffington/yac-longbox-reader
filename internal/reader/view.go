@@ -220,6 +220,14 @@ type Options struct {
 	ShowProgressRing          bool
 	OnShowProgressRingChanged func(show bool)
 
+	// HasPreviousComic/HasNextComic seed progressBar's skip-to-previous/
+	// skip-to-next-comic buttons' initial enabled state: whether another
+	// comic exists before/after this one in the folder it was opened
+	// from, per the Library view's current sort order (see
+	// library.View.NeighboringComics, cmd/longbox-reader's onOpenComic).
+	HasPreviousComic bool
+	HasNextComic     bool
+
 	// OnToggleFullScreen is typedKey's F/Escape fullscreen handler -- see
 	// main.go's application.toggleFullScreen doc comment for why this
 	// routes through the caller rather than calling win.SetFullScreen
@@ -261,7 +269,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	}
 
 	v.topBar = newTopBar(v.pageMode, v.openReadingSettings, v.setPageDisplayMode)
-	v.progressBar = newProgressBar(state.PageCount(), v.seekPage)
+	v.progressBar = newProgressBar(state.PageCount(), opts.HasPreviousComic, opts.HasNextComic, v.seekPage)
 	v.progressRing = newProgressRing(!opts.BackgroundBlack)
 	if opts.ShowProgressRing {
 		v.progressRing.Show()

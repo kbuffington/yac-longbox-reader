@@ -281,6 +281,25 @@ func newTestViewWithProgressRing(win fyne.Window, worker *engineworker.Worker, s
 	return v, pending
 }
 
+// newTestViewWithNeighboringComics is newTestView plus explicit control
+// over the HasPreviousComic/HasNextComic constructor params, for tests
+// exercising progressBar's skip-to-previous/skip-to-next-comic buttons'
+// initial enabled state.
+func newTestViewWithNeighboringComics(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, hasPrevious, hasNext bool) (*View, chan func()) {
+	pending := make(chan func(), 8)
+	opts := Options{
+		FirstPage:          firstPage,
+		OnBack:             func() {},
+		BackgroundBlack:    true,
+		PageMode:           PageDisplaySingle,
+		HasPreviousComic:   hasPrevious,
+		HasNextComic:       hasNext,
+		OnToggleFullScreen: testToggleFullScreen(win),
+	}
+	v := newView(win, worker, state, opts, func(fn func()) { pending <- fn })
+	return v, pending
+}
+
 func drainOne(t *testing.T, pending chan func()) {
 	t.Helper()
 	select {
@@ -1235,6 +1254,27 @@ func TestView_ProgressBar_OverlaysWithoutShrinkingPageImage(t *testing.T) {
 
 	if shownHeight != hiddenHeight {
 		t.Errorf("pageImageLeft height = %v while progress bar shown, want %v (unchanged from hidden) -- the bar should overlay, not reserve layout space", shownHeight, hiddenHeight)
+	}
+}
+
+// TestView_SkipButtons_ReflectHasPreviousAndHasNextComicAtConstruction
+// confirms Options.HasPreviousComic/HasNextComic thread through newView
+// into progressBar's prevBtn/nextBtn initial enabled state. This only
+// checks View passes its constructor params through rather than defaults.
+func TestView_SkipButtons_ReflectHasPreviousAndHasNextComicAtConstruction(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithNeighboringComics(win, worker, engine, testPage(), false, true)
+
+	if !v.progressBar.prevBtn.Disabled() {
+		t.Error("prevBtn.Disabled() = false, want true (HasPreviousComic was false)")
+	}
+	if v.progressBar.nextBtn.Disabled() {
+		t.Error("nextBtn.Disabled() = true, want false (HasNextComic was true)")
 	}
 }
 

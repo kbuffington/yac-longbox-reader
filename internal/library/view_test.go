@@ -1049,6 +1049,183 @@ func TestActivateItem_Comic_SelectsAndInvokesOnOpenComic(t *testing.T) {
 	}
 }
 
+func TestNeighboringComics_MiddleComic_BothTrue(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {
+				{ID: 1, FolderID: 1, Hash: "h1", Title: "A"},
+				{ID: 2, FolderID: 1, Hash: "h2", Title: "B"},
+				{ID: 3, FolderID: 1, Hash: "h3", Title: "C"},
+			},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	hasPrevious, hasNext := v.NeighboringComics("h2")
+
+	if !hasPrevious {
+		t.Error("hasPrevious = false, want true (B has A before it)")
+	}
+	if !hasNext {
+		t.Error("hasNext = false, want true (B has C after it)")
+	}
+}
+
+func TestNeighboringComics_FirstComic_HasPreviousFalse(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {
+				{ID: 1, FolderID: 1, Hash: "h1", Title: "A"},
+				{ID: 2, FolderID: 1, Hash: "h2", Title: "B"},
+			},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	hasPrevious, hasNext := v.NeighboringComics("h1")
+
+	if hasPrevious {
+		t.Error("hasPrevious = true, want false (A is first)")
+	}
+	if !hasNext {
+		t.Error("hasNext = false, want true (A has B after it)")
+	}
+}
+
+func TestNeighboringComics_LastComic_HasNextFalse(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {
+				{ID: 1, FolderID: 1, Hash: "h1", Title: "A"},
+				{ID: 2, FolderID: 1, Hash: "h2", Title: "B"},
+			},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	hasPrevious, hasNext := v.NeighboringComics("h2")
+
+	if !hasPrevious {
+		t.Error("hasPrevious = false, want true (B has A before it)")
+	}
+	if hasNext {
+		t.Error("hasNext = true, want false (B is last)")
+	}
+}
+
+func TestNeighboringComics_OnlyComic_BothFalse(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {{ID: 1, FolderID: 1, Hash: "h1", Title: "A"}},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	hasPrevious, hasNext := v.NeighboringComics("h1")
+
+	if hasPrevious || hasNext {
+		t.Errorf("hasPrevious = %v, hasNext = %v, want false, false (only comic in the folder)", hasPrevious, hasNext)
+	}
+}
+
+func TestNeighboringComics_UnknownHash_BothFalse(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {{ID: 1, FolderID: 1, Hash: "h1", Title: "A"}},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	hasPrevious, hasNext := v.NeighboringComics("does-not-exist")
+
+	if hasPrevious || hasNext {
+		t.Errorf("hasPrevious = %v, hasNext = %v, want false, false (hash not found)", hasPrevious, hasNext)
+	}
+}
+
+// TestNeighboringComics_FirstComicAfterFolders_HasPreviousFalse confirms
+// a preceding subfolder doesn't count as a "previous comic" -- buildItems
+// always lists folders before comics (see its own doc comment), so the
+// first comic in a folder that also has subfolders sits right after the
+// last folder item in cachedItems.
+func TestNeighboringComics_FirstComicAfterFolders_HasPreviousFalse(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "Saga", Path: "/Saga"},
+		},
+		comics: map[int64][]yacreader.Comic{
+			1: {{ID: 1, FolderID: 1, Hash: "h1", Title: "A"}},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	hasPrevious, _ := v.NeighboringComics("h1")
+
+	if hasPrevious {
+		t.Error("hasPrevious = true, want false (only a folder precedes A, not a comic)")
+	}
+}
+
 func TestActivateItem_Folder_SelectsAndDescends(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{
