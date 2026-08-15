@@ -49,10 +49,8 @@ type application struct {
 // libraryView. Callers are responsible for staging a.cfg.Libraries (and
 // resetting a.cfg.LastFolderPath, if switching to a genuinely different
 // library) before calling this -- openLibrary itself only sets
-// a.cfg.ActiveLibraryDir = dir and persists, since "did the active
-// library actually change" is something only a caller comparing before/
-// after values can answer (see openSettings and main()'s startup block,
-// its two callers).
+// a.cfg.ActiveLibraryIndex to dir's position via setActiveLibrary and
+// does not verify the library changed.
 func (a *application) openLibrary(dir, name string) {
 	if !libraryFileExists(dir) {
 		a.promptMissingLibrary(dir, name)
@@ -68,7 +66,7 @@ func (a *application) openLibrary(dir, name string) {
 		a.state.Close()
 	}
 	a.state = state
-	a.cfg.ActiveLibraryDir = dir
+	a.setActiveLibrary(dir)
 	if err := config.Save(a.configPath, a.cfg); err != nil {
 		dialog.ShowError(err, a.win)
 	}
@@ -91,6 +89,28 @@ func (a *application) openLibrary(dir, name string) {
 	})
 	a.win.SetContent(a.libraryView.CanvasObject())
 	applyTitleBarDarkMode(a.cfg.LibraryBlackBackground)
+}
+
+// activeLibraryDir returns a.cfg's currently active library's Dir, or ""
+// if none is configured.
+func (a *application) activeLibraryDir() string {
+	lib, ok := a.cfg.ActiveLibrary()
+	if !ok {
+		return ""
+	}
+	return lib.Dir
+}
+
+// setActiveLibrary sets a.cfg.ActiveLibraryIndex to dir's position in
+// a.cfg.Libraries -- a no-op if dir isn't found there (shouldn't happen;
+// every caller passes a dir that's already in a.cfg.Libraries).
+func (a *application) setActiveLibrary(dir string) {
+	for i, lib := range a.cfg.Libraries {
+		if lib.Dir == dir {
+			a.cfg.ActiveLibraryIndex = i
+			return
+		}
+	}
 }
 
 // libraryFileExists reports whether dir (a .yacreaderlibrary directory)
@@ -132,13 +152,26 @@ func (a *application) promptMissingLibrary(dir, name string) {
 // promptMissingLibrary's Remove option. Refreshes the already-showing
 // library view's switcher data too, if there is one, so a removed entry
 // stops appearing there immediately rather than only after the next
-// reopen.
+// reopen. Removing an entry shifts every later entry's index down by one,
+// so the active library's index has to be re-derived by Dir afterward
+// (via setActiveLibrary) rather than left as-is -- otherwise it would
+// silently end up pointing at whichever library now happens to occupy
+// its old numeric slot. If dir itself was the active entry, it no longer
+// resolves to anything, so setActiveLibrary is a no-op and the index is
+// reset to 0 -- ActiveLibrary()'s own Libraries[0] fallback then takes
+// over, same as the old Dir-based behavior.
 func (a *application) removeLibrary(dir string) {
+	activeDir := a.activeLibraryDir()
 	for i, lib := range a.cfg.Libraries {
 		if lib.Dir == dir {
 			a.cfg.Libraries = append(a.cfg.Libraries[:i], a.cfg.Libraries[i+1:]...)
 			break
 		}
+	}
+	if activeDir == dir {
+		a.cfg.ActiveLibraryIndex = 0
+	} else {
+		a.setActiveLibrary(activeDir)
 	}
 	if err := config.Save(a.configPath, a.cfg); err != nil {
 		dialog.ShowError(err, a.win)
@@ -198,14 +231,15 @@ func toBookmarkEntries(bookmarks []config.Bookmark) []library.BookmarkEntry {
 // the first entry" requirement). Persists, then pushes the updated list
 // back so the toolbar icon and switcher popup both reflect it.
 func (a *application) onToggleBookmark(path string) {
+	activeDir := a.activeLibraryDir()
 	for i, b := range a.cfg.Bookmarks {
-		if b.LibraryDir == a.cfg.ActiveLibraryDir && b.Path == path {
+		if b.LibraryDir == activeDir && b.Path == path {
 			a.cfg.Bookmarks = append(a.cfg.Bookmarks[:i], a.cfg.Bookmarks[i+1:]...)
 			a.saveBookmarks()
 			return
 		}
 	}
-	a.cfg.Bookmarks = append([]config.Bookmark{{LibraryDir: a.cfg.ActiveLibraryDir, Path: path}}, a.cfg.Bookmarks...)
+	a.cfg.Bookmarks = append([]config.Bookmark{{LibraryDir: activeDir, Path: path}}, a.cfg.Bookmarks...)
 	a.saveBookmarks()
 }
 
@@ -246,7 +280,7 @@ func (a *application) onRemoveBookmark(b config.Bookmark) {
 // LibraryDir doesn't match any configured library (shouldn't happen --
 // the popup is built from a.cfg.Bookmarks itself).
 func (a *application) onOpenBookmark(b library.BookmarkEntry) {
-	if b.LibraryDir == a.cfg.ActiveLibraryDir {
+	if b.LibraryDir == a.activeLibraryDir() {
 		if a.libraryView != nil {
 			a.libraryView.NavigateToPath(b.Path)
 		}
@@ -266,10 +300,10 @@ func (a *application) onOpenBookmark(b library.BookmarkEntry) {
 // no-op for the already-active library (selecting it from the popup just
 // closes the menu, not an error) or a dir that doesn't match any
 // configured library (shouldn't happen -- the popup is built from
-// a.cfg.Libraries itself). openLibrary sets a.cfg.ActiveLibraryDir = dir
-// itself, matching every other openLibrary caller.
+// a.cfg.Libraries itself). openLibrary sets a.cfg.ActiveLibraryIndex via
+// setActiveLibrary itself, matching every other openLibrary caller.
 func (a *application) switchActiveLibrary(dir string) {
-	if dir == a.cfg.ActiveLibraryDir {
+	if dir == a.activeLibraryDir() {
 		return
 	}
 	for _, lib := range a.cfg.Libraries {
@@ -294,7 +328,7 @@ func (a *application) onFolderChanged(path string) {
 // when no library is configured yet, so first run and later changes go
 // through the same dialog.
 func (a *application) openSettings() {
-	previousActiveDir := a.cfg.ActiveLibraryDir
+	previousActiveDir := a.activeLibraryDir()
 	settings.Show(a.win, settings.Options{
 		Libraries:                a.cfg.Libraries,
 		ActiveDir:                previousActiveDir,
@@ -310,16 +344,21 @@ func (a *application) openSettings() {
 			a.cfg.Libraries = libraries
 
 			if activeDir != previousActiveDir {
-				// activeDir must be set before ActiveLibrary() resolves
-				// below -- that helper reads a.cfg.ActiveLibraryDir, so
-				// resolving it first would still return the outgoing
-				// library, not the newly-selected one.
-				a.cfg.ActiveLibraryDir = activeDir
+				// setActiveLibrary must run before ActiveLibrary()
+				// resolves below -- that helper reads
+				// a.cfg.ActiveLibraryIndex, so resolving it first would
+				// still return the outgoing library, not the
+				// newly-selected one.
+				a.setActiveLibrary(activeDir)
 				a.cfg.LastFolderPath = ""
 				lib, _ := a.cfg.ActiveLibrary()
 				a.openLibrary(lib.Dir, lib.Name)
 			} else {
-				a.cfg.ActiveLibraryDir = activeDir
+				// libraries may have been added/renamed/deleted even
+				// though the active one didn't change, so its index
+				// still needs re-deriving here (a deletion earlier in
+				// the list shifts every later index down by one).
+				a.setActiveLibrary(activeDir)
 				if err := config.Save(a.configPath, a.cfg); err != nil {
 					dialog.ShowError(err, a.win)
 				}

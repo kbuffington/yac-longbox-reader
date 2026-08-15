@@ -21,7 +21,7 @@ type LibraryConfig struct {
 }
 
 // Bookmark is one bookmarked folder: which library it belongs to (by
-// Dir, matching LibraryConfig/ActiveLibraryDir's own convention) and the
+// Dir, matching LibraryConfig's own Dir convention) and the
 // folder's Path within that library's tree (yacreader.Folder.Path's
 // format, e.g. "/A/B" -- not an OS filesystem path). New bookmarks are
 // inserted at index 0 of Config.Bookmarks (most-recently-added first).
@@ -32,10 +32,10 @@ type Bookmark struct {
 
 // Config is this app's local settings: the configured libraries and the
 // last window size/maximize state. Libraries holds every configured
-// library; ActiveLibraryDir names which one is active, by Dir (not
-// index, so it survives add/delete/reorder) -- see ActiveLibrary(), which
-// resolves it and is what every other package should call rather than
-// reading Libraries directly. No window
+// library; ActiveLibraryIndex is a 0-based index into Libraries naming
+// which one is active -- see ActiveLibrary(), which resolves it (falling
+// back to Libraries[0] for an out-of-range value) and is what every other
+// package should call rather than reading Libraries directly. No window
 // *position* field -- Fyne's standard desktop API doesn't expose a
 // reliable cross-platform way to get/set window position, only size, so
 // persisting one wouldn't be usable. WindowMaximized is set only where a
@@ -93,7 +93,7 @@ type Bookmark struct {
 // "Background color" Black/White toggle for the Library view
 type Config struct {
 	Libraries                      []LibraryConfig `json:"libraries"`
-	ActiveLibraryDir               string          `json:"activeLibraryDir,omitempty"`
+	ActiveLibraryIndex             int             `json:"activeLibraryIndex,omitempty"`
 	WindowWidth                    int             `json:"windowWidth,omitempty"`
 	WindowHeight                   int             `json:"windowHeight,omitempty"`
 	WindowMaximized                bool            `json:"windowMaximized,omitempty"`
@@ -110,16 +110,13 @@ type Config struct {
 	Bookmarks                      []Bookmark      `json:"bookmarks,omitempty"`
 }
 
-// ActiveLibrary returns the entry in c.Libraries whose Dir matches
-// c.ActiveLibraryDir, falling back to Libraries[0] if ActiveLibraryDir is
-// empty or doesn't match any entry (e.g. an old config written before this
-// field existed, or hand-edited JSON). ok is false only when Libraries
-// itself is empty.
+// ActiveLibrary returns c.Libraries[c.ActiveLibraryIndex], falling back to
+// Libraries[0] if ActiveLibraryIndex is out of range (negative, or past
+// the end -- e.g. a stale index left over from a deleted library, or
+// hand-edited JSON). ok is false only when Libraries itself is empty.
 func (c Config) ActiveLibrary() (lib LibraryConfig, ok bool) {
-	for _, l := range c.Libraries {
-		if l.Dir == c.ActiveLibraryDir {
-			return l, true
-		}
+	if c.ActiveLibraryIndex >= 0 && c.ActiveLibraryIndex < len(c.Libraries) {
+		return c.Libraries[c.ActiveLibraryIndex], true
 	}
 	if len(c.Libraries) > 0 {
 		return c.Libraries[0], true

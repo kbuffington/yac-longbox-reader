@@ -64,13 +64,13 @@ func TestLoad_OldFlatLibraryDirField_ReturnsNotOK(t *testing.T) {
 	}
 }
 
-func TestActiveLibrary_MatchesActiveLibraryDir(t *testing.T) {
+func TestActiveLibrary_MatchesActiveLibraryIndex(t *testing.T) {
 	cfg := Config{
 		Libraries: []LibraryConfig{
 			{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`},
 			{Name: "Manga", Dir: `E:\Comics\Manga\.yacreaderlibrary`},
 		},
-		ActiveLibraryDir: `E:\Comics\Manga\.yacreaderlibrary`,
+		ActiveLibraryIndex: 1,
 	}
 	lib, ok := cfg.ActiveLibrary()
 	if !ok {
@@ -81,7 +81,7 @@ func TestActiveLibrary_MatchesActiveLibraryDir(t *testing.T) {
 	}
 }
 
-func TestActiveLibrary_EmptyActiveLibraryDir_FallsBackToFirst(t *testing.T) {
+func TestActiveLibrary_ZeroValueIndex_ResolvesToFirst(t *testing.T) {
 	cfg := Config{
 		Libraries: []LibraryConfig{
 			{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`},
@@ -93,21 +93,35 @@ func TestActiveLibrary_EmptyActiveLibraryDir_FallsBackToFirst(t *testing.T) {
 		t.Fatal("ActiveLibrary() ok = false, want true")
 	}
 	if lib.Name != "Image" {
-		t.Errorf("ActiveLibrary() = %+v, want Libraries[0] (Image) since ActiveLibraryDir is empty", lib)
+		t.Errorf("ActiveLibrary() = %+v, want Libraries[0] (Image) for the zero-value ActiveLibraryIndex", lib)
 	}
 }
 
-func TestActiveLibrary_StaleActiveLibraryDir_FallsBackToFirst(t *testing.T) {
+func TestActiveLibrary_OutOfRangeIndex_FallsBackToFirst(t *testing.T) {
 	cfg := Config{
-		Libraries:        []LibraryConfig{{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}},
-		ActiveLibraryDir: `D:\Deleted\.yacreaderlibrary`,
+		Libraries:          []LibraryConfig{{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}},
+		ActiveLibraryIndex: 5,
 	}
 	lib, ok := cfg.ActiveLibrary()
 	if !ok {
 		t.Fatal("ActiveLibrary() ok = false, want true")
 	}
 	if lib.Name != "Image" {
-		t.Errorf("ActiveLibrary() = %+v, want Libraries[0] fallback for a non-matching ActiveLibraryDir", lib)
+		t.Errorf("ActiveLibrary() = %+v, want Libraries[0] fallback for an out-of-range ActiveLibraryIndex", lib)
+	}
+}
+
+func TestActiveLibrary_NegativeIndex_FallsBackToFirst(t *testing.T) {
+	cfg := Config{
+		Libraries:          []LibraryConfig{{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}},
+		ActiveLibraryIndex: -1,
+	}
+	lib, ok := cfg.ActiveLibrary()
+	if !ok {
+		t.Fatal("ActiveLibrary() ok = false, want true")
+	}
+	if lib.Name != "Image" {
+		t.Errorf("ActiveLibrary() = %+v, want Libraries[0] fallback for a negative ActiveLibraryIndex", lib)
 	}
 }
 
@@ -123,7 +137,7 @@ func TestSave_ThenLoad_RoundTrips(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "config.json")
 	want := Config{
 		Libraries:                      []LibraryConfig{{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}},
-		ActiveLibraryDir:               `F:\Comics\Image\.yacreaderlibrary`,
+		ActiveLibraryIndex:             0,
 		WindowWidth:                    1280,
 		WindowHeight:                   800,
 		WindowMaximized:                true,
