@@ -54,6 +54,10 @@ type application struct {
 // after values can answer (see openSettings and main()'s startup block,
 // its two callers).
 func (a *application) openLibrary(dir, name string) {
+	if !libraryFileExists(dir) {
+		a.promptMissingLibrary(dir, name)
+		return
+	}
 	progressPath := filepath.Join(filepath.Dir(a.configPath), "progress.db")
 	state, err := enginestate.Open(dir, progressPath)
 	if err != nil {
@@ -87,6 +91,94 @@ func (a *application) openLibrary(dir, name string) {
 	})
 	a.win.SetContent(a.libraryView.CanvasObject())
 	applyTitleBarDarkMode(a.cfg.LibraryBlackBackground)
+}
+
+// libraryFileExists reports whether dir (a .yacreaderlibrary directory)
+// still has its library.ydb file on disk -- the same file both
+// enginestate.Open and firstrun.resolveLibraryDir check for. Checked
+// explicitly, ahead of attempting the open, so a moved/renamed/unplugged
+// library (e.g. an external drive that isn't currently connected) gets
+// this app's own friendly "Library not found" dialog (see
+// promptMissingLibrary) instead of a raw SQLite "unable to open database
+// file" error.
+func libraryFileExists(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, "library.ydb"))
+	return err == nil
+}
+
+// promptMissingLibrary shows "Library no longer found at <path>" with
+// Cancel/Remove options -- openLibrary's fallback whenever dir turns out
+// to be missing (see libraryFileExists), covering both places that can
+// happen per the todo this implements: app open (main()'s startup call)
+// and switching libraries (switchActiveLibrary, a cross-library
+// onOpenBookmark, and Settings' Save when it changes the active
+// library) -- all of them funnel through this same openLibrary
+// chokepoint. Remove drops dir's entry from a.cfg.Libraries and persists;
+// Cancel leaves it untouched, e.g. for a drive the user expects to
+// reconnect later -- either way, the dialog itself never touches
+// a.state/a.libraryView.
+//
+// Neither choice should ever strand the user on a blank, non-interactive
+// window: if a.libraryView is already showing a valid library (this was
+// an attempted switch away from it), both options just close the dialog
+// and leave that view exactly as it was. If not (this happened at app
+// open, before any view has ever been shown), both fall back to
+// openNextLibrary -- differing only in whether dir's stale entry is still
+// in a.cfg.Libraries for it to (correctly) skip past.
+func (a *application) promptMissingLibrary(dir, name string) {
+	message := fmt.Sprintf("Library no longer found at %s", firstrun.DisplayPath(dir))
+	confirm := dialog.NewConfirm("Library Not Found", message, func(remove bool) {
+		if remove {
+			a.removeLibrary(dir)
+		}
+		if a.libraryView == nil {
+			a.openNextLibrary(dir)
+		}
+	}, a.win)
+	confirm.SetDismissText("Cancel")
+	confirm.SetConfirmText("Remove")
+	confirm.Show()
+}
+
+// removeLibrary drops dir's entry from a.cfg.Libraries and persists --
+// promptMissingLibrary's Remove option. Refreshes the already-showing
+// library view's switcher data too, if there is one, so a removed entry
+// stops appearing there immediately rather than only after the next
+// reopen.
+func (a *application) removeLibrary(dir string) {
+	for i, lib := range a.cfg.Libraries {
+		if lib.Dir == dir {
+			a.cfg.Libraries = append(a.cfg.Libraries[:i], a.cfg.Libraries[i+1:]...)
+			break
+		}
+	}
+	if err := config.Save(a.configPath, a.cfg); err != nil {
+		dialog.ShowError(err, a.win)
+	}
+	if a.libraryView != nil {
+		a.libraryView.SetLibraries(toLibraryEntries(a.cfg.Libraries))
+	}
+}
+
+// openNextLibrary is promptMissingLibrary's fallback for when there is no
+// already-showing library view to leave in place (only possible at app
+// open, before any library has ever successfully opened): opens the
+// first configured library other than excludeDir (the one that was just
+// found missing -- skipped so choosing Cancel there, which leaves it in
+// a.cfg.Libraries, can't loop straight back into re-prompting about the
+// same entry), if any remain. openLibrary re-checks existence itself, so
+// a second/third missing library in a row just chains into another
+// prompt rather than failing silently. Opens Settings if none remain --
+// the same "nothing configured yet" flow main() uses for a first run.
+func (a *application) openNextLibrary(excludeDir string) {
+	for _, lib := range a.cfg.Libraries {
+		if lib.Dir == excludeDir {
+			continue
+		}
+		a.openLibrary(lib.Dir, lib.Name)
+		return
+	}
+	a.openSettings()
 }
 
 // toLibraryEntries converts config.Config's own library shape into
