@@ -80,8 +80,9 @@ type progressBar struct {
 // intermediate position during a drag, which would spam a page-decode
 // request per pixel of mouse movement. hasPrevious/hasNext seed
 // prevBtn/nextBtn's initial enabled state -- whether another comic
-// exists before/after this one in the folder it was opened from.
-func newProgressBar(total int, hasPrevious, hasNext bool, onSeek func(page int)) *progressBar {
+// exists before/after this one in the folder it was opened from --
+// onSkipPrevious/onSkipNext are their tap handlers.
+func newProgressBar(total int, hasPrevious, hasNext bool, onSkipPrevious, onSkipNext func(), onSeek func(page int)) *progressBar {
 	p := &progressBar{onSeek: onSeek}
 
 	p.slider = newSeekSlider(0, total-1, func(v int) {
@@ -91,8 +92,8 @@ func newProgressBar(total int, hasPrevious, hasNext bool, onSeek func(page int))
 	p.currentLabel = widget.NewLabel("")
 	p.totalLabel = widget.NewLabel(fmt.Sprintf("%d", total))
 
-	p.prevBtn = newSkipButton(theme.MediaSkipPreviousIcon(), hasPrevious, func() {})
-	p.nextBtn = newSkipButton(theme.MediaSkipNextIcon(), hasNext, func() {})
+	p.prevBtn = newSkipButton(theme.MediaSkipPreviousIcon(), hasPrevious, onSkipPrevious)
+	p.nextBtn = newSkipButton(theme.MediaSkipNextIcon(), hasNext, onSkipNext)
 
 	// scrubber gets its own padding (independent of prevBtn/nextBtn) so
 	// that only *it* is inset from the bar's top/bottom edges -- the

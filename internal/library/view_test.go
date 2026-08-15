@@ -1226,6 +1226,151 @@ func TestNeighboringComics_FirstComicAfterFolders_HasPreviousFalse(t *testing.T)
 	}
 }
 
+func TestNeighboringComic_Forward_ReturnsNextComic(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {
+				{ID: 1, FolderID: 1, Hash: "h1", Title: "A"},
+				{ID: 2, FolderID: 1, Hash: "h2", Title: "B"},
+				{ID: 3, FolderID: 1, Hash: "h3", Title: "C"},
+			},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	next, ok := v.NeighboringComic("h2", true)
+
+	if !ok {
+		t.Fatal("NeighboringComic(\"h2\", true) ok = false, want true")
+	}
+	if next.Hash != "h3" {
+		t.Errorf("NeighboringComic(\"h2\", true) = %+v, want C (h3)", next)
+	}
+}
+
+func TestNeighboringComic_Backward_ReturnsPreviousComic(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {
+				{ID: 1, FolderID: 1, Hash: "h1", Title: "A"},
+				{ID: 2, FolderID: 1, Hash: "h2", Title: "B"},
+				{ID: 3, FolderID: 1, Hash: "h3", Title: "C"},
+			},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	prev, ok := v.NeighboringComic("h2", false)
+
+	if !ok {
+		t.Fatal("NeighboringComic(\"h2\", false) ok = false, want true")
+	}
+	if prev.Hash != "h1" {
+		t.Errorf("NeighboringComic(\"h2\", false) = %+v, want A (h1)", prev)
+	}
+}
+
+func TestNeighboringComic_Forward_AtLastComic_ReturnsNotOK(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {
+				{ID: 1, FolderID: 1, Hash: "h1", Title: "A"},
+				{ID: 2, FolderID: 1, Hash: "h2", Title: "B"},
+			},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	_, ok := v.NeighboringComic("h2", true)
+
+	if ok {
+		t.Error("NeighboringComic(\"h2\", true) ok = true, want false (h2 is last)")
+	}
+}
+
+func TestNeighboringComic_Backward_AtFirstComic_ReturnsNotOK(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {
+				{ID: 1, FolderID: 1, Hash: "h1", Title: "A"},
+				{ID: 2, FolderID: 1, Hash: "h2", Title: "B"},
+			},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	_, ok := v.NeighboringComic("h1", false)
+
+	if ok {
+		t.Error("NeighboringComic(\"h1\", false) ok = true, want false (h1 is first)")
+	}
+}
+
+func TestNeighboringComic_UnknownHash_ReturnsNotOK(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {{ID: 1, FolderID: 1, Hash: "h1", Title: "A"}},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	_, ok := v.NeighboringComic("does-not-exist", true)
+
+	if ok {
+		t.Error("NeighboringComic(\"does-not-exist\", true) ok = true, want false")
+	}
+}
+
 func TestActivateItem_Folder_SelectsAndDescends(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{
@@ -2266,6 +2411,75 @@ func TestView_Refresh_ReinstallsKeyHandler(t *testing.T) {
 
 	if win.Canvas().OnTypedKey() == nil {
 		t.Error("OnTypedKey() = nil after Refresh(), want the Library's key handler reinstalled")
+	}
+}
+
+// TestView_RefreshThen_RefetchesComicsInCurrentFolder is
+// TestView_Refresh_RefetchesComicsInCurrentFolder's counterpart for
+// RefreshThen -- same re-fetch behavior, plus a then callback.
+func TestView_RefreshThen_RefetchesComicsInCurrentFolder(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {{ID: 1, FolderID: 1, Hash: "h1", Title: "A Comic", FileName: "a.cbz", CurrentPage: 0}},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	// Simulate having read the comic and returned: library.ydb (behind
+	// the Engine) now has a newer CurrentPage, but this View's cached
+	// data doesn't know that yet.
+	engine.comics[1][0].CurrentPage = 12
+
+	v.RefreshThen(func() {})
+	drainUntil(t, pending, func() bool { return v.cachedItems[0].comic.CurrentPage == 12 })
+}
+
+// TestView_RefreshThen_InvokesThenOnlyAfterCachedItemsAreFresh confirms
+// then fires after v.cachedItems has actually been rebuilt from the
+// re-fetched comics, not before -- cmd/longbox-reader's onSkipComic
+// depends on this ordering: it looks up the neighboring comic to open
+// (NeighboringComic) from inside then, and needs that lookup to see the
+// just-closed comic's fresh CurrentPage/Read.
+func TestView_RefreshThen_InvokesThenOnlyAfterCachedItemsAreFresh(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {{ID: 1, FolderID: 1, Hash: "h1", Title: "A Comic", FileName: "a.cbz", CurrentPage: 0}},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	engine.comics[1][0].CurrentPage = 12
+
+	var currentPageWhenThenFired int
+	var thenCalled bool
+	v.RefreshThen(func() {
+		thenCalled = true
+		currentPageWhenThenFired = v.cachedItems[0].comic.CurrentPage
+	})
+	drainUntil(t, pending, func() bool { return thenCalled })
+
+	if currentPageWhenThenFired != 12 {
+		t.Errorf("cachedItems[0].comic.CurrentPage = %d when then fired, want 12 (the re-fetched value)", currentPageWhenThenFired)
 	}
 }
 

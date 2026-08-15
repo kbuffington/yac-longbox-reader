@@ -32,7 +32,7 @@ func TestOverlayBarColors_PassesThroughOtherNames(t *testing.T) {
 }
 
 func TestProgressBar_SetCurrentPage_UpdatesLabelsAndSliderValue(t *testing.T) {
-	p := newProgressBar(23, true, true, func(int) {})
+	p := newProgressBar(23, true, true, func() {}, func() {}, func(int) {})
 
 	p.SetCurrentPage(11)
 
@@ -55,7 +55,7 @@ func TestProgressBar_SetCurrentPage_UpdatesLabelsAndSliderValue(t *testing.T) {
 // the observable behavior in at the progressBar level too.
 func TestProgressBar_SetCurrentPage_DoesNotFireOnSeek(t *testing.T) {
 	var seekCalls []int
-	p := newProgressBar(23, true, true, func(page int) { seekCalls = append(seekCalls, page) })
+	p := newProgressBar(23, true, true, func() {}, func() {}, func(page int) { seekCalls = append(seekCalls, page) })
 
 	p.SetCurrentPage(5)
 	p.SetCurrentPage(6)
@@ -74,7 +74,7 @@ func TestProgressBar_SetCurrentPage_DoesNotFireOnSeek(t *testing.T) {
 func TestProgressBar_SliderOnSeek_InvokesProgressBarOnSeek(t *testing.T) {
 	var gotPage int
 	var called bool
-	p := newProgressBar(23, true, true, func(page int) { gotPage = page; called = true })
+	p := newProgressBar(23, true, true, func() {}, func() {}, func(page int) { gotPage = page; called = true })
 
 	p.slider.OnSeek(7)
 
@@ -87,7 +87,7 @@ func TestProgressBar_SliderOnSeek_InvokesProgressBarOnSeek(t *testing.T) {
 }
 
 func TestProgressBar_HasPreviousTrue_PrevButtonEnabled(t *testing.T) {
-	p := newProgressBar(23, true, false, func(int) {})
+	p := newProgressBar(23, true, false, func() {}, func() {}, func(int) {})
 
 	if p.prevBtn.Disabled() {
 		t.Error("prevBtn.Disabled() = true, want false (hasPrevious was true)")
@@ -95,7 +95,7 @@ func TestProgressBar_HasPreviousTrue_PrevButtonEnabled(t *testing.T) {
 }
 
 func TestProgressBar_HasPreviousFalse_PrevButtonDisabled(t *testing.T) {
-	p := newProgressBar(23, false, true, func(int) {})
+	p := newProgressBar(23, false, true, func() {}, func() {}, func(int) {})
 
 	if !p.prevBtn.Disabled() {
 		t.Error("prevBtn.Disabled() = false, want true (hasPrevious was false)")
@@ -103,7 +103,7 @@ func TestProgressBar_HasPreviousFalse_PrevButtonDisabled(t *testing.T) {
 }
 
 func TestProgressBar_HasNextTrue_NextButtonEnabled(t *testing.T) {
-	p := newProgressBar(23, false, true, func(int) {})
+	p := newProgressBar(23, false, true, func() {}, func() {}, func(int) {})
 
 	if p.nextBtn.Disabled() {
 		t.Error("nextBtn.Disabled() = true, want false (hasNext was true)")
@@ -111,9 +111,31 @@ func TestProgressBar_HasNextTrue_NextButtonEnabled(t *testing.T) {
 }
 
 func TestProgressBar_HasNextFalse_NextButtonDisabled(t *testing.T) {
-	p := newProgressBar(23, true, false, func(int) {})
+	p := newProgressBar(23, true, false, func() {}, func() {}, func(int) {})
 
 	if !p.nextBtn.Disabled() {
 		t.Error("nextBtn.Disabled() = false, want true (hasNext was false)")
+	}
+}
+
+func TestProgressBar_PrevButtonTapped_InvokesOnSkipPrevious(t *testing.T) {
+	var called bool
+	p := newProgressBar(23, true, true, func() { called = true }, func() {}, func(int) {})
+
+	p.prevBtn.Tapped(&fyne.PointEvent{})
+
+	if !called {
+		t.Error("onSkipPrevious was not called")
+	}
+}
+
+func TestProgressBar_NextButtonTapped_InvokesOnSkipNext(t *testing.T) {
+	var called bool
+	p := newProgressBar(23, true, true, func() {}, func() { called = true }, func(int) {})
+
+	p.nextBtn.Tapped(&fyne.PointEvent{})
+
+	if !called {
+		t.Error("onSkipNext was not called")
 	}
 }

@@ -575,7 +575,22 @@ func (v *View) CanvasObject() fyne.CanvasObject {
 // window's handler on the way out, and nothing else restores it.
 func (v *View) Refresh() {
 	v.win.Canvas().SetOnTypedKey(v.typedKey)
-	v.refreshComicsAndGrid()
+	v.refreshComicsAndGrid(func() {})
+}
+
+// RefreshThen is Refresh plus a completion callback, called once
+// v.cachedItems actually reflects the re-fetched data -- for a caller
+// that needs to read fresh comic data (e.g. NeighboringComic) right
+// after a refresh, rather than just redrawing the grid. Used by
+// cmd/longbox-reader's onSkipComic: closing the outgoing comic
+// checkpoints its real position to library.ydb, but this View's cached
+// copy of it doesn't know that until this re-fetch lands, so looking up
+// its neighbor (to open next) before then would risk the exact stale-
+// overwrite Refresh's own doc comment describes -- here that neighbor
+// could just as easily be the very comic being navigated back to.
+func (v *View) RefreshThen(then func()) {
+	v.win.Canvas().SetOnTypedKey(v.typedKey)
+	v.refreshComicsAndGrid(then)
 }
 
 // SetHideDuplicateSeriesNames updates the flag and redraws the currently
@@ -730,28 +745,61 @@ func (v *View) activateItem(idx int) {
 	}
 }
 
+// comicIndex returns hash's position in v.cachedItems, or -1 if it
+// isn't a comic currently in the list -- shared by NeighboringComics
+// (just whether a neighbor exists) and NeighboringComic (the actual
+// neighboring comic to open).
+func (v *View) comicIndex(hash string) int {
+	for i, item := range v.cachedItems {
+		if item.comic != nil && item.comic.Hash == hash {
+			return i
+		}
+	}
+	return -1
+}
+
 // NeighboringComics reports whether a comic before/after the one
 // identified by hash exists in the current folder's listing, per
 // v.cachedItems -- the exact order currently displayed (comics sorted
 // alphabetically by title/filename, or unread-first if that checkbox is
-// on; see buildItems). Used by the Reader's skip-to-previous/skip-to-
-// next-comic buttons: cmd/longbox-reader's onOpenComic calls this with
-// the comic it's about to open, since it's always the same folder this
-// exact View is currently showing. Both false if hash isn't found
+// on; see buildItems). Used to seed the Reader's skip-to-previous/skip-
+// to-next-comic buttons' enabled state: cmd/longbox-reader calls this
+// with the comic it's about to open, since it's always the same folder
+// this exact View is currently showing. Both false if hash isn't found
 // (shouldn't happen for that caller) or its neighbor in cachedItems is a
 // folder, not a comic -- buildItems always lists folders before comics,
 // so only the first comic in a folder that also has subfolders can have
 // a folder as its immediate predecessor.
 func (v *View) NeighboringComics(hash string) (hasPrevious, hasNext bool) {
-	for i, item := range v.cachedItems {
-		if item.comic == nil || item.comic.Hash != hash {
-			continue
-		}
-		hasPrevious = i > 0 && v.cachedItems[i-1].comic != nil
-		hasNext = i+1 < len(v.cachedItems) && v.cachedItems[i+1].comic != nil
-		return
+	i := v.comicIndex(hash)
+	if i < 0 {
+		return false, false
 	}
-	return false, false
+	hasPrevious = i > 0 && v.cachedItems[i-1].comic != nil
+	hasNext = i+1 < len(v.cachedItems) && v.cachedItems[i+1].comic != nil
+	return
+}
+
+// NeighboringComic returns the comic immediately before (forward=false)
+// or after (forward=true) the one identified by hash in v.cachedItems --
+// same ordering NeighboringComics reports on, and what the skip-to-
+// previous/skip-to-next-comic buttons actually open once tapped
+// (cmd/longbox-reader's onSkipComic). ok is false under the same
+// conditions as NeighboringComics: hash not found, no such neighbor, or
+// that neighbor is a folder rather than a comic.
+func (v *View) NeighboringComic(hash string, forward bool) (yacreader.Comic, bool) {
+	i := v.comicIndex(hash)
+	if i < 0 {
+		return yacreader.Comic{}, false
+	}
+	j := i - 1
+	if forward {
+		j = i + 1
+	}
+	if j < 0 || j >= len(v.cachedItems) || v.cachedItems[j].comic == nil {
+		return yacreader.Comic{}, false
+	}
+	return *v.cachedItems[j].comic, true
 }
 
 // setTileCover shows hash's cover on t: immediately from v.covers'
@@ -807,7 +855,7 @@ func (v *View) refreshTree() {
 				v.path = chain
 			}
 			v.notifyFolderChanged()
-			v.refreshComicsAndGrid()
+			v.refreshComicsAndGrid(func() {})
 		})
 	})
 }
@@ -821,16 +869,19 @@ func (v *View) openFolder(n *Node) {
 	v.folderChildMemory[current.ID] = n.ID
 	v.path = append(v.path, n)
 	v.notifyFolderChanged()
-	v.refreshComicsAndGrid()
+	v.refreshComicsAndGrid(func() {})
 }
 
 func (v *View) openBreadcrumb(index int) {
 	v.path = v.path[:index+1]
 	v.notifyFolderChanged()
-	v.refreshComicsAndGrid()
+	v.refreshComicsAndGrid(func() {})
 }
 
-func (v *View) refreshComicsAndGrid() {
+// refreshComicsAndGrid re-fetches the current folder's comics and
+// redraws the grid, calling then once v.cachedItems actually reflects
+// the re-fetched data.
+func (v *View) refreshComicsAndGrid(then func()) {
 	current := v.path[len(v.path)-1]
 	v.worker.Submit(func() (any, error) {
 		return v.state.ComicsInFolder(current.ID)
@@ -847,6 +898,7 @@ func (v *View) refreshComicsAndGrid() {
 			}
 			v.refreshBreadcrumb()
 			v.refreshBookmarkButton()
+			then()
 		})
 	})
 }
@@ -869,7 +921,7 @@ func (v *View) NavigateToPath(path string) {
 	}
 	v.path = chain
 	v.notifyFolderChanged()
-	v.refreshComicsAndGrid()
+	v.refreshComicsAndGrid(func() {})
 }
 
 // toggleBookmark is bookmarkBtn's tap handler: reports the current

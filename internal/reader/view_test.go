@@ -300,6 +300,27 @@ func newTestViewWithNeighboringComics(win fyne.Window, worker *engineworker.Work
 	return v, pending
 }
 
+// newTestViewWithSkipComic is newTestView plus explicit control over
+// OnSkipPrevious/OnSkipNext (both buttons start enabled, via
+// HasPreviousComic/HasNextComic), for tests exercising the skip-to-
+// previous/skip-to-next-comic buttons' tap behavior.
+func newTestViewWithSkipComic(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, onSkipPrevious, onSkipNext func()) (*View, chan func()) {
+	pending := make(chan func(), 8)
+	opts := Options{
+		FirstPage:          firstPage,
+		OnBack:             func() {},
+		BackgroundBlack:    true,
+		PageMode:           PageDisplaySingle,
+		HasPreviousComic:   true,
+		HasNextComic:       true,
+		OnSkipPrevious:     onSkipPrevious,
+		OnSkipNext:         onSkipNext,
+		OnToggleFullScreen: testToggleFullScreen(win),
+	}
+	v := newView(win, worker, state, opts, func(fn func()) { pending <- fn })
+	return v, pending
+}
+
 func drainOne(t *testing.T, pending chan func()) {
 	t.Helper()
 	select {
@@ -878,6 +899,81 @@ func TestView_Back_ClosesComicThenCallsOnBack(t *testing.T) {
 	}
 	if !backCalled {
 		t.Error("onBack callback was not invoked")
+	}
+}
+
+func TestView_PrevButtonTapped_ClosesComicThenInvokesOnSkipPrevious(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	var skipPreviousCalled, skipNextCalled bool
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithSkipComic(win, worker, engine, testPage(),
+		func() { skipPreviousCalled = true }, func() { skipNextCalled = true })
+	win.SetContent(v.CanvasObject())
+
+	v.progressBar.prevBtn.Tapped(&fyne.PointEvent{})
+	drainOne(t, pending)
+
+	if !engine.closeCalled {
+		t.Error("CloseComic() was not called")
+	}
+	if !skipPreviousCalled {
+		t.Error("OnSkipPrevious was not invoked")
+	}
+	if skipNextCalled {
+		t.Error("OnSkipNext was invoked, want only OnSkipPrevious")
+	}
+}
+
+func TestView_NextButtonTapped_ClosesComicThenInvokesOnSkipNext(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	var skipPreviousCalled, skipNextCalled bool
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithSkipComic(win, worker, engine, testPage(),
+		func() { skipPreviousCalled = true }, func() { skipNextCalled = true })
+	win.SetContent(v.CanvasObject())
+
+	v.progressBar.nextBtn.Tapped(&fyne.PointEvent{})
+	drainOne(t, pending)
+
+	if !engine.closeCalled {
+		t.Error("CloseComic() was not called")
+	}
+	if !skipNextCalled {
+		t.Error("OnSkipNext was not invoked")
+	}
+	if skipPreviousCalled {
+		t.Error("OnSkipPrevious was invoked, want only OnSkipNext")
+	}
+}
+
+// TestView_SkipComic_NilCallback_IsNoOp confirms tapping a skip button
+// with no Options.OnSkipPrevious/OnSkipNext configured (the zero value,
+// e.g. every other newTestView* helper) does nothing rather than
+// panicking on a nil call -- skipButton's own Disabled() guard already
+// prevents this in production (a button with nothing to skip to starts
+// disabled), but View.skipComic guards independently too.
+func TestView_SkipComic_NilCallback_IsNoOp(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestView(win, worker, engine, testPage(), func() {})
+	win.SetContent(v.CanvasObject())
+
+	v.skipComic(nil)
+
+	if engine.closeCalled {
+		t.Error("CloseComic() was called for a nil skip callback, want no-op")
 	}
 }
 

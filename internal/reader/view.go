@@ -225,8 +225,14 @@ type Options struct {
 	// comic exists before/after this one in the folder it was opened
 	// from, per the Library view's current sort order (see
 	// library.View.NeighboringComics, cmd/longbox-reader's onOpenComic).
+	// OnSkipPrevious/OnSkipNext are those buttons' tap handlers -- called
+	// only when the corresponding button is enabled (skipButton ignores
+	// taps while Disabled()); the caller owns closing this comic and
+	// opening its neighbor (cmd/longbox-reader's onSkipComic).
 	HasPreviousComic bool
 	HasNextComic     bool
+	OnSkipPrevious   func()
+	OnSkipNext       func()
 
 	// OnToggleFullScreen is typedKey's F/Escape fullscreen handler -- see
 	// main.go's application.toggleFullScreen doc comment for why this
@@ -269,7 +275,10 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	}
 
 	v.topBar = newTopBar(v.pageMode, v.openReadingSettings, v.setPageDisplayMode)
-	v.progressBar = newProgressBar(state.PageCount(), opts.HasPreviousComic, opts.HasNextComic, v.seekPage)
+	v.progressBar = newProgressBar(state.PageCount(), opts.HasPreviousComic, opts.HasNextComic,
+		func() { v.skipComic(opts.OnSkipPrevious) },
+		func() { v.skipComic(opts.OnSkipNext) },
+		v.seekPage)
 	v.progressRing = newProgressRing(!opts.BackgroundBlack)
 	if opts.ShowProgressRing {
 		v.progressRing.Show()
@@ -820,12 +829,18 @@ func (v *View) seekPage(page int) {
 	v.turnToSpread(page)
 }
 
-// back closes the current comic and returns to the Library view.
-// Clearing the key handler before the async close completes (rather than
-// in the dispatched callback) means the Reader stops responding to
-// navigation keys the instant Back is pressed, not after a round trip to
-// the worker goroutine.
-func (v *View) back() {
+// closeComicThen clears the key handler and stops the bars-hide timer
+// (before the async close, so the Reader stops responding to navigation
+// input the instant an exit path is chosen, not after a round trip to
+// the worker goroutine), closes the current comic, then calls then
+// regardless of whether that close reported an error (Engine.CloseComic
+// clears its session either way -- see enginestate.State.CloseComic --
+// so there's always a clean slate to proceed from; a close failure just
+// means the final checkpoint may not have made it to library.ydb, which
+// dialog.ShowError surfaces without blocking navigation) -- shared by
+// back() (returns to the Library view) and skipComic() (opens a
+// neighboring comic instead).
+func (v *View) closeComicThen(then func()) {
 	v.win.Canvas().SetOnTypedKey(nil)
 	if v.barsHideTimer != nil {
 		v.barsHideTimer.Stop()
@@ -837,7 +852,24 @@ func (v *View) back() {
 			if err != nil {
 				dialog.ShowError(err, v.win)
 			}
-			v.onBack()
+			then()
 		})
 	})
+}
+
+// back closes the current comic and returns to the Library view.
+func (v *View) back() {
+	v.closeComicThen(v.onBack)
+}
+
+// skipComic is prevBtn/nextBtn's tap handler (see newProgressBar):
+// closes the current comic exactly like back() does, then -- once that
+// finishes -- hands off to onSkip (Options.OnSkipPrevious/OnSkipNext),
+// which owns finding and opening the neighboring comic
+// (cmd/longbox-reader's onSkipComic).
+func (v *View) skipComic(onSkip func()) {
+	if onSkip == nil {
+		return
+	}
+	v.closeComicThen(onSkip)
 }

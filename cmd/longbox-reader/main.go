@@ -37,6 +37,12 @@ type application struct {
 	libraryView *library.View
 	quit        func()
 
+	// currentComic is whichever comic is currently open in the Reader
+	// view (the zero value while none is), set by openComicInReader --
+	// onSkipComic reads its Hash to find the neighboring comic to open
+	// next via a.libraryView.
+	currentComic yacreader.Comic
+
 	// fsWidth/fsHeight/fsMaximized are the window's normal size (and
 	// whether it was OS-maximized) as of the last toggleFullScreen(true) call
 	fsWidth, fsHeight int
@@ -382,26 +388,79 @@ func (a *application) openSettings() {
 	})
 }
 
-// onOpenComic opens c on the worker goroutine (archive I/O, potentially
-// slow) and only switches to the Reader view once that succeeds -- a
-// failure to open shows an error dialog and leaves the Library view
-// showing, rather than switching to a Reader with nothing to display.
-// Also sets the OS window's title bar to the issue being read (see
-// windowTitleForComic) -- backToLibrary resets it back to appTitle alone.
+// onOpenComic is library.View's OnOpenComic callback (a grid tile
+// tapped): opens c normally, resuming wherever its progress was last
+// left -- see openComicInReader's landOnLastPageIfRead param.
 func (a *application) onOpenComic(c yacreader.Comic) {
-	// a.libraryView is still showing the exact folder c was tapped from
-	// (it isn't swapped out until the fyne.Do below), so its cachedItems
+	a.openComicInReader(c, false)
+}
+
+// onSkipComic is progressBar's skip-to-previous/skip-to-next-comic
+// button handler (reader.Options.OnSkipPrevious/OnSkipNext, via
+// reader.View.skipComic): finds a.currentComic's neighbor in the folder
+// it was opened from and opens it -- a no-op if there isn't one
+// (shouldn't happen; skipButton's own Disabled() guard already keeps a
+// tap from reaching here in that case). Called only after reader.View
+// has already closed the outgoing comic (see View.skipComic/
+// closeComicThen), so a.state has no open session by the time this
+// runs. Unlike onOpenComic, an already-read neighbor opens straight to
+// its last page rather than resuming wherever its progress happened to
+// be last left -- "read" here implies there's nothing left to pick up
+// from (e.g. a comic marked read from the grid without ever having
+// advanced its page).
+//
+// RefreshThen, not a.libraryView.NeighboringComic directly: closing the
+// outgoing comic just checkpointed its real position to library.ydb,
+// but a.libraryView's cachedItems is a stale snapshot from whenever this
+// folder was last loaded and doesn't know that yet -- looking up the
+// neighbor from it directly risks the exact stale-CurrentPage-overwrite
+// Refresh's own doc comment describes (comic.Open's AdoptIfNotPending
+// adopts a stale value once the checkpoint clears the local progress
+// store's pending flag), and here that neighbor could just as easily be
+// the very comic being navigated back to a few taps later.
+func (a *application) onSkipComic(forward bool) {
+	a.libraryView.RefreshThen(func() {
+		next, ok := a.libraryView.NeighboringComic(a.currentComic.Hash, forward)
+		if !ok {
+			return
+		}
+		a.openComicInReader(next, true)
+	})
+}
+
+// openComicInReader opens c on the worker goroutine (archive I/O,
+// potentially slow) and only switches to the Reader view once that
+// succeeds -- a failure to open shows an error dialog and leaves
+// whatever was already showing in place, rather than switching to a
+// Reader with nothing to display. landOnLastPageIfRead, if true and c is
+// already marked read, jumps straight to c's true last page instead of
+// resuming wherever its progress happened to be last left (see
+// onOpenComic/onSkipComic, its two callers, for when each applies).
+// Also sets the OS window's title bar to the issue being read (see
+// windowTitleForComic) -- backToLibrary resets it back to appTitle
+// alone.
+func (a *application) openComicInReader(c yacreader.Comic, landOnLastPageIfRead bool) {
+	// a.libraryView is still showing the exact folder c came from (it
+	// isn't swapped out until the fyne.Do below), so its cachedItems
 	// already reflect the current listing order -- computed up front
 	// since it doesn't depend on the async archive-open result below.
 	hasPrevious, hasNext := a.libraryView.NeighboringComics(c.Hash)
 	a.worker.Submit(func() (any, error) {
-		return a.state.OpenComic(c)
+		img, err := a.state.OpenComic(c)
+		if err != nil {
+			return nil, err
+		}
+		if landOnLastPageIfRead && c.Read && a.state.CurrentPage() != a.state.PageCount()-1 {
+			return a.state.SetCurrentPage(a.state.PageCount() - 1)
+		}
+		return img, nil
 	}, func(result any, err error) {
 		fyne.Do(func() {
 			if err != nil {
 				dialog.ShowError(err, a.win)
 				return
 			}
+			a.currentComic = c
 			view := reader.New(a.win, a.worker, a.state, reader.Options{
 				Title:                      issueDisplayName(c),
 				CoverPath:                  a.state.CoverPath(c.Hash),
@@ -421,6 +480,8 @@ func (a *application) onOpenComic(c yacreader.Comic) {
 				OnShowProgressRingChanged:  a.onReaderShowProgressRingChanged,
 				HasPreviousComic:           hasPrevious,
 				HasNextComic:               hasNext,
+				OnSkipPrevious:             func() { a.onSkipComic(false) },
+				OnSkipNext:                 func() { a.onSkipComic(true) },
 				OnToggleFullScreen:         a.toggleFullScreen,
 			})
 			a.win.SetContent(view.CanvasObject())
