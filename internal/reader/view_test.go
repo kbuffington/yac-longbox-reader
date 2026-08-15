@@ -1913,6 +1913,34 @@ func TestView_SetShowProgressRing_TogglesVisibilityAndCallsCallback(t *testing.T
 	}
 }
 
+// TestView_SetShowProgressRing_WhileBarsShown_StaysHiddenUntilDismissed
+// is the regression test for a real interaction: Reading Settings (where
+// this toggle lives) can only be opened while topBar is already shown,
+// so turning the ring on from there must not immediately show it behind
+// the still-open bars -- it should only reappear once hideBars runs,
+// same as any other case of the setting being on.
+func TestView_SetShowProgressRing_WhileBarsShown_StaysHiddenUntilDismissed(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithProgressRing(win, worker, engine, testPage(), false, nil)
+	win.SetContent(v.CanvasObject())
+	v.showBars()
+
+	v.setShowProgressRing(true)
+	if v.progressRing.Visible() {
+		t.Error("progressRing.Visible() = true after setShowProgressRing(true) while bars are shown, want false")
+	}
+
+	v.hideBars()
+	if !v.progressRing.Visible() {
+		t.Error("progressRing.Visible() = false after hideBars(), want true (the setting is now on)")
+	}
+}
+
 // TestView_SetBackgroundBlack_SyncsProgressRingColor confirms a Reading
 // Settings background-color change also updates progressRing's own
 // contrast color, not just pageArea's letterbox color and backButton.
@@ -1932,10 +1960,11 @@ func TestView_SetBackgroundBlack_SyncsProgressRingColor(t *testing.T) {
 	}
 }
 
-// TestView_ProgressRing_StaysVisibleAcrossShowAndHideBars confirms the
-// ring is independent of the show/hide-bars interaction, unlike
-// topBar/progressBar -- it's meant to be a persistent cue.
-func TestView_ProgressRing_StaysVisibleAcrossShowAndHideBars(t *testing.T) {
+// TestView_ProgressRing_HidesWhileBarsShown_ReappearsOnHide confirms the
+// ring steps out of the way while the full progress bar (and topBar) are
+// shown -- both would otherwise show page position redundantly -- then
+// comes back once they're dismissed.
+func TestView_ProgressRing_HidesWhileBarsShown_ReappearsOnHide(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{pages: testPages(1), current: 0}
 	worker := engineworker.New()
@@ -1946,17 +1975,39 @@ func TestView_ProgressRing_StaysVisibleAcrossShowAndHideBars(t *testing.T) {
 	win.SetContent(v.CanvasObject())
 
 	if !v.progressRing.Visible() {
-		t.Fatal("setup: progressRing.Visible() = false right after construction, want true")
+		t.Fatal("setup: progressRing.Visible() = false right after construction, want true (menus start hidden)")
 	}
 
 	v.showBars()
-	if !v.progressRing.Visible() {
-		t.Error("progressRing.Visible() = false after showBars(), want true (unaffected by the bars show/hide cycle)")
+	if v.progressRing.Visible() {
+		t.Error("progressRing.Visible() = true after showBars(), want false (the full progress bar shows position instead)")
 	}
 
 	v.hideBars()
 	if !v.progressRing.Visible() {
-		t.Error("progressRing.Visible() = false after hideBars(), want true (unaffected by the bars show/hide cycle)")
+		t.Error("progressRing.Visible() = false after hideBars(), want true (reappears once the bars are dismissed)")
+	}
+}
+
+// TestView_ProgressRing_SettingOff_StaysHiddenAcrossBarsToggle confirms
+// hideBars doesn't override a user's "Show circular progress bar"
+// setting being off -- it only restores the ring to whatever that
+// setting says, not unconditionally to visible.
+func TestView_ProgressRing_SettingOff_StaysHiddenAcrossBarsToggle(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithProgressRing(win, worker, engine, testPage(), false, nil)
+	win.SetContent(v.CanvasObject())
+
+	v.showBars()
+	v.hideBars()
+
+	if v.progressRing.Visible() {
+		t.Error("progressRing.Visible() = true after hideBars(), want false (ShowProgressRing setting is off)")
 	}
 }
 

@@ -425,6 +425,11 @@ func (v *View) showBars() {
 	v.topBar.Show()
 	v.progressBar.Show()
 	v.coverPanel.Show()
+	// progressRing would otherwise show page position redundantly
+	// alongside progressBar's own scrubber -- hidden unconditionally
+	// here regardless of the showProgressRing setting, restored to
+	// match that setting in hideBars below.
+	v.progressRing.Hide()
 	v.pageArea.SetOverlayVisible(true)
 	// barsSlideLayout resizes/repositions topBar/progressBar
 	// unconditionally on every Layout() call regardless of their Hidden
@@ -452,6 +457,9 @@ func (v *View) hideBars() {
 	v.coverPanel.Hide()
 	v.pageArea.SetOverlayVisible(false)
 	v.backButton.SetBarVisible(false)
+	if v.showProgressRing {
+		v.progressRing.Show()
+	}
 	if v.barsHideTimer != nil {
 		v.barsHideTimer.Stop()
 	}
@@ -650,9 +658,16 @@ func (v *View) setBorderSensitivity(sensitive bool) {
 // no reflow needed, unlike setDetectBorders/setBorderSensitivity/
 // setSpreadAutoDetect: showing/hiding the ring doesn't change how any
 // page is rendered.
+//
+// Reading Settings (where this toggle lives) is only reachable while
+// topBar is already shown, so turning the ring on here must not
+// immediately show it behind the still-open bars -- showBars/hideBars'
+// own "hidden while the full progress bar is shown" rule takes priority;
+// this only shows the ring right away if the bars happen to already be
+// hidden, and otherwise leaves it for hideBars to pick up once they are.
 func (v *View) setShowProgressRing(show bool) {
 	v.showProgressRing = show
-	if show {
+	if show && !v.topBar.Visible() {
 		v.progressRing.Show()
 	} else {
 		v.progressRing.Hide()
