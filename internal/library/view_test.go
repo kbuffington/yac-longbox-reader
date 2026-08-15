@@ -45,11 +45,25 @@ func (f *fakeEngine) SetRead(c yacreader.Comic, read bool) error {
 // touching Fyne's internal caches. Routing dispatch through a channel and
 // running the received closure on drainOne's caller (the test's own
 // goroutine, every time) keeps all Fyne widget work on a single goroutine
-// in tests, sidestepping that limitation entirely.
+// in tests, sidestepping that limitation entirely. Kept positional here
+// (rather than also taking an Options struct, the way newView itself
+// now does) so the many existing call sites below don't all need
+// converting to struct literals for a purely mechanical, no-behavior-
+// change refactor -- see the "Options struct" todo item's own reasoning.
 func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool, libraryName string) (*View, chan func()) {
 	pending := make(chan func(), 8)
-	onToggleFullScreen := func() { win.SetFullScreen(!win.FullScreen()) }
-	v := newView(win, worker, state, onSettings, onOpenComic, initialFolderPath, onFolderChanged, func(fn func()) { pending <- fn }, hideDuplicateSeriesNames, hideFileExtensions, blackBackground, libraryName, onToggleFullScreen)
+	opts := Options{
+		OnSettings:               onSettings,
+		OnOpenComic:              onOpenComic,
+		InitialFolderPath:        initialFolderPath,
+		OnFolderChanged:          onFolderChanged,
+		HideDuplicateSeriesNames: hideDuplicateSeriesNames,
+		HideFileExtensions:       hideFileExtensions,
+		BlackBackground:          blackBackground,
+		LibraryName:              libraryName,
+		OnToggleFullScreen:       func() { win.SetFullScreen(!win.FullScreen()) },
+	}
+	v := newView(win, worker, state, opts, func(fn func()) { pending <- fn })
 	return v, pending
 }
 

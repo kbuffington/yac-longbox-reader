@@ -307,23 +307,46 @@ func (d libraryDarkTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVari
 	return d.Theme.Color(name, variant)
 }
 
+// Options groups New's construction-time configuration: the initial value
+// of every Library view setting, plus the callbacks the caller is wired
+// up to receive changes through. Kept as one struct, rather than New
+// growing another positional parameter every time a new setting is
+// added -- win/worker/state stay their own positional parameters since
+// they're required collaborators, not configuration.
+type Options struct {
+	// OnSettings is called when the settings gear is tapped (the caller
+	// wires this to the Settings dialog, internal/settings.Show).
+	OnSettings func()
+	// OnOpenComic is called when a comic tile is tapped.
+	OnOpenComic func(yacreader.Comic)
+	// InitialFolderPath, if it matches a folder in the loaded tree, is
+	// opened instead of the root.
+	InitialFolderPath string
+	// OnFolderChanged is called with the current folder's Path after
+	// that initial resolution and on every subsequent navigation, so the
+	// caller can persist it.
+	OnFolderChanged func(string)
+	// HideDuplicateSeriesNames/HideFileExtensions are those settings'
+	// initial values (from config); see SetHideDuplicateSeriesNames and
+	// SetHideFileExtensions to change them after construction.
+	HideDuplicateSeriesNames bool
+	HideFileExtensions       bool
+	// BlackBackground is the "Background color" setting's initial value;
+	// see SetBlackBackground to change it after construction.
+	BlackBackground bool
+	// LibraryName is the active library's configured friendly name,
+	// shown as the root breadcrumb's label; see SetLibraryName to change
+	// it after construction (e.g. a rename via the Settings dialog).
+	LibraryName string
+	// OnToggleFullScreen is the shared F-key handler (see typedKey).
+	OnToggleFullScreen func()
+}
+
 // New builds a Library view and immediately starts loading the folder
 // tree (see refreshTree) -- the grid is empty until that async load
-// completes. onSettings is called when the settings gear is tapped (the
-// caller wires this to the Settings dialog, internal/settings.Show).
-// onOpenComic is called when
-// a comic tile is tapped. initialFolderPath, if it matches a folder in
-// the loaded tree, is opened instead of the root; onFolderChanged is
-// called with the current folder's Path after that initial resolution
-// and on every subsequent navigation, so the caller can persist it.
-// hideDuplicateSeriesNames and hideFileExtensions are those settings'
-// initial values (from config); see SetHideDuplicateSeriesNames and
-// SetHideFileExtensions to change them after construction.
-// blackBackground is the "Background color" setting's initial value; see
-// SetBlackBackground to change it after construction. libraryName is the
-// active library's configured friendly name, shown as root breadcrumb label.
-func New(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool, libraryName string, onToggleFullScreen func()) *View {
-	return newView(win, worker, state, onSettings, onOpenComic, initialFolderPath, onFolderChanged, fyne.Do, hideDuplicateSeriesNames, hideFileExtensions, blackBackground, libraryName, onToggleFullScreen)
+// completes. See Options' own field comments for what each configures.
+func New(win fyne.Window, worker *engineworker.Worker, state Engine, opts Options) *View {
+	return newView(win, worker, state, opts, fyne.Do)
 }
 
 // newView is New's real constructor, taking dispatch explicitly so tests
@@ -333,15 +356,16 @@ func New(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings 
 // worker goroutine can read v.dispatch to invoke a callback before the
 // caller's next line overwrites it (confirmed directly: go test -race
 // flagged exactly this when the field was mutated post-construction
-// instead).
-func newView(win fyne.Window, worker *engineworker.Worker, state Engine, onSettings func(), onOpenComic func(yacreader.Comic), initialFolderPath string, onFolderChanged func(string), dispatch func(func()), hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool, libraryName string, onToggleFullScreen func()) *View {
-	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, covers: newCoverLoader(coverCacheCapacity, coverWorkers), onOpenComic: onOpenComic, initialFolderPath: initialFolderPath, onFolderChanged: onFolderChanged, hideDuplicateSeriesNames: hideDuplicateSeriesNames, hideFileExtensions: hideFileExtensions, blackBackground: blackBackground, libraryName: libraryName, onToggleFullScreen: onToggleFullScreen, selected: -1, folderChildMemory: make(map[int64]int64)}
+// instead). dispatch stays its own parameter rather than an Options
+// field -- it's a test seam, not user-facing configuration.
+func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Options, dispatch func(func())) *View {
+	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, covers: newCoverLoader(coverCacheCapacity, coverWorkers), onOpenComic: opts.OnOpenComic, initialFolderPath: opts.InitialFolderPath, onFolderChanged: opts.OnFolderChanged, hideDuplicateSeriesNames: opts.HideDuplicateSeriesNames, hideFileExtensions: opts.HideFileExtensions, blackBackground: opts.BlackBackground, libraryName: opts.LibraryName, onToggleFullScreen: opts.OnToggleFullScreen, selected: -1, folderChildMemory: make(map[int64]int64)}
 
 	unreadCheck := widget.NewCheck("Unread first", func(checked bool) {
 		v.unreadFirst = checked
 		v.refreshGrid()
 	})
-	v.settingsBtn = newLibrarySettingsButton(v.blackBackground, onSettings)
+	v.settingsBtn = newLibrarySettingsButton(v.blackBackground, opts.OnSettings)
 	toolbar := container.NewHBox(unreadCheck, layout.NewSpacer(), v.settingsBtn)
 
 	v.breadcrumbRow = container.NewHBox()

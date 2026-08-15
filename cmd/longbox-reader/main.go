@@ -77,7 +77,17 @@ func (a *application) openLibrary(dir, name string) {
 	if err := config.Save(a.configPath, a.cfg); err != nil {
 		dialog.ShowError(err, a.win)
 	}
-	a.libraryView = library.New(a.win, a.worker, a.state, a.openSettings, a.onOpenComic, a.cfg.LastFolderPath, a.onFolderChanged, a.cfg.HideDuplicateSeriesNames, a.cfg.HideFileExtensions, a.cfg.LibraryBlackBackground, name, a.toggleFullScreen)
+	a.libraryView = library.New(a.win, a.worker, a.state, library.Options{
+		OnSettings:               a.openSettings,
+		OnOpenComic:              a.onOpenComic,
+		InitialFolderPath:        a.cfg.LastFolderPath,
+		OnFolderChanged:          a.onFolderChanged,
+		HideDuplicateSeriesNames: a.cfg.HideDuplicateSeriesNames,
+		HideFileExtensions:       a.cfg.HideFileExtensions,
+		BlackBackground:          a.cfg.LibraryBlackBackground,
+		LibraryName:              name,
+		OnToggleFullScreen:       a.toggleFullScreen,
+	})
 	a.win.SetContent(a.libraryView.CanvasObject())
 	applyTitleBarDarkMode(a.cfg.LibraryBlackBackground)
 }
