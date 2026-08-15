@@ -18,11 +18,6 @@ import (
 	"longbox-reader/internal/firstrun"
 )
 
-// noLibrarySelected is shown in the path label when no library is
-// configured yet (first run, or every library has been deleted from the
-// staged list before Save).
-const noLibrarySelected = "No library selected"
-
 // Dialog is the handle Show returns for a shown Settings dialog. Its
 // unexported fields let tests read staged state and drive button/row taps
 // directly, the same way internal/library/view_test.go reads a *View's
@@ -35,8 +30,6 @@ type Dialog struct {
 	onRemoveBookmark func(config.Bookmark)
 
 	dialog                *dialog.CustomDialog
-	pathLabel             *widget.Label
-	nameEntry             *widget.Entry
 	addLibBtn             *widget.Button
 	hideDuplicateCheck    *widget.Check
 	hideExtensionsCheck   *widget.Check
@@ -46,10 +39,11 @@ type Dialog struct {
 	cancelBtn             *widget.Button
 	libraryListContainer  *fyne.Container
 
-	libraries  []config.LibraryConfig // staged; local copy, mutated by Add/Delete/rename
-	editingDir string                 // Dir of the entry loaded into pathLabel/nameEntry
-	activeDir  string                 // Dir of the entry staged to become active on Save
-	bookmarks  []config.Bookmark      // for the Edit Bookmarks dialog -- see openBookmarks
+	libraries      []config.LibraryConfig // staged; local copy, mutated by Add/Delete/rename
+	editingNameDir string                 // Dir of the row currently showing its inline rename Entry, "" if none
+	renamingEntry  *widget.Entry          // the in-progress rename Entry for editingNameDir; refreshed by refreshLibraryList
+	activeDir      string                 // Dir staged to become active on Save -- see Options.ActiveDir's doc comment
+	bookmarks      []config.Bookmark      // for the Edit Bookmarks dialog -- see openBookmarks
 }
 
 // Options groups Show's construction-time configuration -- win stays its
@@ -59,10 +53,15 @@ type Dialog struct {
 type Options struct {
 	// Libraries/ActiveDir describe the presently-configured state:
 	// Libraries is copied into the dialog's own staged list (Add/Delete/
-	// rename only affect that copy until Save), and ActiveDir seeds both
-	// editingDir (which entry's Path/Name show in the form) and activeDir
-	// (which entry is staged to become active). An empty Libraries slice
-	// means first run -- the list renders empty and Save starts disabled.
+	// rename only affect that copy until Save), and ActiveDir seeds
+	// activeDir, the library Save will report as active. This dialog no
+	// longer offers a way to change which library is active by itself
+	// (see Dialog's doc comment) -- activeDir only ever changes here as a
+	// side effect of Add Library (the newly added entry becomes staged
+	// active, so Save opens it immediately) or of deleting the
+	// currently-active entry (falls back to the first remaining one). An
+	// empty Libraries slice means first run -- the list renders empty and
+	// Save starts disabled.
 	Libraries []config.LibraryConfig
 	ActiveDir string
 	// HideDuplicateSeriesNames/HideFileExtensions/BlackBackground are
@@ -99,11 +98,13 @@ type Options struct {
 // Show builds and displays a modal Settings dialog over win. See
 // Options' own field comments for what each configures.
 //
-// Viewing/renaming a library (tapping its row body) and staging it as
-// active (tapping its radio dot) are independent actions -- see
-// libraryRow's doc comment and
-// docs/superpowers/specs/2026-08-14-multi-library-config-design.md's
-// Interaction flows section for why.
+// The library list is management-only (add/rename/delete) -- there is no
+// control here to change which library is active. That's the breadcrumb
+// library switcher's job (item 14); an earlier design used a per-row
+// radio dot for this instead, removed in item 18 once the switcher made
+// it redundant. Renaming (the document-create icon) and deleting (the
+// trash icon) are independent per-row actions -- see libraryRow's doc
+// comment.
 func Show(win fyne.Window, opts Options) *Dialog {
 	d := &Dialog{
 		win:              win,
@@ -112,14 +113,9 @@ func Show(win fyne.Window, opts Options) *Dialog {
 		onCancel:         opts.OnCancel,
 		onRemoveBookmark: opts.OnRemoveBookmark,
 		libraries:        append([]config.LibraryConfig(nil), opts.Libraries...),
-		editingDir:       opts.ActiveDir,
 		activeDir:        opts.ActiveDir,
 		bookmarks:        opts.Bookmarks,
 	}
-
-	d.pathLabel = widget.NewLabel(noLibrarySelected)
-	d.nameEntry = widget.NewEntry()
-	d.loadEditingFields()
 
 	d.hideExtensionsCheck = widget.NewCheck("Hide file extensions on issues", nil)
 	d.hideExtensionsCheck.SetChecked(opts.HideFileExtensions)
@@ -130,7 +126,7 @@ func Show(win fyne.Window, opts Options) *Dialog {
 	d.blackBackgroundToggle = newToggleSwitch(opts.BlackBackground, nil)
 
 	d.saveBtn = widget.NewButton("Save", func() {
-		d.commitEditingName()
+		d.applyPendingRename()
 		d.dialog.Hide()
 		d.onSave(d.libraries, d.activeDir, d.hideDuplicateCheck.Checked, d.hideExtensionsCheck.Checked, d.blackBackgroundToggle.Toggled)
 	})
@@ -157,8 +153,6 @@ func Show(win fyne.Window, opts Options) *Dialog {
 	bgRow := container.NewHBox(widget.NewLabel("White"), d.blackBackgroundToggle, widget.NewLabel("Black"))
 	content := widget.NewForm(
 		widget.NewFormItem("Libraries", container.NewVBox(d.libraryListContainer, d.addLibBtn)),
-		widget.NewFormItem("Path", d.pathLabel),
-		widget.NewFormItem("Name", d.nameEntry),
 		widget.NewFormItem("", d.hideExtensionsCheck),
 		widget.NewFormItem("", d.hideDuplicateCheck),
 		widget.NewFormItem("Background color", bgRow),
@@ -184,59 +178,51 @@ func (d *Dialog) openBookmarks() {
 	ShowBookmarks(d.win, d.libraries, d.bookmarks, d.onRemoveBookmark)
 }
 
-// commitEditingName writes d.nameEntry.Text into whichever entry in
-// d.libraries matches d.editingDir. A no-op if d.editingDir doesn't match
-// any entry (e.g. the list is currently empty, or the matching entry was
-// just deleted).
-func (d *Dialog) commitEditingName() {
+// setLibraryName writes name into whichever entry in d.libraries matches
+// dir. A no-op if dir doesn't match any entry (e.g. it was just deleted).
+func (d *Dialog) setLibraryName(dir, name string) {
 	for i := range d.libraries {
-		if d.libraries[i].Dir == d.editingDir {
-			d.libraries[i].Name = d.nameEntry.Text
+		if d.libraries[i].Dir == dir {
+			d.libraries[i].Name = name
 			return
 		}
 	}
 }
 
-// loadEditingFields populates d.pathLabel/d.nameEntry from whichever
-// entry in d.libraries matches d.editingDir, or shows the empty
-// placeholder if none matches (d.editingDir == "", i.e. the list is
-// empty).
-func (d *Dialog) loadEditingFields() {
-	for _, lib := range d.libraries {
-		if lib.Dir == d.editingDir {
-			d.pathLabel.SetText(firstrun.DisplayPath(lib.Dir))
-			d.nameEntry.SetText(lib.Name)
-			return
-		}
+// applyPendingRename commits whatever text is currently sitting in the
+// in-progress rename Entry (if any) into d.libraries, without leaving
+// rename mode. Called before Save and before switching which row is being
+// renamed, so an edit typed but not confirmed with Enter is never
+// silently lost.
+func (d *Dialog) applyPendingRename() {
+	if d.editingNameDir == "" || d.renamingEntry == nil {
+		return
 	}
-	d.pathLabel.SetText(noLibrarySelected)
-	d.nameEntry.SetText("")
+	d.setLibraryName(d.editingNameDir, d.renamingEntry.Text)
 }
 
-// selectRow is the Select flow: commits any in-progress edit, then loads
-// dir's entry into the form. Wired as onSelect for each row's body. Does
-// not touch d.activeDir -- see Dialog's doc comment.
-func (d *Dialog) selectRow(dir string) {
-	d.commitEditingName()
-	d.editingDir = dir
-	d.loadEditingFields()
+// startEditingName is the document-create icon's tap handler: commits any
+// rename already in progress on a different row, then switches dir's row
+// into inline rename mode. Does not touch d.activeDir -- see Dialog's doc
+// comment.
+func (d *Dialog) startEditingName(dir string) {
+	d.applyPendingRename()
+	d.editingNameDir = dir
 	d.refreshLibraryList()
 }
 
-// activateRow is the Activate flow: stages dir as the library that
-// becomes active on Save. Wired as onActivate for each row's radio dot.
-// Does not touch d.editingDir/the form fields -- see Dialog's doc
-// comment.
-func (d *Dialog) activateRow(dir string) {
-	d.activeDir = dir
-	d.saveBtn.Enable()
+// finishEditingName is the inline rename Entry's OnSubmitted handler
+// (Enter): commits newName into dir's entry and exits rename mode.
+func (d *Dialog) finishEditingName(dir, newName string) {
+	d.setLibraryName(dir, newName)
+	d.editingNameDir = ""
 	d.refreshLibraryList()
 }
 
 // deleteRow is the Delete flow: removes dir's entry from d.libraries,
-// then independently falls back d.editingDir and d.activeDir if either
-// pointed at the deleted entry -- the two can coincide or differ, and are
-// handled independently either way.
+// then independently drops any in-progress rename and falls back
+// d.activeDir if either pointed at the deleted entry -- the two can
+// coincide or differ, and are handled independently either way.
 func (d *Dialog) deleteRow(dir string) {
 	for i, lib := range d.libraries {
 		if lib.Dir == dir {
@@ -244,13 +230,8 @@ func (d *Dialog) deleteRow(dir string) {
 			break
 		}
 	}
-	if d.editingDir == dir {
-		if len(d.libraries) > 0 {
-			d.editingDir = d.libraries[0].Dir
-		} else {
-			d.editingDir = ""
-		}
-		d.loadEditingFields()
+	if d.editingNameDir == dir {
+		d.editingNameDir = ""
 	}
 	if d.activeDir == dir {
 		if len(d.libraries) > 0 {
@@ -266,40 +247,52 @@ func (d *Dialog) deleteRow(dir string) {
 }
 
 // refreshLibraryList rebuilds d.libraryListContainer's rows from
-// d.libraries/d.editingDir/d.activeDir. Rows are immutable once built
-// (see libraryRow's doc comment), so any change to the list or either
-// piece of staged selection state means discarding and recreating every
-// row rather than mutating one in place.
+// d.libraries/d.editingNameDir. Rows are immutable once built (see
+// libraryRow's doc comment), so any change to the list or to which row is
+// being renamed means discarding and recreating every row rather than
+// mutating one in place. Also refreshes d.renamingEntry (the in-progress
+// rename row's Entry, or nil if none) and gives it input focus, since
+// entering rename mode always means the row -- and its Entry -- was just
+// rebuilt from scratch.
 //
 // The trailing Refresh() is load-bearing, not defensive: rebuilding while
-// still inside the tapped row's own event handler (e.g. activateRow,
-// called from libraryRowDot.Tapped) discards that row out from under the
-// in-flight event, and without an explicit Refresh() the new dot's color
-// doesn't actually repaint on screen until some unrelated later redraw
-// nudges the canvas -- confirmed via manual GUI testing, same class of
-// undocumented Fyne refresh-propagation gap as container.ThemeOverride's
-// (see CLAUDE.md's Fyne theming notes).
+// still inside the tapped row's own event handler discards that row out
+// from under the in-flight event, and without an explicit Refresh() the
+// rebuilt list doesn't actually repaint on screen until some unrelated
+// later redraw nudges the canvas -- confirmed via manual GUI testing, same
+// class of undocumented Fyne refresh-propagation gap as container.
+// ThemeOverride's (see CLAUDE.md's Fyne theming notes).
 func (d *Dialog) refreshLibraryList() {
 	d.libraryListContainer.RemoveAll()
+	d.renamingEntry = nil
 	for _, lib := range d.libraries {
 		lib := lib
-		row := newLibraryRow(lib, lib.Dir == d.activeDir, lib.Dir == d.editingDir,
-			func() { d.activateRow(lib.Dir) },
-			func() { d.selectRow(lib.Dir) },
+		editing := lib.Dir == d.editingNameDir
+		row := newLibraryRow(lib, editing,
+			func() { d.startEditingName(lib.Dir) },
+			func(newName string) { d.finishEditingName(lib.Dir, newName) },
 			func() { d.deleteRow(lib.Dir) },
 		)
+		if editing {
+			d.renamingEntry = row.nameEntry
+		}
 		d.libraryListContainer.Add(row)
 	}
 	d.libraryListContainer.Refresh()
+	if d.renamingEntry != nil {
+		d.win.Canvas().Focus(d.renamingEntry)
+	}
 }
 
 // onLibraryPicked is pickLibrary's onChosen callback for Add Library. A
 // duplicate Dir (already in d.libraries) is rejected with an error
-// dialog, staged state left untouched. A valid new pick is appended, then
-// staged as both editingDir and activeDir -- a freshly added library is
-// immediately ready to rename and becomes the one that'll go active on
-// Save, matching the single-library dialog's old "a fresh pick
-// immediately stages and enables Save" behavior.
+// dialog, staged state left untouched. A valid new pick is appended and
+// staged as activeDir -- a freshly added library becomes the one that'll
+// go active on Save, matching the single-library dialog's old "a fresh
+// pick immediately stages and enables Save" behavior. It is not put into
+// rename mode automatically; Add Library derives a reasonable default
+// name from the picked folder (see filepath.Base below) and the
+// document-create icon is right there if that needs changing.
 func (d *Dialog) onLibraryPicked(dir string) {
 	for _, lib := range d.libraries {
 		if lib.Dir == dir {
@@ -309,9 +302,7 @@ func (d *Dialog) onLibraryPicked(dir string) {
 	}
 	name := filepath.Base(firstrun.DisplayPath(dir))
 	d.libraries = append(d.libraries, config.LibraryConfig{Name: name, Dir: dir})
-	d.editingDir = dir
 	d.activeDir = dir
-	d.loadEditingFields()
 	d.saveBtn.Enable()
 	d.refreshLibraryList()
 }

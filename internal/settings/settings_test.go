@@ -36,42 +36,6 @@ func TestShow_MultiLibrary_RendersOneRowPerEntry(t *testing.T) {
 	}
 }
 
-func TestShow_MultiLibrary_ActiveRowDotIsActive(t *testing.T) {
-	win := newWin(t)
-	libraries := []config.LibraryConfig{
-		{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`},
-		{Name: "Manga", Dir: `E:\Comics\Manga\.yacreaderlibrary`},
-	}
-
-	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[1].Dir, PickLibrary: noopPick, OnSave: noopSave, OnCancel: func() {}})
-
-	row0 := d.libraryListContainer.Objects[0].(*libraryRow)
-	row1 := d.libraryListContainer.Objects[1].(*libraryRow)
-	if row0.dot.active {
-		t.Error("row0 (Image) dot.active = true, want false (Manga is active)")
-	}
-	if !row1.dot.active {
-		t.Error("row1 (Manga) dot.active = false, want true (it's the active library)")
-	}
-}
-
-func TestShow_MultiLibrary_SeedsPathNameFromActiveEntry(t *testing.T) {
-	win := newWin(t)
-	libraries := []config.LibraryConfig{
-		{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`},
-		{Name: "Manga", Dir: `E:\Comics\Manga\.yacreaderlibrary`},
-	}
-
-	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[1].Dir, PickLibrary: noopPick, OnSave: noopSave, OnCancel: func() {}})
-
-	if want := `E:\Comics\Manga`; d.pathLabel.Text != want {
-		t.Errorf("pathLabel.Text = %q, want %q", d.pathLabel.Text, want)
-	}
-	if d.nameEntry.Text != "Manga" {
-		t.Errorf("nameEntry.Text = %q, want %q", d.nameEntry.Text, "Manga")
-	}
-}
-
 func TestShow_MultiLibrary_SaveStartsEnabled(t *testing.T) {
 	win := newWin(t)
 	libraries := []config.LibraryConfig{{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}}
@@ -90,12 +54,6 @@ func TestShow_EmptyLibraries_ShowsPlaceholderAndDisabledSave(t *testing.T) {
 
 	if got := len(d.libraryListContainer.Objects); got != 0 {
 		t.Errorf("libraryListContainer has %d rows, want 0", got)
-	}
-	if d.pathLabel.Text != noLibrarySelected {
-		t.Errorf("pathLabel.Text = %q, want %q", d.pathLabel.Text, noLibrarySelected)
-	}
-	if d.nameEntry.Text != "" {
-		t.Errorf("nameEntry.Text = %q, want empty", d.nameEntry.Text)
 	}
 	if !d.saveBtn.Disabled() {
 		t.Error("saveBtn.Disabled() = false, want true (libraries is empty)")
@@ -135,9 +93,9 @@ func TestShow_SeedsBlackBackgroundToggleFromCurrentValue(t *testing.T) {
 	}
 }
 
-// --- Select flow (row body tap) ---
+// --- Rename flow (document-create icon tap + Entry submit) ---
 
-func TestSelectRow_LoadsEntryIntoForm_WithoutTouchingActiveOrSave(t *testing.T) {
+func TestStartEditingName_SwitchesRowIntoRenameMode(t *testing.T) {
 	win := newWin(t)
 	libraries := []config.LibraryConfig{
 		{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`},
@@ -146,61 +104,62 @@ func TestSelectRow_LoadsEntryIntoForm_WithoutTouchingActiveOrSave(t *testing.T) 
 	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[0].Dir, PickLibrary: noopPick, OnSave: noopSave, OnCancel: func() {}})
 
 	row1 := d.libraryListContainer.Objects[1].(*libraryRow)
-	row1.Tapped(&fyne.PointEvent{})
+	row1.editBtn.Tapped(&fyne.PointEvent{})
 
-	if d.pathLabel.Text != `E:\Comics\Manga` {
-		t.Errorf("pathLabel.Text = %q, want Manga's path", d.pathLabel.Text)
+	row1 = d.libraryListContainer.Objects[1].(*libraryRow)
+	if row1.nameEntry == nil || row1.nameEntry.Text != "Manga" {
+		t.Fatalf("row1.nameEntry = %+v, want a prefilled entry showing %q", row1.nameEntry, "Manga")
 	}
-	if d.nameEntry.Text != "Manga" {
-		t.Errorf("nameEntry.Text = %q, want %q", d.nameEntry.Text, "Manga")
+	if d.renamingEntry != row1.nameEntry {
+		t.Error("d.renamingEntry does not point at the rebuilt row's entry")
 	}
 	if d.activeDir != libraries[0].Dir {
-		t.Errorf("activeDir = %q, want unchanged (%q) -- selecting a row must not activate it", d.activeDir, libraries[0].Dir)
-	}
-	if d.saveBtn.Disabled() {
-		t.Error("saveBtn became disabled after selecting a row, want unchanged enabled state")
+		t.Errorf("activeDir = %q, want unchanged (%q) -- editing a row's name must not activate it", d.activeDir, libraries[0].Dir)
 	}
 }
 
-func TestSelectRow_CommitsPendingEditOnPreviousRow(t *testing.T) {
+func TestStartEditingName_SwitchingRow_CommitsPendingRenameOnPreviousRow(t *testing.T) {
 	win := newWin(t)
 	libraries := []config.LibraryConfig{
 		{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`},
 		{Name: "Manga", Dir: `E:\Comics\Manga\.yacreaderlibrary`},
 	}
 	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[0].Dir, PickLibrary: noopPick, OnSave: noopSave, OnCancel: func() {}})
-
-	d.nameEntry.SetText("My Comics")
-	row1 := d.libraryListContainer.Objects[1].(*libraryRow)
-	row1.Tapped(&fyne.PointEvent{})
-
-	if d.libraries[0].Name != "My Comics" {
-		t.Errorf("libraries[0].Name = %q, want %q (edit committed before switching)", d.libraries[0].Name, "My Comics")
-	}
-}
-
-// --- Activate flow (radio dot tap) ---
-
-func TestActivateRow_MovesActiveDot_WithoutTouchingForm(t *testing.T) {
-	win := newWin(t)
-	libraries := []config.LibraryConfig{
-		{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`},
-		{Name: "Manga", Dir: `E:\Comics\Manga\.yacreaderlibrary`},
-	}
-	// activeDir = editingDir = Manga at construction
-	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[1].Dir, PickLibrary: noopPick, OnSave: noopSave, OnCancel: func() {}})
 
 	row0 := d.libraryListContainer.Objects[0].(*libraryRow)
-	row0.dot.Tapped(&fyne.PointEvent{})
+	row0.editBtn.Tapped(&fyne.PointEvent{})
+	d.renamingEntry.SetText("My Comics") // typed but never submitted with Enter
+	row1 := d.libraryListContainer.Objects[1].(*libraryRow)
+	row1.editBtn.Tapped(&fyne.PointEvent{})
 
-	if d.activeDir != libraries[0].Dir {
-		t.Errorf("activeDir = %q, want %q (Image, just activated)", d.activeDir, libraries[0].Dir)
+	if d.libraries[0].Name != "My Comics" {
+		t.Errorf("libraries[0].Name = %q, want %q (pending edit committed before switching)", d.libraries[0].Name, "My Comics")
 	}
-	if d.pathLabel.Text != `E:\Comics\Manga` || d.nameEntry.Text != "Manga" {
-		t.Error("form fields changed after activating a row -- activate must not touch editingDir/the form")
+	row1 = d.libraryListContainer.Objects[1].(*libraryRow)
+	if row1.nameEntry == nil {
+		t.Error("row1 is not in rename mode after tapping its edit icon")
 	}
-	if d.saveBtn.Disabled() {
-		t.Error("saveBtn.Disabled() = true after activating a row, want false")
+}
+
+func TestFinishEditingName_EnterCommitsAndExitsRenameMode(t *testing.T) {
+	win := newWin(t)
+	libraries := []config.LibraryConfig{{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}}
+	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[0].Dir, PickLibrary: noopPick, OnSave: noopSave, OnCancel: func() {}})
+
+	row0 := d.libraryListContainer.Objects[0].(*libraryRow)
+	row0.editBtn.Tapped(&fyne.PointEvent{})
+	row0 = d.libraryListContainer.Objects[0].(*libraryRow)
+	row0.nameEntry.OnSubmitted("My Comics")
+
+	if d.libraries[0].Name != "My Comics" {
+		t.Errorf("libraries[0].Name = %q, want %q", d.libraries[0].Name, "My Comics")
+	}
+	row0 = d.libraryListContainer.Objects[0].(*libraryRow)
+	if row0.nameEntry != nil {
+		t.Error("row0 still in rename mode after Enter, want back to a label")
+	}
+	if d.renamingEntry != nil {
+		t.Error("d.renamingEntry not cleared after finishing a rename")
 	}
 }
 
@@ -234,45 +193,11 @@ func TestAddLibrary_ValidPick_AppendsSelectsAndActivates(t *testing.T) {
 	if d.libraries[1].Name != "Manga" {
 		t.Errorf("new entry Name = %q, want %q (derived from the picked folder)", d.libraries[1].Name, "Manga")
 	}
-	if d.editingDir != `E:\Comics\Manga\.yacreaderlibrary` {
-		t.Error("editingDir was not set to the new entry")
-	}
 	if d.activeDir != `E:\Comics\Manga\.yacreaderlibrary` {
 		t.Error("activeDir was not set to the new entry")
 	}
-	if d.pathLabel.Text != `E:\Comics\Manga` || d.nameEntry.Text != "Manga" {
-		t.Error("form was not loaded with the new entry")
-	}
 	if got := len(d.libraryListContainer.Objects); got != 2 {
 		t.Errorf("libraryListContainer has %d rows after Add, want 2", got)
-	}
-}
-
-// TestAddLibrary_UsesActiveDirAsStartDir_EvenWhenEditingDirDiffers is the
-// regression test for a bug caught during spec review: Add Library must
-// start the picker at d.activeDir, not d.editingDir -- confirmed here by
-// diverging the two (select a different row without activating it) before
-// tapping Add.
-func TestAddLibrary_UsesActiveDirAsStartDir_EvenWhenEditingDirDiffers(t *testing.T) {
-	win := newWin(t)
-	libraries := []config.LibraryConfig{
-		{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`},
-		{Name: "Manga", Dir: `E:\Comics\Manga\.yacreaderlibrary`},
-	}
-	var gotStartDir string
-	fakePick := func(win fyne.Window, startDir string, onChosen func(dir string), onCancelled func()) {
-		gotStartDir = startDir
-	}
-
-	// activeDir = editingDir = Image at construction
-	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[0].Dir, PickLibrary: fakePick, OnSave: noopSave, OnCancel: func() {}})
-	row1 := d.libraryListContainer.Objects[1].(*libraryRow)
-	row1.Tapped(&fyne.PointEvent{}) // selects (not activates) Manga -- editingDir now diverges from activeDir
-
-	test.Tap(d.addLibBtn)
-
-	if gotStartDir != libraries[0].Dir {
-		t.Errorf("startDir = %q, want the active dir %q, not the merely-selected editingDir", gotStartDir, libraries[0].Dir)
 	}
 }
 
@@ -292,14 +217,14 @@ func TestAddLibrary_DuplicateDir_LeavesListUnchanged(t *testing.T) {
 	if len(d.libraries) != 1 {
 		t.Errorf("len(d.libraries) = %d, want 1 (duplicate rejected)", len(d.libraries))
 	}
-	if d.editingDir != libraries[0].Dir || d.activeDir != libraries[0].Dir {
-		t.Error("editingDir/activeDir changed after a rejected duplicate pick")
+	if d.activeDir != libraries[0].Dir {
+		t.Error("activeDir changed after a rejected duplicate pick")
 	}
 }
 
 // --- Delete flow ---
 
-func TestDeleteRow_NonSelectedRow_LeavesStateUntouched(t *testing.T) {
+func TestDeleteRow_NonActiveRow_LeavesActiveDirUntouched(t *testing.T) {
 	win := newWin(t)
 	libraries := []config.LibraryConfig{
 		{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`},
@@ -314,12 +239,12 @@ func TestDeleteRow_NonSelectedRow_LeavesStateUntouched(t *testing.T) {
 	if len(d.libraries) != 2 {
 		t.Fatalf("len(d.libraries) = %d, want 2", len(d.libraries))
 	}
-	if d.editingDir != libraries[0].Dir || d.activeDir != libraries[0].Dir {
-		t.Error("editingDir/activeDir changed after deleting an unrelated row")
+	if d.activeDir != libraries[0].Dir {
+		t.Error("activeDir changed after deleting an unrelated row")
 	}
 }
 
-func TestDeleteRow_EditingAndActiveRow_LastOne_ResetsToEmptyPlaceholder(t *testing.T) {
+func TestDeleteRow_LastLibrary_DisablesSave(t *testing.T) {
 	win := newWin(t)
 	libraries := []config.LibraryConfig{{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}}
 	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[0].Dir, PickLibrary: noopPick, OnSave: noopSave, OnCancel: func() {}})
@@ -330,49 +255,58 @@ func TestDeleteRow_EditingAndActiveRow_LastOne_ResetsToEmptyPlaceholder(t *testi
 	if len(d.libraries) != 0 {
 		t.Fatalf("len(d.libraries) = %d, want 0", len(d.libraries))
 	}
-	if d.editingDir != "" || d.activeDir != "" {
-		t.Errorf("editingDir=%q activeDir=%q, want both empty after deleting the last library", d.editingDir, d.activeDir)
-	}
-	if d.pathLabel.Text != noLibrarySelected {
-		t.Errorf("pathLabel.Text = %q, want %q", d.pathLabel.Text, noLibrarySelected)
-	}
-	if d.nameEntry.Text != "" {
-		t.Errorf("nameEntry.Text = %q, want empty", d.nameEntry.Text)
+	if d.activeDir != "" {
+		t.Errorf("activeDir = %q, want empty after deleting the last library", d.activeDir)
 	}
 	if !d.saveBtn.Disabled() {
 		t.Error("saveBtn.Disabled() = false, want true (no libraries left)")
 	}
 }
 
-func TestDeleteRow_EditingAndActiveRow_FallsBackBothToFirstRemaining(t *testing.T) {
+func TestDeleteRow_ActiveLibrary_FallsBackToFirstRemaining(t *testing.T) {
 	win := newWin(t)
 	libraries := []config.LibraryConfig{
 		{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`},
 		{Name: "Manga", Dir: `E:\Comics\Manga\.yacreaderlibrary`},
 	}
-	// editingDir = activeDir = Manga at construction
+	// activeDir = Manga at construction
 	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[1].Dir, PickLibrary: noopPick, OnSave: noopSave, OnCancel: func() {}})
 
 	row1 := d.libraryListContainer.Objects[1].(*libraryRow)
 	row1.trashBtn.Tapped(&fyne.PointEvent{})
 
-	if d.editingDir != libraries[0].Dir {
-		t.Errorf("editingDir = %q, want %q (first remaining)", d.editingDir, libraries[0].Dir)
-	}
 	if d.activeDir != libraries[0].Dir {
 		t.Errorf("activeDir = %q, want %q (first remaining)", d.activeDir, libraries[0].Dir)
-	}
-	if d.pathLabel.Text != `F:\Comics\Image` || d.nameEntry.Text != "Image" {
-		t.Error("form was not reloaded with the fallback entry")
 	}
 	if d.saveBtn.Disabled() {
 		t.Error("saveBtn.Disabled() = true, want false (one library remains)")
 	}
 }
 
+func TestDeleteRow_RowBeingRenamed_ClearsRenameState(t *testing.T) {
+	win := newWin(t)
+	libraries := []config.LibraryConfig{
+		{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`},
+		{Name: "Manga", Dir: `E:\Comics\Manga\.yacreaderlibrary`},
+	}
+	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[0].Dir, PickLibrary: noopPick, OnSave: noopSave, OnCancel: func() {}})
+
+	row1 := d.libraryListContainer.Objects[1].(*libraryRow)
+	row1.editBtn.Tapped(&fyne.PointEvent{})
+	row1 = d.libraryListContainer.Objects[1].(*libraryRow)
+	row1.trashBtn.Tapped(&fyne.PointEvent{})
+
+	if d.editingNameDir != "" {
+		t.Errorf("editingNameDir = %q, want empty after deleting the row being renamed", d.editingNameDir)
+	}
+	if d.renamingEntry != nil {
+		t.Error("renamingEntry not cleared after deleting the row being renamed")
+	}
+}
+
 // --- Save / Cancel ---
 
-func TestSave_CommitsPendingEditAndInvokesOnSaveWithFinalState(t *testing.T) {
+func TestSave_CommitsPendingRenameAndInvokesOnSaveWithFinalState(t *testing.T) {
 	win := newWin(t)
 	libraries := []config.LibraryConfig{
 		{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`},
@@ -384,9 +318,11 @@ func TestSave_CommitsPendingEditAndInvokesOnSaveWithFinalState(t *testing.T) {
 		gotLibs, gotActive = libs, active
 	}
 
-	// editingDir = activeDir = Manga at construction
+	// activeDir = Manga at construction
 	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[1].Dir, PickLibrary: noopPick, OnSave: onSave, OnCancel: func() {}})
-	d.nameEntry.SetText("My Manga")
+	row1 := d.libraryListContainer.Objects[1].(*libraryRow)
+	row1.editBtn.Tapped(&fyne.PointEvent{})
+	d.renamingEntry.SetText("My Manga") // typed but never submitted with Enter
 	test.Tap(d.saveBtn)
 
 	if len(gotLibs) != 2 || gotLibs[1].Name != "My Manga" {

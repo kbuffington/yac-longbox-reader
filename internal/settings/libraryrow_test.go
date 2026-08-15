@@ -1,7 +1,6 @@
 package settings
 
 import (
-	"image/color"
 	"testing"
 
 	"fyne.io/fyne/v2"
@@ -46,133 +45,120 @@ func TestMutedTheme_Color_PassesThroughOtherNames(t *testing.T) {
 	}
 }
 
-func TestNewLibraryRowDot_Active_FillsWithAccentColor(t *testing.T) {
-	_ = test.NewApp()
-	d := newLibraryRowDot(true, func() {})
-	if d.circle.FillColor != libraryRowActiveColor {
-		t.Errorf("circle.FillColor = %v, want %v (active)", d.circle.FillColor, libraryRowActiveColor)
+// TestTightRowTheme_Size_ZeroesInnerPadding is the regression test for
+// user feedback that a row's title/path gap was "still too much" even
+// with the name+path VBox's own spacing already at 0 -- each
+// widget.Label independently reserves theme.SizeNameInnerPadding twice in
+// its own MinSize (see libraryRow's doc comment), unrelated to the VBox's
+// spacing.
+func TestTightRowTheme_Size_ZeroesInnerPadding(t *testing.T) {
+	base := theme.DefaultTheme()
+	tt := tightRowTheme{mutedTheme{base}}
+
+	if got := tt.Size(theme.SizeNameInnerPadding); got != 0 {
+		t.Errorf("Size(SizeNameInnerPadding) = %v, want 0", got)
 	}
 }
 
-func TestNewLibraryRowDot_Inactive_TransparentFill(t *testing.T) {
-	_ = test.NewApp()
-	d := newLibraryRowDot(false, func() {})
-	if d.circle.FillColor != color.Transparent {
-		t.Errorf("circle.FillColor = %v, want transparent (inactive)", d.circle.FillColor)
+// TestTightRowTheme_Size_PassesThroughOtherNames confirms every other
+// size lookup (e.g. text size) resolves normally.
+func TestTightRowTheme_Size_PassesThroughOtherNames(t *testing.T) {
+	base := theme.DefaultTheme()
+	tt := tightRowTheme{mutedTheme{base}}
+
+	got := tt.Size(theme.SizeNameText)
+	want := base.Size(theme.SizeNameText)
+	if got != want {
+		t.Errorf("Size(SizeNameText) = %v, want unchanged %v", got, want)
 	}
 }
 
-func TestLibraryRowDot_Tapped_InvokesOnTapped(t *testing.T) {
-	_ = test.NewApp()
-	var called bool
-	d := newLibraryRowDot(false, func() { called = true })
+// TestTightRowTheme_Color_StillRedirectsDisabled confirms the combined
+// theme keeps mutedTheme's color redirect (embedding, not reimplementing
+// it) alongside its own Size override.
+func TestTightRowTheme_Color_StillRedirectsDisabled(t *testing.T) {
+	base := theme.DefaultTheme()
+	tt := tightRowTheme{mutedTheme{base}}
 
-	d.Tapped(&fyne.PointEvent{})
-
-	if !called {
-		t.Error("onTapped was not called")
+	got := tt.Color(theme.ColorNameDisabled, theme.VariantLight)
+	want := base.Color(theme.ColorNamePlaceHolder, theme.VariantLight)
+	if got != want {
+		t.Errorf("Color(ColorNameDisabled) = %v, want %v (PlaceHolder's color)", got, want)
 	}
 }
 
-func TestLibraryRowDot_MinSize_IsNotCollapsed(t *testing.T) {
-	_ = test.NewApp()
-	d := newLibraryRowDot(false, func() {})
-	min := d.MinSize()
-	if min.Width < 2 || min.Height < 2 {
-		t.Fatalf("MinSize() = %v, want a real, explicitly set size", min)
-	}
-}
-
-func TestNewLibraryRow_ShowsNameAndPath(t *testing.T) {
+func TestNewLibraryRow_NotEditing_ShowsNameLabelAndPath(t *testing.T) {
 	_ = test.NewApp()
 	lib := config.LibraryConfig{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}
-	r := newLibraryRow(lib, false, false, func() {}, func() {}, func() {})
+	r := newLibraryRow(lib, false, func() {}, func(string) {}, func() {})
 
-	if r.nameLabel.Text != "Image" {
-		t.Errorf("nameLabel.Text = %q, want %q", r.nameLabel.Text, "Image")
+	if r.nameEntry != nil {
+		t.Error("nameEntry is non-nil, want nil when not editing")
+	}
+	if r.nameLabel == nil || r.nameLabel.Text != "Image" {
+		t.Fatalf("nameLabel = %+v, want Text %q", r.nameLabel, "Image")
 	}
 	if want := `F:\Comics\Image`; r.pathLabel.Text != want {
 		t.Errorf("pathLabel.Text = %q, want %q", r.pathLabel.Text, want)
 	}
 }
 
-func TestNewLibraryRow_Active_DotIsActive(t *testing.T) {
+func TestNewLibraryRow_Editing_ShowsPrefilledEntryInsteadOfLabel(t *testing.T) {
 	_ = test.NewApp()
 	lib := config.LibraryConfig{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}
-	r := newLibraryRow(lib, true, false, func() {}, func() {}, func() {})
+	r := newLibraryRow(lib, true, func() {}, func(string) {}, func() {})
 
-	if !r.dot.active {
-		t.Error("dot.active = false, want true")
+	if r.nameLabel != nil {
+		t.Error("nameLabel is non-nil, want nil when editing")
+	}
+	if r.nameEntry == nil || r.nameEntry.Text != "Image" {
+		t.Fatalf("nameEntry = %+v, want Text %q", r.nameEntry, "Image")
 	}
 }
 
-func TestNewLibraryRow_Editing_HighlightsBackground(t *testing.T) {
+// TestNewLibraryRow_Editing_SubmittingEntryInvokesOnRenameSubmit confirms
+// the entry's OnSubmitted (fired on Enter) is wired directly to the
+// constructor's onRenameSubmit callback.
+func TestNewLibraryRow_Editing_SubmittingEntryInvokesOnRenameSubmit(t *testing.T) {
 	_ = test.NewApp()
 	lib := config.LibraryConfig{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}
-	r := newLibraryRow(lib, false, true, func() {}, func() {}, func() {})
+	var got string
+	r := newLibraryRow(lib, true, func() {}, func(newName string) { got = newName }, func() {})
 
-	if r.bg.FillColor != libraryRowEditingBackgroundColor {
-		t.Errorf("bg.FillColor = %v, want %v (editing)", r.bg.FillColor, libraryRowEditingBackgroundColor)
+	r.nameEntry.OnSubmitted("My Comics")
+
+	if got != "My Comics" {
+		t.Errorf("onRenameSubmit got %q, want %q", got, "My Comics")
 	}
 }
 
-func TestNewLibraryRow_NotEditing_TransparentBackground(t *testing.T) {
+func TestLibraryRow_TapEdit_InvokesOnEditOnly(t *testing.T) {
 	_ = test.NewApp()
 	lib := config.LibraryConfig{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}
-	r := newLibraryRow(lib, false, false, func() {}, func() {}, func() {})
-
-	if r.bg.FillColor != color.Transparent {
-		t.Errorf("bg.FillColor = %v, want transparent", r.bg.FillColor)
-	}
-}
-
-func TestLibraryRow_TapBody_InvokesOnSelectOnly(t *testing.T) {
-	_ = test.NewApp()
-	lib := config.LibraryConfig{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}
-	var selected, activated, deleted bool
-	r := newLibraryRow(lib, false, false,
-		func() { activated = true },
-		func() { selected = true },
+	var edited, deleted bool
+	r := newLibraryRow(lib, false,
+		func() { edited = true },
+		func(string) {},
 		func() { deleted = true },
 	)
 
-	r.Tapped(&fyne.PointEvent{})
+	r.editBtn.Tapped(&fyne.PointEvent{})
 
-	if !selected {
-		t.Error("onSelect was not called")
+	if !edited {
+		t.Error("onEdit was not called")
 	}
-	if activated || deleted {
-		t.Error("tapping the row body also fired onActivate/onDelete, want only onSelect")
-	}
-}
-
-func TestLibraryRow_TapDot_InvokesOnActivateOnly(t *testing.T) {
-	_ = test.NewApp()
-	lib := config.LibraryConfig{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}
-	var selected, activated, deleted bool
-	r := newLibraryRow(lib, false, false,
-		func() { activated = true },
-		func() { selected = true },
-		func() { deleted = true },
-	)
-
-	r.dot.Tapped(&fyne.PointEvent{})
-
-	if !activated {
-		t.Error("onActivate was not called")
-	}
-	if selected || deleted {
-		t.Error("tapping the dot also fired onSelect/onDelete, want only onActivate")
+	if deleted {
+		t.Error("tapping the edit icon also fired onDelete, want only onEdit")
 	}
 }
 
 func TestLibraryRow_TapTrash_InvokesOnDeleteOnly(t *testing.T) {
 	_ = test.NewApp()
 	lib := config.LibraryConfig{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}
-	var selected, activated, deleted bool
-	r := newLibraryRow(lib, false, false,
-		func() { activated = true },
-		func() { selected = true },
+	var edited, deleted bool
+	r := newLibraryRow(lib, false,
+		func() { edited = true },
+		func(string) {},
 		func() { deleted = true },
 	)
 
@@ -181,15 +167,15 @@ func TestLibraryRow_TapTrash_InvokesOnDeleteOnly(t *testing.T) {
 	if !deleted {
 		t.Error("onDelete was not called")
 	}
-	if selected || activated {
-		t.Error("tapping the trash icon also fired onSelect/onActivate, want only onDelete")
+	if edited {
+		t.Error("tapping the trash icon also fired onEdit, want only onDelete")
 	}
 }
 
 func TestLibraryRow_MinSize_IsNotCollapsed(t *testing.T) {
 	_ = test.NewApp()
 	lib := config.LibraryConfig{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}
-	r := newLibraryRow(lib, false, false, func() {}, func() {}, func() {})
+	r := newLibraryRow(lib, false, func() {}, func(string) {}, func() {})
 	min := r.MinSize()
 	if min.Width < 2 || min.Height < 2 {
 		t.Fatalf("MinSize() = %v, want a real size", min)

@@ -4,100 +4,14 @@ import (
 	"image/color"
 
 	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
 	"longbox-reader/internal/config"
 	"longbox-reader/internal/firstrun"
 )
-
-// libraryRowActiveColor fills the radio dot when a row is the staged-active
-// library. Matches internal/library/tile.go's progressBarFillColor -- this
-// app's existing reading-progress accent red -- reused deliberately as a
-// "selected" signal, not a danger/destructive one. Duplicated here rather
-// than exported across the package boundary, same precedent as
-// internal/settings/toggle.go's toggleSwitch (itself duplicated from
-// internal/reader).
-var libraryRowActiveColor = color.NRGBA{R: 0xbe, G: 0x0e, B: 0x14, A: 0xff}
-
-const libraryRowDotSize float32 = 14
-
-// libraryRowDot is the small tappable radio-style indicator on the left of
-// a libraryRow -- filled when its library is the staged-active one, an
-// empty ring otherwise. A separate widget (rather than part of libraryRow's
-// own Tapped) so tapping it fires onTapped without also firing the row
-// body's own tap handler -- see libraryRow's doc comment.
-type libraryRowDot struct {
-	widget.BaseWidget
-	active   bool
-	onTapped func()
-
-	circle *canvas.Circle
-}
-
-func newLibraryRowDot(active bool, onTapped func()) *libraryRowDot {
-	d := &libraryRowDot{
-		active:   active,
-		onTapped: onTapped,
-		circle:   canvas.NewCircle(color.Transparent),
-	}
-	d.applyColor()
-	d.ExtendBaseWidget(d)
-	return d
-}
-
-func (d *libraryRowDot) applyColor() {
-	if d.active {
-		d.circle.FillColor = libraryRowActiveColor
-		d.circle.StrokeColor = libraryRowActiveColor
-	} else {
-		d.circle.FillColor = color.Transparent
-		d.circle.StrokeColor = theme.Color(theme.ColorNameDisabled)
-	}
-	d.circle.StrokeWidth = 2
-}
-
-func (d *libraryRowDot) Tapped(_ *fyne.PointEvent) {
-	if d.onTapped != nil {
-		d.onTapped()
-	}
-}
-
-func (d *libraryRowDot) CreateRenderer() fyne.WidgetRenderer {
-	return &libraryRowDotRenderer{dot: d}
-}
-
-type libraryRowDotRenderer struct {
-	dot *libraryRowDot
-}
-
-func (r *libraryRowDotRenderer) Objects() []fyne.CanvasObject {
-	return []fyne.CanvasObject{r.dot.circle}
-}
-
-func (r *libraryRowDotRenderer) MinSize() fyne.Size {
-	return fyne.NewSize(libraryRowDotSize, libraryRowDotSize)
-}
-
-func (r *libraryRowDotRenderer) Layout(size fyne.Size) {
-	d := size.Width
-	if size.Height < d {
-		d = size.Height
-	}
-	r.dot.circle.Resize(fyne.NewSize(d, d))
-	r.dot.circle.Move(fyne.NewPos((size.Width-d)/2, (size.Height-d)/2))
-}
-
-func (r *libraryRowDotRenderer) Refresh() {
-	r.dot.applyColor()
-	r.dot.circle.Refresh()
-	r.Layout(r.dot.Size())
-	canvas.Refresh(r.dot)
-}
-
-func (r *libraryRowDotRenderer) Destroy() {}
 
 // mutedTheme redirects widget.LowImportance's color lookup
 // (theme.ColorNameDisabled) to theme.ColorNamePlaceHolder instead.
@@ -120,97 +34,120 @@ func (m mutedTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) c
 	return m.Theme.Color(name, variant)
 }
 
-// libraryRowEditingBackgroundColor subtly highlights whichever row's
-// Path/Name are currently loaded into the dialog's shared form fields --
-// independent of libraryRowActiveColor, since viewing/renaming a library
-// and staging it as active are two separate actions (see the design doc).
-var libraryRowEditingBackgroundColor = color.NRGBA{R: 0x80, G: 0x80, B: 0x80, A: 0x28}
-
-// libraryRow is one row in the Settings dialog's library list. Rows are
-// immutable once built -- Dialog.refreshLibraryList discards and recreates
-// the whole list from current state on any change, rather than mutating
-// rows in place, so this widget has no Set* methods.
+// tightRowTheme additionally zeroes theme.SizeNameInnerPadding on top of
+// mutedTheme's color redirect. Even with the name+path VBox's own
+// inter-item spacing already at 0 (see layout.NewCustomPaddedVBoxLayout
+// below), the gap between a row's title and path read as "still too much"
+// per user feedback -- because each widget.Label independently reserves
+// SizeNameInnerPadding *twice* in its own MinSize (once above its text,
+// once below; see fyne's widget/richtext.go textRenderer.MinSize), on top
+// of and unrelated to the VBox's own spacing. Zeroing it here collapses
+// that intrinsic per-label padding instead.
 //
-// Three independent tap targets, matching the design doc's Interaction
-// flows section: the radio dot calls onActivate, the row body (name/path)
-// calls onSelect, and the trash icon calls onDelete -- none of the three
-// also triggers either of the others. This split exists because "view/
-// rename a library" and "stage it as active" must stay independent:
-// otherwise renaming a library that isn't currently active would always
-// also stage it active, and Save would then unnecessarily reopen it.
-type libraryRow struct {
-	widget.BaseWidget
-	onSelect func()
-
-	dot       *libraryRowDot
-	nameLabel *widget.Label
-	pathLabel *widget.Label
-	trashBtn  *widget.Button
-	bg        *canvas.Rectangle
+// A single combined override (embedding mutedTheme, not nesting a second
+// container.NewThemeOverride around it) is deliberate: each
+// container.NewThemeOverride here anchors to theme.DefaultTheme()
+// directly rather than chaining off its parent's override, so nesting two
+// of them would silently drop whichever one's lookups the other doesn't
+// itself override.
+//
+// Deliberately not applied to the name field while it's an editable
+// widget.Entry (see newLibraryRow) -- zeroing an Entry's own inner
+// padding would crowd its typed text against the input box's border,
+// which nobody asked to fix.
+type tightRowTheme struct {
+	mutedTheme
 }
 
-func newLibraryRow(lib config.LibraryConfig, active, editing bool, onActivate, onSelect, onDelete func()) *libraryRow {
-	nameLabel := widget.NewLabel(lib.Name)
-	nameLabel.TextStyle = fyne.TextStyle{Bold: true}
+func (t tightRowTheme) Size(name fyne.ThemeSizeName) float32 {
+	if name == theme.SizeNameInnerPadding {
+		return 0
+	}
+	return t.mutedTheme.Size(name)
+}
+
+// libraryRow is one row in the Settings dialog's library list: a bold
+// name with a muted path tightly stacked below it (see
+// layout.NewCustomPaddedVBoxLayout(0) for the VBox's own spacing, and
+// tightRowTheme for why that alone wasn't enough), and two icon buttons
+// on the right -- a document-create icon to rename the library in place,
+// and a trash icon to delete it. There is deliberately no way to edit the
+// path from here: per todo item 18, a relocated library is handled by
+// adding the new folder and deleting the old entry, not by editing Dir in
+// place.
+//
+// Rows are immutable once built -- Dialog.refreshLibraryList discards and
+// recreates the whole list from current state on any change, including
+// entering/leaving rename mode, rather than mutating a row in place.
+//
+// Item 18 also removed the older "radio dot to select which library is
+// active" control entirely: the breadcrumb library switcher (item 14)
+// already covers switching between already-configured libraries, so
+// Settings' own list is management-only now (add/rename/delete) -- see
+// Dialog's own doc comment and docs/superpowers/specs/2026-08-14-multi-
+// library-config-design.md for the earlier (now superseded) dot-based
+// design this replaced.
+type libraryRow struct {
+	widget.BaseWidget
+	nameLabel *widget.Label // non-nil when not in rename mode
+	nameEntry *widget.Entry // non-nil when in rename mode
+	pathLabel *widget.Label
+	editBtn   *widget.Button
+	trashBtn  *widget.Button
+	content   fyne.CanvasObject
+}
+
+// newLibraryRow builds one row for lib. When editingName is true, the
+// name shows as an editable widget.Entry pre-filled with lib.Name instead
+// of a label; pressing Enter invokes onRenameSubmit with the entry's
+// current text (assigned directly as the Entry's OnSubmitted -- the
+// caller decides what committing a rename means, see
+// Dialog.finishEditingName). Giving the entry input focus is the caller's
+// responsibility (see Dialog.refreshLibraryList), since only the caller
+// holds the fyne.Window/Canvas needed to do that.
+//
+// onEdit is the document-create icon's tap handler, wired unconditionally
+// -- tapping it while already editing this same row is harmless (Dialog.
+// startEditingName just re-commits and re-focuses the same row). onDelete
+// is the trash icon's tap handler.
+func newLibraryRow(lib config.LibraryConfig, editingName bool, onEdit func(), onRenameSubmit func(newName string), onDelete func()) *libraryRow {
 	pathLabel := widget.NewLabel(firstrun.DisplayPath(lib.Dir))
 	pathLabel.Importance = widget.LowImportance
 
+	r := &libraryRow{pathLabel: pathLabel}
+
+	var body fyne.CanvasObject
+	if editingName {
+		entry := widget.NewEntry()
+		entry.SetText(lib.Name)
+		entry.OnSubmitted = onRenameSubmit
+		r.nameEntry = entry
+
+		mutedPath := container.NewThemeOverride(pathLabel, mutedTheme{theme.DefaultTheme()})
+		body = container.New(layout.NewCustomPaddedVBoxLayout(0), entry, mutedPath)
+	} else {
+		label := widget.NewLabel(lib.Name)
+		label.TextStyle = fyne.TextStyle{Bold: true}
+		r.nameLabel = label
+
+		stack := container.New(layout.NewCustomPaddedVBoxLayout(0), label, pathLabel)
+		body = container.NewThemeOverride(stack, tightRowTheme{mutedTheme{theme.DefaultTheme()}})
+	}
+
+	editBtn := widget.NewButtonWithIcon("", theme.DocumentCreateIcon(), onEdit)
+	editBtn.Importance = widget.LowImportance
 	trashBtn := widget.NewButtonWithIcon("", theme.DeleteIcon(), onDelete)
 	trashBtn.Importance = widget.LowImportance
+	r.editBtn = editBtn
+	r.trashBtn = trashBtn
 
-	bg := canvas.NewRectangle(color.Transparent)
-	if editing {
-		bg.FillColor = libraryRowEditingBackgroundColor
-	}
+	icons := container.NewHBox(editBtn, trashBtn)
+	r.content = container.NewBorder(nil, nil, nil, icons, body)
 
-	r := &libraryRow{
-		onSelect:  onSelect,
-		dot:       newLibraryRowDot(active, onActivate),
-		nameLabel: nameLabel,
-		pathLabel: pathLabel,
-		trashBtn:  trashBtn,
-		bg:        bg,
-	}
 	r.ExtendBaseWidget(r)
 	return r
 }
 
-func (r *libraryRow) Tapped(_ *fyne.PointEvent) {
-	if r.onSelect != nil {
-		r.onSelect()
-	}
-}
-
 func (r *libraryRow) CreateRenderer() fyne.WidgetRenderer {
-	mutedPath := container.NewThemeOverride(r.pathLabel, mutedTheme{theme.DefaultTheme()})
-	body := container.NewVBox(r.nameLabel, mutedPath)
-	layout := container.NewBorder(nil, nil, r.dot, r.trashBtn, body)
-	return &libraryRowRenderer{bg: r.bg, layout: layout}
+	return widget.NewSimpleRenderer(r.content)
 }
-
-type libraryRowRenderer struct {
-	bg     *canvas.Rectangle
-	layout *fyne.Container
-}
-
-func (rr *libraryRowRenderer) Objects() []fyne.CanvasObject {
-	return []fyne.CanvasObject{rr.bg, rr.layout}
-}
-
-func (rr *libraryRowRenderer) MinSize() fyne.Size {
-	return rr.layout.MinSize()
-}
-
-func (rr *libraryRowRenderer) Layout(size fyne.Size) {
-	rr.bg.Resize(size)
-	rr.bg.Move(fyne.NewPos(0, 0))
-	rr.layout.Resize(size)
-	rr.layout.Move(fyne.NewPos(0, 0))
-}
-
-func (rr *libraryRowRenderer) Refresh() {
-	rr.Layout(rr.layout.Size())
-	canvas.Refresh(rr.bg)
-}
-
-func (rr *libraryRowRenderer) Destroy() {}

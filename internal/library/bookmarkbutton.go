@@ -35,12 +35,11 @@ var (
 
 // bookmarkButtonColor is the "bookmarked" fill -- the same fixed red used
 // throughout this app for reading-progress/selection accents
-// (internal/library/tile.go's progressBarFillColor,
-// internal/settings/libraryrow.go's libraryRowActiveColor), reused
-// deliberately so a filled bookmark reads as the same family of "marked/
-// active" signal, not a coincidence. Duplicated here rather than
-// exported across the package boundary tile.go's own copy already
-// established the precedent for.
+// (internal/library/tile.go's progressBarFillColor), reused deliberately
+// so a filled bookmark reads as the same family of "marked/active"
+// signal, not a coincidence. Duplicated here rather than exported across
+// the package boundary tile.go's own copy already established the
+// precedent for.
 var bookmarkButtonColor = color.NRGBA{R: 0xbe, G: 0x0e, B: 0x14, A: 0xff}
 
 // bookmarkButton is the toolbar's bookmark-toggle control, shown only
