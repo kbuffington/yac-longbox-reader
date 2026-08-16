@@ -20,16 +20,14 @@ import (
 	"longbox-reader/internal/seriesname"
 )
 
-// gridThemeOverride suppresses two of GridWrap's own built-in visual
-// effects, both replaced elsewhere by this app's own styling:
-//   - ColorNameShadow: the scroll-edge "more content" shadow, sized to
-//     the grid widget's own width, which is narrower than the window
-//     once the grid is padded, so it visibly stops short of the window's
-//     true edges.
-//   - ColorNameSelection: the filled background GridWrap paints behind a
-//     selected item, replaced by tile's own thinner selectionOutline
-//     (see tile.go) -- a full-background fill read as too heavy against
-//     a whole cover tile.
+// gridThemeOverride suppresses one of GridWrap's own built-in visual
+// effects, replaced elsewhere by this app's own styling: ColorNameShadow,
+// the scroll-edge "more content" shadow, sized to the grid widget's own
+// width, which is narrower than the window once the grid is padded, so
+// it visibly stops short of the window's true edges.
+//
+// ColorNameSelection (the filled background GridWrap paints behind a
+// selected item) is deliberately left alone, not suppressed.
 //
 // Delegates every other color (and all fonts/icons/sizes, via the
 // embedded Theme) unchanged, so nothing else in the app is affected.
@@ -38,7 +36,7 @@ type gridThemeOverride struct {
 }
 
 func (n gridThemeOverride) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) color.Color {
-	if name == theme.ColorNameShadow || name == theme.ColorNameSelection {
+	if name == theme.ColorNameShadow {
 		return color.Transparent
 	}
 	return n.Theme.Color(name, variant)
