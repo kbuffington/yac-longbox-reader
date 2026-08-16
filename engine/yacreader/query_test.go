@@ -177,6 +177,37 @@ func TestYacToZeroBasedPage(t *testing.T) {
 	}
 }
 
+func TestFolderComicCounts(t *testing.T) {
+	db := newTestDB(t)
+	defer db.Close()
+
+	// Add a second, read comic to folder 2 (Saga) so Total and Read can
+	// be distinguished (the base fixture's one Saga comic is unread).
+	if _, err := db.sql.Exec(`
+		INSERT INTO comic_info (id, title, numPages, hash, currentPage, read, hasBeenOpened)
+			VALUES (3, 'Saga 2', 22, 'hash-saga-2', 22, 1, 1);
+		INSERT INTO comic (id, parentId, comicInfoId, fileName, path)
+			VALUES (3, 2, 3, 'Saga 02.cbz', '/Saga/Saga 02.cbz');
+	`); err != nil {
+		t.Fatalf("seed extra comic: %v", err)
+	}
+
+	counts, err := db.FolderComicCounts()
+	if err != nil {
+		t.Fatalf("FolderComicCounts() error = %v", err)
+	}
+
+	if got := counts[2]; got.Total != 2 || got.Read != 1 {
+		t.Errorf("counts[2] = %+v, want {Total:2 Read:1}", got)
+	}
+	if got := counts[3]; got.Total != 1 || got.Read != 0 {
+		t.Errorf("counts[3] = %+v, want {Total:1 Read:0} (NULL read treated as unread)", got)
+	}
+	if _, ok := counts[1]; ok {
+		t.Errorf("counts[1] present, want absent (root folder has no direct comics)")
+	}
+}
+
 func TestCoverPath(t *testing.T) {
 	got := CoverPath(`F:\Comics\Image\.yacreaderlibrary`, "abc123")
 	want := filepath.Join(`F:\Comics\Image\.yacreaderlibrary`, "covers", "abc123.jpg")

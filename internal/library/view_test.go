@@ -19,6 +19,7 @@ import (
 type fakeEngine struct {
 	folders            []yacreader.Folder
 	comics             map[int64][]yacreader.Comic
+	comicCounts        map[int64]yacreader.ComicCounts
 	setReadCalls       []setReadCall
 	clearProgressCalls []string          // hashes, in call order
 	coverPaths         map[string]string // hash -> cover file path; missing/empty -> broken-image placeholder
@@ -31,7 +32,10 @@ type setReadCall struct {
 
 func (f *fakeEngine) FolderTree() ([]yacreader.Folder, error)            { return f.folders, nil }
 func (f *fakeEngine) ComicsInFolder(id int64) ([]yacreader.Comic, error) { return f.comics[id], nil }
-func (f *fakeEngine) CoverPath(hash string) string                       { return f.coverPaths[hash] }
+func (f *fakeEngine) FolderComicCounts() (map[int64]yacreader.ComicCounts, error) {
+	return f.comicCounts, nil
+}
+func (f *fakeEngine) CoverPath(hash string) string { return f.coverPaths[hash] }
 func (f *fakeEngine) SetRead(c yacreader.Comic, read bool) error {
 	f.setReadCalls = append(f.setReadCalls, setReadCall{hash: c.Hash, read: read})
 	return nil
@@ -877,12 +881,70 @@ func TestView_UpdateItem_SetsProgressBar(t *testing.T) {
 	}
 }
 
+// TestView_UpdateItem_SetsFolderProgressBar exercises folder A/B/C from
+// the todo item's own worked examples end-to-end through updateItem
+// (Engine.FolderComicCounts -> View.refreshComicsAndGrid ->
+// computeFolderProgress -> tile.setProgress), not just
+// computeFolderProgress in isolation (see folderprogress_test.go).
+func TestView_UpdateItem_SetsFolderProgressBar(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "A", Path: "/A"},
+			{ID: 3, ParentID: 1, Name: "B", Path: "/B"},
+			{ID: 4, ParentID: 3, Name: "B-child", Path: "/B/child"},
+			{ID: 5, ParentID: 1, Name: "C", Path: "/C"},
+			{ID: 6, ParentID: 5, Name: "C-fully-read", Path: "/C/fully-read"},
+			{ID: 7, ParentID: 5, Name: "C-unread", Path: "/C/unread"},
+		},
+		comics: map[int64][]yacreader.Comic{
+			1: {}, // root's direct children are all folders
+		},
+		comicCounts: map[int64]yacreader.ComicCounts{
+			2: {Total: 10, Read: 5}, // A: 10 issues, 5 read -> 50%
+			4: {Total: 3, Read: 1},  // B's child folder: not fully read -> B is 0%
+			5: {Total: 2, Read: 2},  // C's own 2 direct issues, both read
+			6: {Total: 5, Read: 5},  // C's first child folder: fully read -> complete
+			7: {Total: 4, Read: 0},  // C's second child folder: nothing read -> incomplete
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	want := map[string]float64{"A": 0.5, "B": 0, "C": 0.75}
+	for i, item := range v.cachedItems {
+		if item.folder == nil {
+			continue
+		}
+		tl := v.createItem().(*tile)
+		v.updateItem(widget.GridWrapItemID(i), tl)
+		wantFrac, ok := want[item.folder.Name]
+		if !ok {
+			continue
+		}
+		if tl.progressTrack.Hidden {
+			t.Errorf("folder %s: progress bar hidden, want visible", item.folder.Name)
+		}
+		if tl.progressFraction != wantFrac {
+			t.Errorf("folder %s: progressFraction = %v, want %v", item.folder.Name, tl.progressFraction, wantFrac)
+		}
+	}
+}
+
 // TestView_UpdateItem_RecycledFromComicToFolder_HidesProgressBar is the
 // progress-bar counterpart to
 // TestView_UpdateItem_RecycledFromFolderToComic_HidesFolderStack:
 // widget.GridWrap recycles *tile instances across scrolling, so a tile
 // that last showed an in-progress comic's bar must have it hidden again
-// once recycled onto a folder, which never shows one.
+// once recycled onto a folder with nothing inside it to show progress for.
 func TestView_UpdateItem_RecycledFromComicToFolder_HidesProgressBar(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{

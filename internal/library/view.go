@@ -51,6 +51,7 @@ func (n gridThemeOverride) Color(name fyne.ThemeColorName, variant fyne.ThemeVar
 type Engine interface {
 	FolderTree() ([]yacreader.Folder, error)
 	ComicsInFolder(folderID int64) ([]yacreader.Comic, error)
+	FolderComicCounts() (map[int64]yacreader.ComicCounts, error)
 	CoverPath(hash string) string
 	SetRead(c yacreader.Comic, read bool) error
 	ClearProgress(c yacreader.Comic) error
@@ -233,6 +234,13 @@ type View struct {
 	hideFileExtensions       bool
 	libraryName              string
 	cachedItems              []gridItem
+
+	// folderProgress holds every folder's recursive read-completion (see
+	// computeFolderProgress), keyed by folder ID -- recomputed alongside
+	// v.comics in refreshComicsAndGrid so folder tiles' progress bars
+	// stay in sync with whatever just triggered a refresh (navigation,
+	// mark read/unread, a checkpoint push landing in library.ydb).
+	folderProgress map[int64]folderProgress
 
 	// selected is the keyboard/mouse selection cursor: an index into
 	// cachedItems, or -1 if nothing is selected. folderChildMemory maps a
@@ -673,7 +681,8 @@ func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
 		if t.statusLabel.Text != "" {
 			t.statusLabel.SetText("")
 		}
-		t.setProgress(0, false)
+		p := v.folderProgress[folder.ID]
+		t.setProgress(p.fraction(), p.visible())
 		t.onTapped = func() { v.activateItem(id) }
 		t.onTappedSecondary = nil
 	} else {
@@ -864,17 +873,37 @@ func (v *View) openBreadcrumb(index int) {
 // refreshComicsAndGrid re-fetches the current folder's comics and
 // redraws the grid, calling then once v.cachedItems actually reflects
 // the re-fetched data.
+// comicsAndCounts bundles refreshComicsAndGrid's two fetches into one
+// worker result -- Worker.Submit's result is a single any, and both
+// values are needed together before the grid can be redrawn.
+type comicsAndCounts struct {
+	comics []yacreader.Comic
+	counts map[int64]yacreader.ComicCounts
+}
+
 func (v *View) refreshComicsAndGrid(then func()) {
 	current := v.path[len(v.path)-1]
 	v.worker.Submit(func() (any, error) {
-		return v.state.ComicsInFolder(current.ID)
+		comics, err := v.state.ComicsInFolder(current.ID)
+		if err != nil {
+			return nil, err
+		}
+		counts, err := v.state.FolderComicCounts()
+		if err != nil {
+			return nil, err
+		}
+		return comicsAndCounts{comics, counts}, nil
 	}, func(result any, err error) {
 		v.dispatch(func() {
 			if err != nil {
 				dialog.ShowError(err, v.win)
 				return
 			}
-			v.comics = result.([]yacreader.Comic)
+			r := result.(comicsAndCounts)
+			v.comics = r.comics
+			if v.root != nil {
+				v.folderProgress = computeFolderProgress(v.root, r.counts)
+			}
 			v.refreshGrid()
 			if v.selected < 0 {
 				v.restoreRememberedChild(current.ID)

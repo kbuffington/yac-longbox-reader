@@ -138,6 +138,43 @@ func (db *DB) ComicsInFolder(folderID int64) ([]Comic, error) {
 	return comics, nil
 }
 
+// ComicCounts is a folder's direct (non-recursive) comic total and how
+// many of those are marked read.
+type ComicCounts struct {
+	Total int
+	Read  int
+}
+
+// FolderComicCounts returns, for every folder that directly contains at
+// least one comic, that folder's ComicCounts -- one aggregate query
+// across the whole library rather than one query per folder, so folder
+// progress bars stay cheap to compute even in large libraries.
+func (db *DB) FolderComicCounts() (map[int64]ComicCounts, error) {
+	rows, err := db.sql.Query(`
+		SELECT c.parentId, COUNT(*), SUM(CASE WHEN ci.read = 1 THEN 1 ELSE 0 END)
+		FROM comic c
+		JOIN comic_info ci ON c.comicInfoId = ci.id
+		GROUP BY c.parentId`)
+	if err != nil {
+		return nil, wrapQueryErr("query folder comic counts", err)
+	}
+	defer rows.Close()
+
+	counts := make(map[int64]ComicCounts)
+	for rows.Next() {
+		var folderID int64
+		var c ComicCounts
+		if err := rows.Scan(&folderID, &c.Total, &c.Read); err != nil {
+			return nil, wrapQueryErr("scan folder comic counts", err)
+		}
+		counts[folderID] = c
+	}
+	if err := rows.Err(); err != nil {
+		return nil, wrapQueryErr("query folder comic counts", err)
+	}
+	return counts, nil
+}
+
 // FolderPath returns the library-relative path of the folder with the
 // given ID (e.g. "/Saga"), read directly from the folder table's own path
 // column. Unlike comic_info's path column (see Comic.Path's doc comment),

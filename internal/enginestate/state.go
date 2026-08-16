@@ -81,6 +81,12 @@ func (s *State) ComicsInFolder(folderID int64) ([]yacreader.Comic, error) {
 	return s.db.ComicsInFolder(folderID)
 }
 
+// FolderComicCounts returns every folder's direct comic total/read
+// counts, keyed by folder ID.
+func (s *State) FolderComicCounts() (map[int64]yacreader.ComicCounts, error) {
+	return s.db.FolderComicCounts()
+}
+
 // CoverPath returns hash's expected cover thumbnail path. Callers must
 // still check the file exists (a rescan may not have generated one yet).
 func (s *State) CoverPath(hash string) string {
