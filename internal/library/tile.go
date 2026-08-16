@@ -161,7 +161,8 @@ const tileLabelLines = 2
 // built-in themes (#e3e3e3 on light, #39393a on dark) -- meant for
 // inactive controls, not secondary-but-still-legible text like the
 // status line. PlaceHolder's color (#888888 light / #b2b2b2 dark) is
-// still visibly muted but stays readable. Delegates every other
+// still visibly muted but stays readable. Also redirects the text size
+// to statusTextSize, smaller than the title. Delegates every other
 // color/size/font/icon lookup unchanged, same pattern as
 // gridThemeOverride in view.go.
 type mutedTheme struct {
@@ -173,6 +174,21 @@ func (m mutedTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) c
 		return m.Theme.Color(theme.ColorNamePlaceHolder, variant)
 	}
 	return m.Theme.Color(name, variant)
+}
+
+func (m mutedTheme) Size(name fyne.ThemeSizeName) float32 {
+	if name == theme.SizeNameText {
+		return statusTextSize()
+	}
+	return m.Theme.Size(name)
+}
+
+// statusTextSize is the status line's font size -- midway between the
+// theme's text and caption sizes, same intermediate-size idea as
+// internal/settings/bookmarksdialog.go's rowTextSize.
+func statusTextSize() float32 {
+	base := theme.DefaultTheme()
+	return (base.Size(theme.SizeNameText) + base.Size(theme.SizeNameCaptionText)) / 2
 }
 
 // titleStatusLayout puts the status line right below the title's actual
@@ -280,8 +296,9 @@ func newTile() *tile {
 	mutedStatus := container.NewThemeOverride(statusLabel, mutedTheme{theme.DefaultTheme()})
 
 	lineHeight := fyne.MeasureText("Ag", theme.TextSize(), fyne.TextStyle{}).Height
+	statusLineHeight := fyne.MeasureText("Ag", statusTextSize(), fyne.TextStyle{}).Height
 	maxTitleHeight := lineHeight*tileLabelLines + theme.InnerPadding()*2
-	statusHeight := lineHeight + theme.InnerPadding()
+	statusHeight := statusLineHeight + theme.InnerPadding()
 	// Negative, not 0: widget.Label insets its text by InnerPadding() on
 	// every side regardless of box size, so 0 gap still leaves
 	// 2*InnerPadding() of dead space between title and status.

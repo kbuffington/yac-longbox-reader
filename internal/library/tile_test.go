@@ -181,6 +181,43 @@ func TestMutedTheme_Color_PassesThroughOtherNames(t *testing.T) {
 	}
 }
 
+// TestMutedTheme_Size_RedirectsTextToStatusTextSize confirms the status
+// label renders smaller than the title, same redirect-one-lookup shape
+// as Color above, just for Size.
+func TestMutedTheme_Size_RedirectsTextToStatusTextSize(t *testing.T) {
+	base := theme.DefaultTheme()
+	mt := mutedTheme{base}
+
+	if got := mt.Size(theme.SizeNameText); got != statusTextSize() {
+		t.Errorf("Size(SizeNameText) = %v, want statusTextSize() = %v", got, statusTextSize())
+	}
+}
+
+func TestMutedTheme_Size_PassesThroughOtherNames(t *testing.T) {
+	base := theme.DefaultTheme()
+	mt := mutedTheme{base}
+
+	got := mt.Size(theme.SizeNamePadding)
+	want := base.Size(theme.SizeNamePadding)
+	if got != want {
+		t.Errorf("Size(SizeNamePadding) = %v, want unchanged %v", got, want)
+	}
+}
+
+// TestStatusTextSize_BetweenCaptionAndTextSize mirrors
+// internal/settings/bookmarksdialog.go's rowTextSize -- an intermediate
+// size, smaller than the title but more legible than full caption size.
+func TestStatusTextSize_BetweenCaptionAndTextSize(t *testing.T) {
+	base := theme.DefaultTheme()
+	text := base.Size(theme.SizeNameText)
+	caption := base.Size(theme.SizeNameCaptionText)
+
+	got := statusTextSize()
+	if got <= caption || got >= text {
+		t.Errorf("statusTextSize() = %v, want strictly between caption (%v) and text (%v)", got, caption, text)
+	}
+}
+
 // TestTile_StatusLabelIsLowImportance confirms the status line ("Read" /
 // "Not read" / "Page N of M") uses widget.Label's built-in LowImportance
 // styling -- Fyne renders that as theme.ColorNameDisabled, a dimmer,
