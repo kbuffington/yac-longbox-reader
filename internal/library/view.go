@@ -178,6 +178,15 @@ func statusText(c yacreader.Comic) string {
 	}
 }
 
+// folderCountText is a folder tile's second status line: its total
+// (recursive) comic count, shown regardless of read progress.
+func folderCountText(total int) string {
+	if total == 1 {
+		return "1 comic"
+	}
+	return fmt.Sprintf("%d comics", total)
+}
+
 // progressFraction returns how much of c has been read (0..1) and whether
 // it has any progress worth showing a bar for at all -- mirrors
 // statusText's "Not read" vs "Page N of M" vs "Read" distinction:
@@ -679,10 +688,10 @@ func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
 		if t.label.Text != folder.Name {
 			t.label.SetText(folder.Name)
 		}
-		if t.statusLabel.Text != "" {
-			t.statusLabel.SetText("")
-		}
 		p := v.folderProgress[folder.ID]
+		if count := folderCountText(p.total); t.statusLabel.Text != count {
+			t.statusLabel.SetText(count)
+		}
 		t.setProgress(p.fraction(), p.visible())
 		t.onTapped = func() { v.activateItem(id) }
 		t.onTappedSecondary = func(e *fyne.PointEvent) { v.showFolderMenu(folder, e) }

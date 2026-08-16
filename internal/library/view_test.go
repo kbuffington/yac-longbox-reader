@@ -979,6 +979,23 @@ func TestProgressFraction(t *testing.T) {
 	}
 }
 
+func TestFolderCountText(t *testing.T) {
+	cases := []struct {
+		total int
+		want  string
+	}{
+		{0, "0 comics"},
+		{1, "1 comic"},
+		{2, "2 comics"},
+		{387, "387 comics"},
+	}
+	for _, c := range cases {
+		if got := folderCountText(c.total); got != c.want {
+			t.Errorf("folderCountText(%d) = %q, want %q", c.total, got, c.want)
+		}
+	}
+}
+
 // TestView_UpdateItem_SetsProgressBar confirms updateItem wires a comic
 // tile's progress bar visibility to the same Read/HasBeenOpened data
 // statusText already reads -- visible for a read or in-progress comic,
@@ -1024,6 +1041,10 @@ func TestView_UpdateItem_SetsProgressBar(t *testing.T) {
 // the recursive sum reaches through the View plumbing too, not just the
 // pure function. Zero sits at 0% and so is hidden entirely, same as an
 // unopened comic.
+// TestView_UpdateItem_SetsFolderProgressBar also covers the folder
+// tile's second-line comic count (folderCountText), reusing the same
+// B/C/D/Zero fixture: C's count (5) includes its nested child D's
+// comics, same as its progress fraction does.
 func TestView_UpdateItem_SetsFolderProgressBar(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{
@@ -1056,6 +1077,7 @@ func TestView_UpdateItem_SetsFolderProgressBar(t *testing.T) {
 
 	wantVisible := map[string]bool{"B": true, "C": true, "Zero": false}
 	wantFrac := map[string]float64{"B": 0.5, "C": 0.6}
+	wantCount := map[string]string{"B": "10 comics", "C": "5 comics", "Zero": "4 comics"}
 	for i, item := range v.cachedItems {
 		if item.folder == nil {
 			continue
@@ -1072,6 +1094,9 @@ func TestView_UpdateItem_SetsFolderProgressBar(t *testing.T) {
 		}
 		if want && tl.progressFraction != wantFrac[name] {
 			t.Errorf("folder %s: progressFraction = %v, want %v", name, tl.progressFraction, wantFrac[name])
+		}
+		if tl.statusLabel.Text != wantCount[name] {
+			t.Errorf("folder %s: statusLabel.Text = %q, want %q", name, tl.statusLabel.Text, wantCount[name])
 		}
 	}
 }
