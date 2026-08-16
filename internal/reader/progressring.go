@@ -11,12 +11,16 @@ import (
 )
 
 // progressRingDiameter is the ring's fixed outer size in both dimensions.
-const progressRingDiameter float32 = 50
+const progressRingDiameter float32 = 40
 
 // progressRingThickness is the stroke width requested by design -- the
 // circle's drawn radius (progressRingRadius) is set so this stroke's
 // outer edge lands exactly on progressRingDiameter's boundary.
-const progressRingThickness float32 = 8
+const progressRingThickness float32 = 6
+
+// progressRingOpacity is the ring stroke's alpha, applied via SVG's
+// stroke-opacity attribute (see ringSVG).
+const progressRingOpacity float64 = 0.8
 
 // progressRingRadius is the circle's own radius: half the diameter,
 // pulled in by half the stroke width so the stroke's outer edge (not its
@@ -25,13 +29,13 @@ const progressRingRadius float32 = progressRingDiameter/2 - progressRingThicknes
 
 // progressRingBottomInset/progressRingRightInset position the ring
 // relative to the window's bottom-right corner -- see bottomRightLayout.
-const progressRingBottomInset float32 = 50
-const progressRingRightInset float32 = 50
+const progressRingBottomInset float32 = 46
+const progressRingRightInset float32 = 46
 
 // ringSegmentsPerFullCircle is the number of straight-line chords used
 // to approximate a full 360-degree ring; a partial ring uses
 // proportionally fewer, keeping chord length (and so visual smoothness)
-// roughly constant regardless of fraction. At this widget's 50px size,
+// roughly constant regardless of fraction. At this widget's 40px size,
 // 128 segments around the full circle is far finer than the eye can
 // resolve.
 const ringSegmentsPerFullCircle = 128
@@ -39,7 +43,12 @@ const ringSegmentsPerFullCircle = 128
 // ringSVG builds the SVG document (as bytes, ready for
 // fyne.NewStaticResource) for a ring that is fraction full (0 <
 // fraction <= 1), stroked in ringColor ("white" or "black" -- embedded
-// literally, never a theme color).
+// literally, never a theme color) at the given opacity.
+//
+// Alpha is passed as its own stroke-opacity attribute rather than folded
+// into ringColor as rgba(...): the SVG rasterizer Fyne uses
+// (fyne-io/oksvg) only parses rgb(), hsl(), #hex, and named colors --
+// rgba(...) fails to parse and aborts rendering the whole ring.
 //
 // The arc is an explicit polyline of points this function computes
 // itself (clockwise from 12 o'clock). Fyne renders circles counter-clockwise
@@ -53,7 +62,7 @@ const ringSegmentsPerFullCircle = 128
 // special-casing either: a full revolution's last point coincides
 // exactly with its first, so the path reads as a closed ring with no
 // visible gap.
-func ringSVG(fraction float64, ringColor string) []byte {
+func ringSVG(fraction float64, ringColor string, opacity float64) []byte {
 	center := float64(progressRingDiameter) / 2
 	radius := float64(progressRingRadius)
 
@@ -76,10 +85,10 @@ func ringSVG(fraction float64, ringColor string) []byte {
 
 	return []byte(fmt.Sprintf(
 		`<svg xmlns="http://www.w3.org/2000/svg" width="%g" height="%g" viewBox="0 0 %g %g">`+
-			`<path d="%s" fill="none" stroke="%s" stroke-width="%g" `+
+			`<path d="%s" fill="none" stroke="%s" stroke-opacity="%g" stroke-width="%g" `+
 			`stroke-linecap="round" stroke-linejoin="round"/></svg>`,
 		progressRingDiameter, progressRingDiameter, progressRingDiameter, progressRingDiameter,
-		d.String(), ringColor, progressRingThickness,
+		d.String(), ringColor, opacity, progressRingThickness,
 	))
 }
 
@@ -137,7 +146,7 @@ func (r *progressRing) refreshImage() {
 		ringColor = "black"
 	}
 	name := fmt.Sprintf("progressRing-%s-%.4f", ringColor, r.fraction)
-	r.image.Resource = fyne.NewStaticResource(name, ringSVG(r.fraction, ringColor))
+	r.image.Resource = fyne.NewStaticResource(name, ringSVG(r.fraction, ringColor, progressRingOpacity))
 	r.image.Refresh()
 }
 

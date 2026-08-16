@@ -51,7 +51,7 @@ func extractPathEndpoint(t *testing.T, svg string) (x, y float64) {
 const ringCenter = float64(progressRingDiameter) / 2
 
 func TestRingSVG_QuarterFraction_EndpointNear3OClock(t *testing.T) {
-	svg := string(ringSVG(0.25, "white"))
+	svg := string(ringSVG(0.25, "white", progressRingOpacity))
 
 	x, y := extractPathEndpoint(t, svg)
 	wantX, wantY := ringCenter+float64(progressRingRadius), ringCenter
@@ -61,7 +61,7 @@ func TestRingSVG_QuarterFraction_EndpointNear3OClock(t *testing.T) {
 }
 
 func TestRingSVG_HalfFraction_EndpointNear6OClock(t *testing.T) {
-	svg := string(ringSVG(0.5, "white"))
+	svg := string(ringSVG(0.5, "white", progressRingOpacity))
 
 	x, y := extractPathEndpoint(t, svg)
 	wantX, wantY := ringCenter, ringCenter+float64(progressRingRadius)
@@ -71,7 +71,7 @@ func TestRingSVG_HalfFraction_EndpointNear6OClock(t *testing.T) {
 }
 
 func TestRingSVG_FullFraction_EndpointClosesNearStart(t *testing.T) {
-	svg := string(ringSVG(1.0, "white"))
+	svg := string(ringSVG(1.0, "white", progressRingOpacity))
 
 	x, y := extractPathEndpoint(t, svg)
 	wantX, wantY := ringCenter, ringCenter-float64(progressRingRadius) // 12 o'clock, same as the start point
@@ -81,14 +81,25 @@ func TestRingSVG_FullFraction_EndpointClosesNearStart(t *testing.T) {
 }
 
 func TestRingSVG_ColorEmbeddedLiterally(t *testing.T) {
-	white := string(ringSVG(0.5, "white"))
-	black := string(ringSVG(0.5, "black"))
+	white := string(ringSVG(0.5, "white", progressRingOpacity))
+	black := string(ringSVG(0.5, "black", progressRingOpacity))
 
 	if !strings.Contains(white, `stroke="white"`) {
 		t.Errorf("ringSVG(_, \"white\") = %q, want it to contain stroke=\"white\"", white)
 	}
 	if !strings.Contains(black, `stroke="black"`) {
 		t.Errorf("ringSVG(_, \"black\") = %q, want it to contain stroke=\"black\"", black)
+	}
+}
+
+func TestRingSVG_OpacityAsSeparateAttribute(t *testing.T) {
+	svg := string(ringSVG(0.5, "white", 0.7))
+
+	if !strings.Contains(svg, `stroke-opacity="0.7"`) {
+		t.Errorf("ringSVG(_, _, 0.7) = %q, want it to contain stroke-opacity=\"0.7\"", svg)
+	}
+	if strings.Contains(svg, "rgba(") {
+		t.Errorf("ringSVG(_, _, 0.7) = %q, must not use rgba() -- oksvg's ParseSVGColor doesn't support it and fails to parse the ring entirely", svg)
 	}
 }
 
