@@ -36,6 +36,15 @@ const (
 
 var progressBarDividerColor = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x4d} // white, 30% alpha
 
+// neighborCoverSidePadding/neighborCoverBottomPadding space a
+// prevCover/nextCover out from progressBar's own left/right/bottom
+// edges. No top padding: they're deliberately meant to
+// overflow past the bar's own top edge (see progressBarLayout).
+const (
+	neighborCoverSidePadding   float32 = 12
+	neighborCoverBottomPadding float32 = 12
+)
+
 // overlayBarColors redirects ColorNameForeground to white, which is
 // widget.Label's default text color -- so a bar's text/icon content
 // reads clearly against its own fixed-color background (progressBarRed
@@ -60,9 +69,12 @@ func (p overlayBarColors) Color(name fyne.ThemeColorName, variant fyne.ThemeVari
 // slider on a red background, current page number on the left, total
 // page count on the right, flanked at the outer edges by skip-to-
 // previous/skip-to-next-comic buttons separated from the scrubber by a
-// thin divider line. total is fixed for the lifetime of one progressBar (a
-// comic's page count doesn't change while it's open), so it's set once
-// at construction rather than through SetCurrentPage.
+// thin divider line, with prevCover/nextCover -- small cover thumbnails
+// of the comics those buttons would skip to -- further out still,
+// overflowing past the bar's own top edge (see progressBarLayout). total
+// is fixed for the lifetime of one progressBar (a comic's page count
+// doesn't change while it's open), so it's set once at construction
+// rather than through SetCurrentPage.
 type progressBar struct {
 	widget.BaseWidget
 	slider       *seekSlider
@@ -70,30 +82,59 @@ type progressBar struct {
 	totalLabel   *widget.Label
 	prevBtn      *skipButton
 	nextBtn      *skipButton
+	prevCover    *neighborCover
+	nextCover    *neighborCover
+	bar          fyne.CanvasObject
 	onSeek       func(page int)
 	content      fyne.CanvasObject
 }
 
-// newProgressBar builds a progressBar for a comic with total pages.
-// onSeek is called with the target 0-based page index once a drag or tap
-// on the slider completes (seekSlider.OnSeek) -- not on every
-// intermediate position during a drag, which would spam a page-decode
-// request per pixel of mouse movement. hasPrevious/hasNext seed
-// prevBtn/nextBtn's initial enabled state -- whether another comic
-// exists before/after this one in the folder it was opened from --
-// onSkipPrevious/onSkipNext are their tap handlers.
-func newProgressBar(total int, hasPrevious, hasNext bool, onSkipPrevious, onSkipNext func(), onSeek func(page int)) *progressBar {
-	p := &progressBar{onSeek: onSeek}
+// progressBarOptions groups newProgressBar's construction-time
+// configuration.
+type progressBarOptions struct {
+	// Total is the comic's page count.
+	Total int
+	// HasPrevious/HasNext seed prevBtn/nextBtn's initial enabled state
+	// -- whether another comic exists before/after this one in the
+	// folder it was opened from. OnSkipPrevious/OnSkipNext are their tap
+	// handlers.
+	HasPrevious    bool
+	HasNext        bool
+	OnSkipPrevious func()
+	OnSkipNext     func()
+	// PrevCoverPath/NextCoverPath are the neighboring comics' cover
+	// image file paths, if any (empty hides that cover entirely -- see
+	// neighborCover).
+	PrevCoverPath string
+	NextCoverPath string
+	// OnSeek is called with the target 0-based page index once a drag
+	// or tap on the slider completes (seekSlider.OnSeek) -- not on
+	// every intermediate position during a drag, which would spam a
+	// page-decode request per pixel of mouse movement.
+	OnSeek func(page int)
+	// Dispatch marshals prevCover/nextCover's background cover decode
+	// back onto the UI goroutine -- fyne.Do in production, a channel-
+	// based hand-off in tests, same shape as coverPanel's own dispatch
+	// parameter.
+	Dispatch func(func())
+}
 
-	p.slider = newSeekSlider(0, total-1, func(v int) {
+// newProgressBar builds a progressBar. See progressBarOptions' own
+// field comments for what each configures.
+func newProgressBar(opts progressBarOptions) *progressBar {
+	p := &progressBar{onSeek: opts.OnSeek}
+
+	p.slider = newSeekSlider(0, opts.Total-1, func(v int) {
 		p.onSeek(v)
 	})
 
 	p.currentLabel = widget.NewLabel("")
-	p.totalLabel = widget.NewLabel(fmt.Sprintf("%d", total))
+	p.totalLabel = widget.NewLabel(fmt.Sprintf("%d", opts.Total))
 
-	p.prevBtn = newSkipButton(theme.MediaSkipPreviousIcon(), hasPrevious, onSkipPrevious)
-	p.nextBtn = newSkipButton(theme.MediaSkipNextIcon(), hasNext, onSkipNext)
+	p.prevBtn = newSkipButton(theme.MediaSkipPreviousIcon(), opts.HasPrevious, opts.OnSkipPrevious)
+	p.nextBtn = newSkipButton(theme.MediaSkipNextIcon(), opts.HasNext, opts.OnSkipNext)
+	p.prevCover = newNeighborCover(opts.PrevCoverPath, opts.Dispatch)
+	p.nextCover = newNeighborCover(opts.NextCoverPath, opts.Dispatch)
 
 	// scrubber gets its own padding (independent of prevBtn/nextBtn) so
 	// that only *it* is inset from the bar's top/bottom edges -- the
@@ -110,13 +151,82 @@ func newProgressBar(total int, hasPrevious, hasNext bool, onSkipPrevious, onSkip
 	// the button and its divider and we want it to sit flush.
 	left := container.New(layout.NewCustomPaddedHBoxLayout(0), p.prevBtn, newProgressBarDivider())
 	right := container.New(layout.NewCustomPaddedHBoxLayout(0), newProgressBarDivider(), p.nextBtn)
-	bar := container.NewBorder(nil, nil, left, right, scrubberPadded)
+	p.bar = container.NewBorder(nil, nil, left, right, scrubberPadded)
 
 	bg := canvas.NewRectangle(progressBarRed)
-	p.content = container.NewStack(bg, bar)
+	p.content = container.New(progressBarLayout{}, bg, p.bar, p.prevCover, p.nextCover)
 
 	p.ExtendBaseWidget(p)
 	return p
+}
+
+// progressBarCoverReserve is how much horizontal space, at each end of
+// the bar, prevCover/nextCover claim for themselves -- bar is inset by
+// exactly this much on both sides (see progressBarLayout.Layout) so its
+// own content (prevBtn et al) never renders underneath them.
+const progressBarCoverReserve = neighborCoverSidePadding + neighborCoverWidth
+
+// progressBarLayout positions progressBar's four pieces manually: bg
+// fills the widget's own offered bounds exactly (same as the plain
+// container.NewStack(bg, bar) this replaced), but bar is inset by
+// progressBarCoverReserve on each side -- unlike bg, which stays full
+// width -- to leave room for prevCover/nextCover without either
+// overlapping bar's own content. prevCover/nextCover are each fixed at
+// neighborCoverWidth x neighborCoverHeight and bottom-anchored
+// neighborCoverBottomPadding above bar's own bottom edge, inset
+// neighborCoverSidePadding from the left/right edges -- deliberately
+// NOT stretched or clipped to the offered height, so they overflow
+// upward past the widget's own top edge into the page area behind it.
+// Fyne doesn't clip child rendering to a parent's bounds, so this
+// overflow renders correctly with no special handling; MinSize
+// reports only bar's own size so this doesn't ripple into
+// barsSlideLayout's slide-track sizing elsewhere in this package.
+type progressBarLayout struct{}
+
+func (progressBarLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
+	if len(objects) < 2 {
+		return fyne.NewSize(0, 0)
+	}
+	return objects[1].MinSize()
+}
+
+func (progressBarLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+	if len(objects) < 4 {
+		return
+	}
+	bg, bar, prevCover, nextCover := objects[0], objects[1], objects[2].(*neighborCover), objects[3].(*neighborCover)
+
+	bg.Resize(size)
+	bg.Move(fyne.NewPos(0, 0))
+
+	// Reserved independently per side, based on whether that cover
+	// actually has a neighbor to show -- not just on whether a cover
+	// object exists (there always is one, hasNeighbor or not). A
+	// disabled skip button (no neighbor) shouldn't leave dead space
+	// behind for a cover that will never appear.
+	var leftReserve, rightReserve float32
+	if prevCover.hasNeighbor {
+		leftReserve = progressBarCoverReserve
+	}
+	if nextCover.hasNeighbor {
+		rightReserve = progressBarCoverReserve
+	}
+
+	barWidth := size.Width - leftReserve - rightReserve
+	if barWidth < 0 {
+		barWidth = 0
+	}
+	bar.Resize(fyne.NewSize(barWidth, size.Height))
+	bar.Move(fyne.NewPos(leftReserve, 0))
+
+	coverSize := fyne.NewSize(neighborCoverWidth, neighborCoverHeight)
+	coverY := size.Height - neighborCoverBottomPadding - neighborCoverHeight
+
+	prevCover.Resize(coverSize)
+	prevCover.Move(fyne.NewPos(neighborCoverSidePadding, coverY))
+
+	nextCover.Resize(coverSize)
+	nextCover.Move(fyne.NewPos(size.Width-neighborCoverSidePadding-neighborCoverWidth, coverY))
 }
 
 // newProgressBarDivider builds one of the thin vertical lines separating
@@ -134,6 +244,14 @@ func newProgressBarDivider() fyne.CanvasObject {
 
 func (p *progressBar) CreateRenderer() fyne.WidgetRenderer {
 	return widget.NewSimpleRenderer(p.content)
+}
+
+// SetCoversVisible shows or hides prevCover/nextCover together, called
+// from View.showBars/hideBars. Must be applied immediately rather than
+// deferred to an animation's completion.
+func (p *progressBar) SetCoversVisible(visible bool) {
+	p.prevCover.SetBarsVisible(visible)
+	p.nextCover.SetBarsVisible(visible)
 }
 
 // SetCurrentPage updates the displayed current-page number and the

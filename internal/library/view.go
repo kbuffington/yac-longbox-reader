@@ -746,9 +746,8 @@ func (v *View) activateItem(idx int) {
 }
 
 // comicIndex returns hash's position in v.cachedItems, or -1 if it
-// isn't a comic currently in the list -- shared by NeighboringComics
-// (just whether a neighbor exists) and NeighboringComic (the actual
-// neighboring comic to open).
+// isn't a comic currently in the list -- shared by NeighboringComic's
+// two callers (cmd/longbox-reader's openComicInReader/onSkipComic).
 func (v *View) comicIndex(hash string) int {
 	for i, item := range v.cachedItems {
 		if item.comic != nil && item.comic.Hash == hash {
@@ -758,35 +757,18 @@ func (v *View) comicIndex(hash string) int {
 	return -1
 }
 
-// NeighboringComics reports whether a comic before/after the one
-// identified by hash exists in the current folder's listing, per
-// v.cachedItems -- the exact order currently displayed (comics sorted
-// alphabetically by title/filename, or unread-first if that checkbox is
-// on; see buildItems). Used to seed the Reader's skip-to-previous/skip-
-// to-next-comic buttons' enabled state: cmd/longbox-reader calls this
-// with the comic it's about to open, since it's always the same folder
-// this exact View is currently showing. Both false if hash isn't found
-// (shouldn't happen for that caller) or its neighbor in cachedItems is a
-// folder, not a comic -- buildItems always lists folders before comics,
-// so only the first comic in a folder that also has subfolders can have
-// a folder as its immediate predecessor.
-func (v *View) NeighboringComics(hash string) (hasPrevious, hasNext bool) {
-	i := v.comicIndex(hash)
-	if i < 0 {
-		return false, false
-	}
-	hasPrevious = i > 0 && v.cachedItems[i-1].comic != nil
-	hasNext = i+1 < len(v.cachedItems) && v.cachedItems[i+1].comic != nil
-	return
-}
-
 // NeighboringComic returns the comic immediately before (forward=false)
 // or after (forward=true) the one identified by hash in v.cachedItems --
-// same ordering NeighboringComics reports on, and what the skip-to-
-// previous/skip-to-next-comic buttons actually open once tapped
-// (cmd/longbox-reader's onSkipComic). ok is false under the same
-// conditions as NeighboringComics: hash not found, no such neighbor, or
-// that neighbor is a folder rather than a comic.
+// the exact order currently displayed (comics sorted alphabetically by
+// title/filename, or unread-first if that checkbox is on; see
+// buildItems). Used both to seed the Reader's skip-to-previous/skip-to-
+// next-comic buttons' enabled state (ok) and cover thumbnails, and as
+// what those buttons actually open once clicked. ok is false if
+// hash isn't found (shouldn't happen for those callers), there's no
+// such neighbor, or that neighbor is a folder rather than a comic --
+// buildItems always lists folders before comics, so only the first
+// comic in a folder that also has subfolders can have a folder as its
+// immediate predecessor.
 func (v *View) NeighboringComic(hash string, forward bool) (yacreader.Comic, bool) {
 	i := v.comicIndex(hash)
 	if i < 0 {

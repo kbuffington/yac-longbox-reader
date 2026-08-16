@@ -195,7 +195,7 @@ type Options struct {
 	// caller via enginestate.State.OpenComic.
 	FirstPage image.Image
 	// Read is whether this comic was already marked read at the moment
-	// it was opened. Reader starts with its bars shown instead of hidden 
+	// it was opened. Reader starts with its bars shown instead of hidden
 	// in that case, so that it's obvious an issue has already been finished.
 	Read bool
 	// OnBack is called once the comic has been closed (see back), so the
@@ -228,15 +228,19 @@ type Options struct {
 	// skip-to-next-comic buttons' initial enabled state: whether another
 	// comic exists before/after this one in the folder it was opened
 	// from, per the Library view's current sort order (see
-	// library.View.NeighboringComics, cmd/longbox-reader's onOpenComic).
-	// OnSkipPrevious/OnSkipNext are those buttons' tap handlers -- called
-	// only when the corresponding button is enabled (skipButton ignores
-	// taps while Disabled()); the caller owns closing this comic and
-	// opening its neighbor (cmd/longbox-reader's onSkipComic).
-	HasPreviousComic bool
-	HasNextComic     bool
-	OnSkipPrevious   func()
-	OnSkipNext       func()
+	// library.View.NeighboringComic, cmd/longbox-reader's
+	// openComicInReader). OnSkipPrevious/OnSkipNext are those buttons'
+	// tap handlers -- called only when the corresponding button is
+	// enabled (skipButton ignores taps while Disabled()); the caller
+	// owns closing this comic and opening its neighbor
+	// (cmd/longbox-reader's onSkipComic). PreviousCoverPath/
+	// NextCoverPath are those neighboring comics' cover image paths.
+	HasPreviousComic  bool
+	HasNextComic      bool
+	OnSkipPrevious    func()
+	OnSkipNext        func()
+	PreviousCoverPath string
+	NextCoverPath     string
 
 	// OnToggleFullScreen is typedKey's F/Escape fullscreen handler -- see
 	// main.go's application.toggleFullScreen doc comment for why this
@@ -279,10 +283,17 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	}
 
 	v.topBar = newTopBar(v.pageMode, v.openReadingSettings, v.setPageDisplayMode)
-	v.progressBar = newProgressBar(state.PageCount(), opts.HasPreviousComic, opts.HasNextComic,
-		func() { v.skipComic(opts.OnSkipPrevious) },
-		func() { v.skipComic(opts.OnSkipNext) },
-		v.seekPage)
+	v.progressBar = newProgressBar(progressBarOptions{
+		Total:          state.PageCount(),
+		HasPrevious:    opts.HasPreviousComic,
+		HasNext:        opts.HasNextComic,
+		OnSkipPrevious: func() { v.skipComic(opts.OnSkipPrevious) },
+		OnSkipNext:     func() { v.skipComic(opts.OnSkipNext) },
+		PrevCoverPath:  opts.PreviousCoverPath,
+		NextCoverPath:  opts.NextCoverPath,
+		OnSeek:         v.seekPage,
+		Dispatch:       v.dispatch,
+	})
 	v.progressRing = newProgressRing(!opts.BackgroundBlack)
 	if opts.ShowProgressRing {
 		v.progressRing.Show()
@@ -452,6 +463,7 @@ func (v *View) showSpread(left, right image.Image, hasRight, showMore bool) {
 func (v *View) showBars() {
 	v.topBar.Show()
 	v.progressBar.Show()
+	v.progressBar.SetCoversVisible(true)
 	v.coverPanel.Show()
 	// progressRing would otherwise show page position redundantly
 	// alongside progressBar's own scrubber -- hidden unconditionally
@@ -483,6 +495,7 @@ func (v *View) showBars() {
 // establish the reader's initial hidden-menus state.
 func (v *View) hideBars() {
 	v.coverPanel.Hide()
+	v.progressBar.SetCoversVisible(false)
 	v.pageArea.SetOverlayVisible(false)
 	v.backButton.SetBarVisible(false)
 	if v.showProgressRing {

@@ -444,7 +444,19 @@ func (a *application) openComicInReader(c yacreader.Comic, landOnLastPageIfRead 
 	// isn't swapped out until the fyne.Do below), so its cachedItems
 	// already reflect the current listing order -- computed up front
 	// since it doesn't depend on the async archive-open result below.
-	hasPrevious, hasNext := a.libraryView.NeighboringComics(c.Hash)
+	// The two calls double as the skip buttons' own enabled-state
+	// signal (hasPrevious/hasNext): no separate bools-only lookup is
+	// needed once the actual neighboring comics are already in hand for
+	// their cover thumbnails.
+	prev, hasPrevious := a.libraryView.NeighboringComic(c.Hash, false)
+	next, hasNext := a.libraryView.NeighboringComic(c.Hash, true)
+	var prevCoverPath, nextCoverPath string
+	if hasPrevious {
+		prevCoverPath = a.state.CoverPath(prev.Hash)
+	}
+	if hasNext {
+		nextCoverPath = a.state.CoverPath(next.Hash)
+	}
 	a.worker.Submit(func() (any, error) {
 		img, err := a.state.OpenComic(c)
 		if err != nil {
@@ -481,6 +493,8 @@ func (a *application) openComicInReader(c yacreader.Comic, landOnLastPageIfRead 
 				OnShowProgressRingChanged:  a.onReaderShowProgressRingChanged,
 				HasPreviousComic:           hasPrevious,
 				HasNextComic:               hasNext,
+				PreviousCoverPath:          prevCoverPath,
+				NextCoverPath:              nextCoverPath,
 				OnSkipPrevious:             func() { a.onSkipComic(false) },
 				OnSkipNext:                 func() { a.onSkipComic(true) },
 				OnToggleFullScreen:         a.toggleFullScreen,

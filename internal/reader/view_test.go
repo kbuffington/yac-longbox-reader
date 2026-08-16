@@ -300,6 +300,27 @@ func newTestViewWithNeighboringComics(win fyne.Window, worker *engineworker.Work
 	return v, pending
 }
 
+// newTestViewWithNeighborCovers is newTestView plus explicit control
+// over HasPreviousComic/HasNextComic and PreviousCoverPath/
+// NextCoverPath together, for tests exercising progressBar's neighbor-
+// cover-thumbnail show/hide behavior.
+func newTestViewWithNeighborCovers(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, prevCoverPath, nextCoverPath string) (*View, chan func()) {
+	pending := make(chan func(), 8)
+	opts := Options{
+		FirstPage:          firstPage,
+		OnBack:             func() {},
+		BackgroundBlack:    true,
+		PageMode:           PageDisplaySingle,
+		HasPreviousComic:   prevCoverPath != "",
+		HasNextComic:       nextCoverPath != "",
+		PreviousCoverPath:  prevCoverPath,
+		NextCoverPath:      nextCoverPath,
+		OnToggleFullScreen: testToggleFullScreen(win),
+	}
+	v := newView(win, worker, state, opts, func(fn func()) { pending <- fn })
+	return v, pending
+}
+
 // newTestViewWithRead is newTestView plus explicit control over the
 // Read constructor param, for tests exercising the "opened already
 // read" initial-bars-shown behavior.
@@ -1637,6 +1658,81 @@ func TestView_OpenedRead_MenusStartShown(t *testing.T) {
 	}
 	if !v.progressBar.Visible() {
 		t.Error("progressBar.Visible() = false immediately after newView for a read comic, want true")
+	}
+}
+
+// TestView_NeighborCovers_StartHiddenEvenWithNeighbors confirms
+// prevCover/nextCover start hidden right along with the rest of the
+// bars, even when there are real neighbors to show -- a cover that
+// showed immediately at construction (before hideBars' own deferred
+// Hide() catches up to it) used to flash visible for a frame every time
+// the Reader opened, since a cover overflowing above progressBar's own
+// short bounds stays onscreen while progressBar itself is merely
+// mid-slide rather than actually Hidden. See
+// neighborCover.SetBarsVisible's own doc comment.
+func TestView_NeighborCovers_StartHiddenEvenWithNeighbors(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithNeighborCovers(win, worker, engine, testPage(), "prev-path", "next-path")
+	win.SetContent(v.CanvasObject())
+
+	if v.progressBar.prevCover.Visible() {
+		t.Error("prevCover.Visible() = true immediately after newView, want false")
+	}
+	if v.progressBar.nextCover.Visible() {
+		t.Error("nextCover.Visible() = true immediately after newView, want false")
+	}
+}
+
+// TestView_ShowBars_ShowsNeighborCovers confirms showBars shows
+// prevCover/nextCover along with the rest of the bars, for neighbors
+// that actually exist.
+func TestView_ShowBars_ShowsNeighborCovers(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithNeighborCovers(win, worker, engine, testPage(), "prev-path", "next-path")
+	win.SetContent(v.CanvasObject())
+
+	v.showBars()
+
+	if !v.progressBar.prevCover.Visible() {
+		t.Error("prevCover.Visible() = false after showBars(), want true")
+	}
+	if !v.progressBar.nextCover.Visible() {
+		t.Error("nextCover.Visible() = false after showBars(), want true")
+	}
+}
+
+// TestView_HideBars_HidesNeighborCovers confirms hideBars hides
+// prevCover/nextCover again, immediately -- not deferred the way
+// topBar/progressBar's own Hide() is (see neighborCover.SetBarsVisible's
+// own doc comment for why that distinction matters).
+func TestView_HideBars_HidesNeighborCovers(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithNeighborCovers(win, worker, engine, testPage(), "prev-path", "next-path")
+	win.SetContent(v.CanvasObject())
+	v.showBars()
+
+	v.hideBars()
+
+	if v.progressBar.prevCover.Visible() {
+		t.Error("prevCover.Visible() = true after hideBars(), want false")
+	}
+	if v.progressBar.nextCover.Visible() {
+		t.Error("nextCover.Visible() = true after hideBars(), want false")
 	}
 }
 
