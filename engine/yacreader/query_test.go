@@ -86,6 +86,67 @@ func TestComicsInFolder(t *testing.T) {
 	}
 }
 
+// TestComicsInFolderSubtree_IncludesNestedDescendants nests a folder two
+// levels under root (root/Saga/Deluxe) to prove ComicsInFolderSubtree
+// descends further than one level, and that a sibling folder's comic
+// (NullFolder's) isn't swept in too.
+func TestComicsInFolderSubtree_IncludesNestedDescendants(t *testing.T) {
+	db := newTestDB(t)
+	defer db.Close()
+
+	if _, err := db.sql.Exec(`
+		INSERT INTO folder (id, parentId, name, path) VALUES (4, 2, 'Deluxe', '/Saga/Deluxe');
+		INSERT INTO comic_info (id, title, numPages, hash, currentPage, read, hasBeenOpened)
+			VALUES (3, 'Saga Deluxe 1', 50, 'hash-saga-deluxe-1', 1, 0, 1);
+		INSERT INTO comic (id, parentId, comicInfoId, fileName, path)
+			VALUES (3, 4, 3, 'Saga Deluxe 01.cbz', '/Saga/Deluxe/Saga Deluxe 01.cbz');
+	`); err != nil {
+		t.Fatalf("seed nested folder: %v", err)
+	}
+
+	comics, err := db.ComicsInFolderSubtree(2) // Saga
+	if err != nil {
+		t.Fatalf("ComicsInFolderSubtree(2) error = %v", err)
+	}
+
+	hashes := make(map[string]bool, len(comics))
+	for _, c := range comics {
+		hashes[c.Hash] = true
+	}
+	if len(comics) != 2 || !hashes["hash-saga-1"] || !hashes["hash-saga-deluxe-1"] {
+		t.Errorf("ComicsInFolderSubtree(2) hashes = %v, want exactly [hash-saga-1 hash-saga-deluxe-1]", hashes)
+	}
+	if hashes["hash-null-1"] {
+		t.Error("ComicsInFolderSubtree(2) included hash-null-1, from sibling folder NullFolder")
+	}
+}
+
+func TestComicsInFolderSubtree_Root_ReturnsEveryComic(t *testing.T) {
+	db := newTestDB(t)
+	defer db.Close()
+
+	comics, err := db.ComicsInFolderSubtree(1) // root
+	if err != nil {
+		t.Fatalf("ComicsInFolderSubtree(1) error = %v", err)
+	}
+	if len(comics) != 2 {
+		t.Fatalf("got %d comics, want 2 (hash-saga-1 and hash-null-1)", len(comics))
+	}
+}
+
+func TestComicsInFolderSubtree_Leaf_ReturnsOnlyItsOwn(t *testing.T) {
+	db := newTestDB(t)
+	defer db.Close()
+
+	comics, err := db.ComicsInFolderSubtree(3) // NullFolder, no children
+	if err != nil {
+		t.Fatalf("ComicsInFolderSubtree(3) error = %v", err)
+	}
+	if len(comics) != 1 || comics[0].Hash != "hash-null-1" {
+		t.Errorf("ComicsInFolderSubtree(3) = %+v, want just [hash-null-1]", comics)
+	}
+}
+
 func TestFindComicByPath(t *testing.T) {
 	db := newTestDB(t)
 	defer db.Close()

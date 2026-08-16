@@ -367,6 +367,82 @@ func TestSetSynced_ClearsPending(t *testing.T) {
 	}
 }
 
+// TestClearPending_ClearsExistingPendingRow is ClearPending's core
+// contract: a hash with a locally pending change stops being pending, so
+// a later AdoptIfNotPending-style caller re-syncs from a fresh value
+// instead of preserving the (now stale, since some bulk write elsewhere
+// already superseded it) local one.
+func TestClearPending_ClearsExistingPendingRow(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.SetRead("hash1", true); err != nil {
+		t.Fatalf("SetRead() error = %v", err)
+	}
+	pending, err := s.IsPending("hash1")
+	if err != nil || !pending {
+		t.Fatalf("IsPending() before ClearPending = %v, %v; want true, nil", pending, err)
+	}
+
+	if err := s.ClearPending([]string{"hash1"}); err != nil {
+		t.Fatalf("ClearPending() error = %v", err)
+	}
+
+	pending, err = s.IsPending("hash1")
+	if err != nil {
+		t.Fatalf("IsPending() error = %v", err)
+	}
+	if pending {
+		t.Error("IsPending() = true after ClearPending(), want false")
+	}
+}
+
+// TestClearPending_HashWithNoLocalRow_NoError confirms clearing a hash
+// with no local row at all is a harmless no-op, not an error -- the
+// common case, since most comics a folder-level bulk action touches
+// will have no local progress row to begin with.
+func TestClearPending_HashWithNoLocalRow_NoError(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.ClearPending([]string{"never-written"}); err != nil {
+		t.Errorf("ClearPending() error = %v, want nil", err)
+	}
+}
+
+func TestClearPending_EmptyInput_NoError(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.ClearPending(nil); err != nil {
+		t.Errorf("ClearPending(nil) error = %v, want nil", err)
+	}
+}
+
+// TestClearPending_ChunksLargeInput mirrors TestGetMany_ChunksLargeInput:
+// an input spanning more than one maxHashesPerQuery-sized batch must
+// still clear every hash, not just the first batch.
+func TestClearPending_ChunksLargeInput(t *testing.T) {
+	s := newTestStore(t)
+
+	const n = maxHashesPerQuery + 50
+	hashes := make([]string, n)
+	for i := 0; i < n; i++ {
+		hashes[i] = fmt.Sprintf("hash-%d", i)
+		if err := s.SetRead(hashes[i], true); err != nil {
+			t.Fatalf("SetRead(%q) error = %v", hashes[i], err)
+		}
+	}
+
+	if err := s.ClearPending(hashes); err != nil {
+		t.Fatalf("ClearPending() error = %v", err)
+	}
+
+	for _, h := range hashes {
+		pending, err := s.IsPending(h)
+		if err != nil {
+			t.Fatalf("IsPending(%q) error = %v", h, err)
+		}
+		if pending {
+			t.Fatalf("IsPending(%q) = true after ClearPending(), want false", h)
+		}
+	}
+}
+
 func TestIsPending_NoRecord(t *testing.T) {
 	s := newTestStore(t)
 	pending, err := s.IsPending("never-written-pending")

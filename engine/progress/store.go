@@ -242,6 +242,40 @@ func (s *Store) IsPending(hash string) (bool, error) {
 	return pending, nil
 }
 
+// ClearPending clears the pending flag for every hash in hashes that has
+// a local row, in batches of at most maxHashesPerQuery placeholders
+// (mirrors GetMany's own chunking). Hashes with no local row are simply
+// unaffected, not an error. Used after a bulk write elsewhere (e.g. a
+// "mark folder read" pass against library.ydb, which bypasses the
+// per-comic adopt-then-checkpoint dance entirely for speed) makes these
+// hashes' local rows, if any, stale: AdoptIfNotPending only re-syncs
+// from a fresh value when a hash isn't pending, so a leftover pending
+// row from an earlier interrupted session could otherwise silently
+// override the bulk write the next time that comic is opened.
+func (s *Store) ClearPending(hashes []string) error {
+	for start := 0; start < len(hashes); start += maxHashesPerQuery {
+		end := start + maxHashesPerQuery
+		if end > len(hashes) {
+			end = len(hashes)
+		}
+		batch := hashes[start:end]
+
+		placeholders := strings.Repeat("?,", len(batch))
+		placeholders = placeholders[:len(placeholders)-1]
+
+		args := make([]any, len(batch))
+		for i, h := range batch {
+			args[i] = h
+		}
+
+		query := fmt.Sprintf(`UPDATE progress SET pending = 0 WHERE hash IN (%s)`, placeholders)
+		if _, err := s.sql.Exec(query, args...); err != nil {
+			return fmt.Errorf("clear pending for %d hashes: %w", len(batch), err)
+		}
+	}
+	return nil
+}
+
 // SetSynced unconditionally writes currentPage/read for hash and clears
 // pending. Used both when comic.Session.Open adopts library.ydb's fresh
 // value (already in sync by definition) and after a checkpoint push to

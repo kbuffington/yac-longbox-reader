@@ -21,13 +21,19 @@ type fakeEngine struct {
 	comics             map[int64][]yacreader.Comic
 	comicCounts        map[int64]yacreader.ComicCounts
 	setReadCalls       []setReadCall
-	clearProgressCalls []string          // hashes, in call order
+	clearProgressCalls []string // hashes, in call order
+	setFolderReadCalls []setFolderReadCall
 	coverPaths         map[string]string // hash -> cover file path; missing/empty -> broken-image placeholder
 }
 
 type setReadCall struct {
 	hash string
 	read bool
+}
+
+type setFolderReadCall struct {
+	folderID int64
+	read     bool
 }
 
 func (f *fakeEngine) FolderTree() ([]yacreader.Folder, error)            { return f.folders, nil }
@@ -42,6 +48,24 @@ func (f *fakeEngine) SetRead(c yacreader.Comic, read bool) error {
 }
 func (f *fakeEngine) ClearProgress(c yacreader.Comic) error {
 	f.clearProgressCalls = append(f.clearProgressCalls, c.Hash)
+	return nil
+}
+
+// SetFolderRead records the call and, matching what a real recursive
+// mark actually does to that folder's own aggregate counts, updates
+// f.comicCounts[folderID] to fully read or fully unread -- not a real
+// recursive walk of f.comics (the recursion itself is already covered by
+// engine/yacreader and enginestate's own tests), just enough for a View
+// test to observe refreshComicsAndGrid's re-fetch reflecting the change.
+func (f *fakeEngine) SetFolderRead(folderID int64, read bool) error {
+	f.setFolderReadCalls = append(f.setFolderReadCalls, setFolderReadCall{folderID, read})
+	c := f.comicCounts[folderID]
+	if read {
+		c.Read = c.Total
+	} else {
+		c.Read = 0
+	}
+	f.comicCounts[folderID] = c
 	return nil
 }
 
@@ -514,6 +538,49 @@ func TestView_ContextMenuMarksRead(t *testing.T) {
 	}
 }
 
+// TestView_SetFolderRead_MarksReadAndRefreshesProgress confirms
+// setFolderRead calls through to Engine.SetFolderRead and, unlike
+// setRead/clearProgress (which hand-patch a single entry in v.comics),
+// re-fetches folder progress afterward rather than trying to locally
+// simulate a potentially large recursive change -- fakeEngine.SetFolderRead
+// updates its own comicCounts to simulate the folder becoming fully read,
+// so this also confirms that refetch actually lands in v.folderProgress.
+func TestView_SetFolderRead_MarksReadAndRefreshesProgress(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "Saga", Path: "/Saga"},
+		},
+		comics:      map[int64][]yacreader.Comic{1: {}},
+		comicCounts: map[int64]yacreader.ComicCounts{2: {Total: 10, Read: 3}},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	if len(v.cachedItems) != 1 || v.cachedItems[0].folder == nil {
+		t.Fatalf("cachedItems = %+v, want one folder", v.cachedItems)
+	}
+	folder := v.cachedItems[0].folder
+
+	v.setFolderRead(folder, true)
+	drainUntil(t, pending, func() bool {
+		p := v.folderProgress[2]
+		return p.total > 0 && p.complete == p.total
+	})
+
+	if len(engine.setFolderReadCalls) != 1 || engine.setFolderReadCalls[0] != (setFolderReadCall{folderID: 2, read: true}) {
+		t.Errorf("setFolderReadCalls = %+v, want one {2 true}", engine.setFolderReadCalls)
+	}
+}
+
 // TestView_SetRead_MarkAsRead_UpdatesLocalCurrentPageToLastPage
 // reproduces a real reported bug: marking a comic read from the grid,
 // then tapping that same tile again without first navigating to another
@@ -608,6 +675,74 @@ func TestComicMenuItems_MarkUnreadItem_InvokesOnClearProgress(t *testing.T) {
 
 	if !called {
 		t.Error("onClearProgress was not invoked")
+	}
+}
+
+func TestFolderMenuItems_NoProgress_OnlyMarkAsRead(t *testing.T) {
+	p := folderProgress{complete: 0, total: 10}
+	items := folderMenuItems(p, func() {}, func() {})
+
+	if len(items) != 1 || items[0].Label != folderMenuLabelMarkRead {
+		t.Errorf("items = %+v, want exactly one %q item", items, folderMenuLabelMarkRead)
+	}
+}
+
+func TestFolderMenuItems_PartialProgress_BothItems(t *testing.T) {
+	p := folderProgress{complete: 3, total: 10}
+	items := folderMenuItems(p, func() {}, func() {})
+
+	if len(items) != 2 {
+		t.Fatalf("len(items) = %d, want 2", len(items))
+	}
+	if items[0].Label != folderMenuLabelMarkRead {
+		t.Errorf("items[0].Label = %q, want %q", items[0].Label, folderMenuLabelMarkRead)
+	}
+	if items[1].Label != folderMenuLabelMarkUnread {
+		t.Errorf("items[1].Label = %q, want %q", items[1].Label, folderMenuLabelMarkUnread)
+	}
+}
+
+func TestFolderMenuItems_FullyRead_OnlyMarkAsUnread(t *testing.T) {
+	p := folderProgress{complete: 10, total: 10}
+	items := folderMenuItems(p, func() {}, func() {})
+
+	if len(items) != 1 || items[0].Label != folderMenuLabelMarkUnread {
+		t.Errorf("items = %+v, want exactly one %q item", items, folderMenuLabelMarkUnread)
+	}
+}
+
+func TestFolderMenuItems_Empty_OnlyMarkAsRead(t *testing.T) {
+	// An empty folder (nothing in its subtree) is treated the same as a
+	// never-opened comic: nothing to clear, so only "mark as read" makes
+	// sense (a harmless no-op, but matches comicMenuItems' own shape for
+	// the equivalent unread/never-opened case).
+	p := folderProgress{}
+	items := folderMenuItems(p, func() {}, func() {})
+
+	if len(items) != 1 || items[0].Label != folderMenuLabelMarkRead {
+		t.Errorf("items = %+v, want exactly one %q item", items, folderMenuLabelMarkRead)
+	}
+}
+
+func TestFolderMenuItems_MarkReadItem_InvokesOnMarkRead(t *testing.T) {
+	var called bool
+	items := folderMenuItems(folderProgress{complete: 0, total: 10}, func() { called = true }, func() {})
+
+	items[0].Action()
+
+	if !called {
+		t.Error("onMarkRead was not invoked")
+	}
+}
+
+func TestFolderMenuItems_MarkUnreadItem_InvokesOnMarkUnread(t *testing.T) {
+	var called bool
+	items := folderMenuItems(folderProgress{complete: 10, total: 10}, func() {}, func() { called = true })
+
+	items[0].Action()
+
+	if !called {
+		t.Error("onMarkUnread was not invoked")
 	}
 }
 

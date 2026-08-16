@@ -210,3 +210,40 @@ func (w *Writer) ResetProgress(hash string) error {
 	}
 	return nil
 }
+
+// MarkFolderRead marks every comic inside folderPath's subtree (the
+// folder itself and every descendant folder, recursively, matched via a
+// path-prefix subquery -- see subtreePathPrefix) read or unread, in one
+// statement instead of one round trip per comic: a folder of even a few
+// hundred comics marked one at a time, each its own transaction, was
+// taking on the order of seconds and made the UI stall for the
+// duration. read=true sets currentPage to each comic's own last page
+// (falling back to 1 for a comic with no numPages recorded) and
+// hasBeenOpened=1, the bulk equivalent of WriteProgress; read=false
+// resets currentPage/hasBeenOpened back to their defaults, the bulk
+// equivalent of ResetProgress. A no-op, not an error, if the subtree has
+// no comics.
+func (w *Writer) MarkFolderRead(folderPath string, read bool) error {
+	where := `id IN (
+		SELECT c.comicInfoId FROM comic c
+		JOIN folder f ON c.parentId = f.id
+		WHERE f.path = ? OR f.path LIKE ?)`
+	var query string
+	if read {
+		query = `
+			UPDATE comic_info
+			SET currentPage = CASE WHEN numPages IS NOT NULL AND numPages > 0 THEN numPages ELSE 1 END,
+			    read = 1, hasBeenOpened = 1, lastTimeOpened = ?
+			WHERE ` + where
+	} else {
+		query = `
+			UPDATE comic_info
+			SET currentPage = 1, read = 0, hasBeenOpened = 0, lastTimeOpened = ?
+			WHERE ` + where
+	}
+	_, err := w.sql.Exec(query, time.Now().Unix(), folderPath, subtreePathPrefix(folderPath))
+	if err != nil {
+		return wrapQueryErr(fmt.Sprintf("mark folder %q read=%v", folderPath, read), err)
+	}
+	return nil
+}

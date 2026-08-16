@@ -2,6 +2,7 @@ package enginestate
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -254,6 +255,155 @@ func TestClearProgress_ResetsReadAndCurrentPage(t *testing.T) {
 	}
 	if updated[0].HasBeenOpened {
 		t.Error("comic still shows HasBeenOpened in library.ydb after ClearProgress(), want false")
+	}
+}
+
+// seedNestedComic adds a folder nested under parentFolderID, containing
+// one comic, directly via SQL against dir's library.ydb -- Writer can't
+// insert new folder/comic rows (see its own doc comment: it only ever
+// touches four comic_info columns), so tests needing more library
+// structure than newTestLibrary's single Saga folder seed it themselves,
+// the same way newTestLibrary itself does.
+func seedNestedComic(t *testing.T, dir string, folderID, parentFolderID int64, folderPath string, comicInfoID int64, hash string, numPages int) {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(dir, "library.ydb"))
+	if err != nil {
+		t.Fatalf("sql.Open() error = %v", err)
+	}
+	defer db.Close()
+	// Literal values, not placeholders: modernc.org/sqlite's Exec binds
+	// args to a single prepared statement, so a multi-statement batch
+	// like this one (same pattern newTestLibrary/newTestDB already use
+	// elsewhere in this codebase) can't take args at all.
+	seed := fmt.Sprintf(`
+		INSERT INTO folder (id, parentId, name, path) VALUES (%d, %d, 'Deluxe', %q);
+		INSERT INTO comic_info (id, title, numPages, hash, currentPage, read) VALUES (%d, 'Nested', %d, %q, 1, 0);
+		INSERT INTO comic (id, parentId, comicInfoId, fileName, path) VALUES (%d, %d, %d, 'Nested 01.cbz', NULL);
+	`, folderID, parentFolderID, folderPath, comicInfoID, numPages, hash, comicInfoID, folderID, comicInfoID)
+	if _, err := db.Exec(seed); err != nil {
+		t.Fatalf("seed nested comic: %v", err)
+	}
+}
+
+// TestSetFolderRead_MarksReadRecursively confirms marking a folder read
+// reaches a comic nested two levels down (Saga/Deluxe), not just Saga's
+// own direct comic -- same last-page-advancing behavior as SetRead,
+// applied to every comic in the subtree.
+func TestSetFolderRead_MarksReadRecursively(t *testing.T) {
+	dir := newTestLibrary(t)
+	seedNestedComic(t, dir, 3, 2, "/Saga/Deluxe", 2, "deluxe-01-hash", 10)
+
+	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	if err := s.SetFolderRead(2, true); err != nil { // Saga
+		t.Fatalf("SetFolderRead() error = %v", err)
+	}
+
+	verifyDB, err := yacreader.Open(filepath.Join(dir, "library.ydb"))
+	if err != nil {
+		t.Fatalf("yacreader.Open() (verify) error = %v", err)
+	}
+	defer verifyDB.Close()
+
+	saga, err := verifyDB.ComicsInFolder(2)
+	if err != nil || len(saga) != 1 {
+		t.Fatalf("verify ComicsInFolder(2) = %+v, %v", saga, err)
+	}
+	if !saga[0].Read || saga[0].CurrentPage != saga[0].NumPages-1 {
+		t.Errorf("Saga 01 = %+v, want Read=true CurrentPage=%d", saga[0], saga[0].NumPages-1)
+	}
+
+	nested, err := verifyDB.ComicsInFolder(3)
+	if err != nil || len(nested) != 1 {
+		t.Fatalf("verify ComicsInFolder(3) = %+v, %v", nested, err)
+	}
+	if !nested[0].Read || nested[0].CurrentPage != 9 {
+		t.Errorf("nested comic = %+v, want Read=true CurrentPage=9 (NumPages-1)", nested[0])
+	}
+}
+
+// TestSetFolderRead_Unread_ClearsProgressRecursively mirrors ClearProgress
+// (not just SetRead(false)): marking a folder unread must reset every
+// descendant comic's current page and HasBeenOpened too, not just its
+// read flag -- same "read status and progress" wording the todo item
+// used for marking read.
+func TestSetFolderRead_Unread_ClearsProgressRecursively(t *testing.T) {
+	dir := newTestLibrary(t)
+	seedNestedComic(t, dir, 3, 2, "/Saga/Deluxe", 2, "deluxe-01-hash", 10)
+
+	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	if err := s.SetFolderRead(2, true); err != nil {
+		t.Fatalf("SetFolderRead(true) error = %v", err)
+	}
+	if err := s.SetFolderRead(2, false); err != nil {
+		t.Fatalf("SetFolderRead(false) error = %v", err)
+	}
+
+	verifyDB, err := yacreader.Open(filepath.Join(dir, "library.ydb"))
+	if err != nil {
+		t.Fatalf("yacreader.Open() (verify) error = %v", err)
+	}
+	defer verifyDB.Close()
+
+	for _, folderID := range []int64{2, 3} {
+		comics, err := verifyDB.ComicsInFolder(folderID)
+		if err != nil || len(comics) != 1 {
+			t.Fatalf("verify ComicsInFolder(%d) = %+v, %v", folderID, comics, err)
+		}
+		c := comics[0]
+		if c.Read || c.CurrentPage != 0 || c.HasBeenOpened {
+			t.Errorf("folder %d comic = %+v, want Read=false CurrentPage=0 HasBeenOpened=false", folderID, c)
+		}
+	}
+}
+
+// TestSetFolderRead_ClearsStaleLocalPendingRow is the regression test
+// for exactly the bug class SetFolderRead's ClearPending call exists to
+// prevent: SetFolderRead now writes straight to library.ydb in bulk,
+// bypassing the per-comic adopt-then-checkpoint dance that would
+// otherwise keep the local progress store in sync. If a comic already
+// had a locally pending row (e.g. left over from an earlier interrupted
+// reading session) when a folder containing it gets bulk-marked, that
+// stale row must not survive -- otherwise the next AdoptIfNotPending
+// call (e.g. reopening the comic) would skip re-syncing from
+// library.ydb's fresh value and silently resurrect the stale one.
+func TestSetFolderRead_ClearsStaleLocalPendingRow(t *testing.T) {
+	dir := newTestLibrary(t)
+	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	// Simulate a stale, never-checkpointed local change for Saga 01
+	// (hash "saga-01-hash", per newTestLibrary) from some earlier session.
+	if err := s.progress.SetCurrentPage("saga-01-hash", 20); err != nil {
+		t.Fatalf("SetCurrentPage() error = %v", err)
+	}
+	pending, err := s.progress.IsPending("saga-01-hash")
+	if err != nil || !pending {
+		t.Fatalf("IsPending() before SetFolderRead = %v, %v; want true, nil", pending, err)
+	}
+
+	if err := s.SetFolderRead(2, true); err != nil { // Saga
+		t.Fatalf("SetFolderRead() error = %v", err)
+	}
+
+	pending, err = s.progress.IsPending("saga-01-hash")
+	if err != nil {
+		t.Fatalf("IsPending() error = %v", err)
+	}
+	if pending {
+		t.Error("IsPending() = true after SetFolderRead(), want false -- the stale local row must be cleared")
 	}
 }
 

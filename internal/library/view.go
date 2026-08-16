@@ -55,6 +55,7 @@ type Engine interface {
 	CoverPath(hash string) string
 	SetRead(c yacreader.Comic, read bool) error
 	ClearProgress(c yacreader.Comic) error
+	SetFolderRead(folderID int64, read bool) error
 }
 
 type gridItem struct {
@@ -684,7 +685,7 @@ func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
 		p := v.folderProgress[folder.ID]
 		t.setProgress(p.fraction(), p.visible())
 		t.onTapped = func() { v.activateItem(id) }
-		t.onTappedSecondary = nil
+		t.onTappedSecondary = func(e *fyne.PointEvent) { v.showFolderMenu(folder, e) }
 	} else {
 		c := *item.comic
 		if t.coverHash != c.Hash {
@@ -1107,6 +1108,40 @@ func (v *View) showComicMenu(c yacreader.Comic, e *fyne.PointEvent) {
 	widget.NewPopUpMenu(menu, v.win.Canvas()).ShowAtPosition(e.AbsolutePosition)
 }
 
+// folderMenuLabelMarkRead/folderMenuLabelMarkUnread are the folder tile
+// context menu's two possible actions' labels -- see folderMenuItems.
+const (
+	folderMenuLabelMarkRead   = "Mark folder as read"
+	folderMenuLabelMarkUnread = "Mark folder as unread"
+)
+
+// folderMenuItems mirrors comicMenuItems, gated by p (the folder's own
+// recursive progress) rather than a single comic's Read/HasBeenOpened:
+// "Mark folder as read" while it isn't already 100% complete, "Mark
+// folder as unread" once it has any progress at all.
+func folderMenuItems(p folderProgress, onMarkRead, onMarkUnread func()) []*fyne.MenuItem {
+	var items []*fyne.MenuItem
+	if !(p.total > 0 && p.complete == p.total) {
+		items = append(items, fyne.NewMenuItem(folderMenuLabelMarkRead, onMarkRead))
+	}
+	if p.complete > 0 {
+		items = append(items, fyne.NewMenuItem(folderMenuLabelMarkUnread, onMarkUnread))
+	}
+	return items
+}
+
+// showFolderMenu shows folder's tile context menu, if it has any items
+// to offer (folderMenuItems) -- a no-op otherwise, same as showComicMenu.
+func (v *View) showFolderMenu(folder *Node, e *fyne.PointEvent) {
+	p := v.folderProgress[folder.ID]
+	items := folderMenuItems(p, func() { v.setFolderRead(folder, true) }, func() { v.setFolderRead(folder, false) })
+	if len(items) == 0 {
+		return
+	}
+	menu := fyne.NewMenu("", items...)
+	widget.NewPopUpMenu(menu, v.win.Canvas()).ShowAtPosition(e.AbsolutePosition)
+}
+
 // setRead's local-cache update mirrors State.SetRead's own persisted
 // effect exactly (see its doc comment): marking read also advances
 // CurrentPage to the last page, and either direction sets
@@ -1164,6 +1199,28 @@ func (v *View) clearProgress(c yacreader.Comic) {
 				}
 			}
 			v.refreshGrid()
+		})
+	})
+}
+
+// setFolderRead marks every comic in folder's subtree read or unread.
+// Unlike setRead/clearProgress, this can touch comics well beyond
+// v.comics (the currently displayed folder's own direct comics) --
+// folder is a sibling in that same listing, not the folder being
+// browsed -- so rather than hand-patching a local cache for a
+// potentially large, recursively-affected set, this just re-fetches
+// everything refreshComicsAndGrid already would (comics and folder
+// progress alike).
+func (v *View) setFolderRead(folder *Node, read bool) {
+	v.worker.Submit(func() (any, error) {
+		return nil, v.state.SetFolderRead(folder.ID, read)
+	}, func(_ any, err error) {
+		v.dispatch(func() {
+			if err != nil {
+				dialog.ShowError(err, v.win)
+				return
+			}
+			v.refreshComicsAndGrid(func() {})
 		})
 	})
 }

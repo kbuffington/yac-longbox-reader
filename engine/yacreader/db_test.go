@@ -403,6 +403,176 @@ func TestResetProgress_HashNotFound(t *testing.T) {
 	}
 }
 
+// seedFolderSubtree builds root(1, "/") -> Saga(2, "/Saga") -> Deluxe(3,
+// "/Saga/Deluxe"), each of the latter two holding one comic, plus a
+// sibling folder Manga(4, "/Manga") with its own comic -- enough
+// structure to prove MarkFolderRead reaches nested descendants but
+// leaves unrelated siblings alone.
+func seedFolderSubtree(t *testing.T, path string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("sql.Open() (seed) error = %v", err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`
+		INSERT INTO folder (id, parentId, name, path) VALUES (1, 1, 'root', '/');
+		INSERT INTO folder (id, parentId, name, path) VALUES (2, 1, 'Saga', '/Saga');
+		INSERT INTO folder (id, parentId, name, path) VALUES (3, 2, 'Deluxe', '/Saga/Deluxe');
+		INSERT INTO folder (id, parentId, name, path) VALUES (4, 1, 'Manga', '/Manga');
+		INSERT INTO comic_info (id, title, numPages, hash, currentPage, read, hasBeenOpened) VALUES (1, 'Saga 01', 44, 'saga-hash', 1, 0, 0);
+		INSERT INTO comic (id, parentId, comicInfoId, fileName, path) VALUES (1, 2, 1, 'Saga 01.cbz', NULL);
+		INSERT INTO comic_info (id, title, numPages, hash, currentPage, read, hasBeenOpened) VALUES (2, 'Deluxe 01', 10, 'deluxe-hash', 1, 0, 0);
+		INSERT INTO comic (id, parentId, comicInfoId, fileName, path) VALUES (2, 3, 2, 'Deluxe 01.cbz', NULL);
+		INSERT INTO comic_info (id, title, numPages, hash, currentPage, read, hasBeenOpened) VALUES (3, 'Manga 01', 20, 'manga-hash', 1, 0, 0);
+		INSERT INTO comic (id, parentId, comicInfoId, fileName, path) VALUES (3, 4, 3, 'Manga 01.cbz', NULL);
+	`); err != nil {
+		t.Fatalf("seed folder subtree: %v", err)
+	}
+}
+
+// comicInfoRow reads back the four Writer-owned columns for hash, for
+// tests to assert against.
+func comicInfoRow(t *testing.T, path, hash string) (currentPage int, read, hasBeenOpened bool) {
+	t.Helper()
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open() (verify) error = %v", err)
+	}
+	defer db.Close()
+	if err := db.sql.QueryRow(
+		`SELECT currentPage, read, hasBeenOpened FROM comic_info WHERE hash = ?`, hash,
+	).Scan(&currentPage, &read, &hasBeenOpened); err != nil {
+		t.Fatalf("query comic_info for %q: %v", hash, err)
+	}
+	return currentPage, read, hasBeenOpened
+}
+
+func TestMarkFolderRead_MarksReadRecursively(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "library.ydb")
+	setupLibraryFile(t, path)
+	seedFolderSubtree(t, path)
+
+	w, err := OpenWriter(path)
+	if err != nil {
+		t.Fatalf("OpenWriter() error = %v", err)
+	}
+	defer w.Close()
+
+	if err := w.MarkFolderRead("/Saga", true); err != nil {
+		t.Fatalf("MarkFolderRead() error = %v", err)
+	}
+
+	if page, read, opened := comicInfoRow(t, path, "saga-hash"); page != 44 || !read || !opened {
+		t.Errorf("Saga comic = (page=%d read=%v opened=%v), want (44 true true)", page, read, opened)
+	}
+	if page, read, opened := comicInfoRow(t, path, "deluxe-hash"); page != 10 || !read || !opened {
+		t.Errorf("nested Deluxe comic = (page=%d read=%v opened=%v), want (10 true true)", page, read, opened)
+	}
+	if page, read, opened := comicInfoRow(t, path, "manga-hash"); page != 1 || read || opened {
+		t.Errorf("sibling Manga comic = (page=%d read=%v opened=%v), want (1 false false) -- unaffected", page, read, opened)
+	}
+}
+
+func TestMarkFolderRead_Unread_ResetsAllFourColumns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "library.ydb")
+	setupLibraryFile(t, path)
+	seedFolderSubtree(t, path)
+
+	w, err := OpenWriter(path)
+	if err != nil {
+		t.Fatalf("OpenWriter() error = %v", err)
+	}
+	defer w.Close()
+
+	if err := w.MarkFolderRead("/Saga", true); err != nil {
+		t.Fatalf("MarkFolderRead(true) error = %v", err)
+	}
+	if err := w.MarkFolderRead("/Saga", false); err != nil {
+		t.Fatalf("MarkFolderRead(false) error = %v", err)
+	}
+
+	for _, hash := range []string{"saga-hash", "deluxe-hash"} {
+		if page, read, opened := comicInfoRow(t, path, hash); page != 1 || read || opened {
+			t.Errorf("%s = (page=%d read=%v opened=%v), want (1 false false)", hash, page, read, opened)
+		}
+	}
+}
+
+// TestMarkFolderRead_Root_ReachesEveryComic confirms root's path ("/")
+// normalizes correctly (see subtreePathPrefix) rather than producing a
+// "//​%" pattern that would match nothing.
+func TestMarkFolderRead_Root_ReachesEveryComic(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "library.ydb")
+	setupLibraryFile(t, path)
+	seedFolderSubtree(t, path)
+
+	w, err := OpenWriter(path)
+	if err != nil {
+		t.Fatalf("OpenWriter() error = %v", err)
+	}
+	defer w.Close()
+
+	if err := w.MarkFolderRead("/", true); err != nil {
+		t.Fatalf("MarkFolderRead() error = %v", err)
+	}
+
+	for _, hash := range []string{"saga-hash", "deluxe-hash", "manga-hash"} {
+		if _, read, _ := comicInfoRow(t, path, hash); !read {
+			t.Errorf("%s not marked read after MarkFolderRead(\"/\", true)", hash)
+		}
+	}
+}
+
+func TestMarkFolderRead_NumPagesZero_FallsBackToPageOne(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "library.ydb")
+	setupLibraryFile(t, path)
+	seedDB, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("sql.Open() (seed) error = %v", err)
+	}
+	if _, err := seedDB.Exec(`
+		INSERT INTO folder (id, parentId, name, path) VALUES (1, 1, 'root', '/');
+		INSERT INTO comic_info (id, title, numPages, hash, currentPage, read) VALUES (1, 'No Pages', 0, 'no-pages-hash', 1, 0);
+		INSERT INTO comic (id, parentId, comicInfoId, fileName, path) VALUES (1, 1, 1, 'no-pages.cbz', NULL);
+	`); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if err := seedDB.Close(); err != nil {
+		t.Fatalf("close seed db: %v", err)
+	}
+
+	w, err := OpenWriter(path)
+	if err != nil {
+		t.Fatalf("OpenWriter() error = %v", err)
+	}
+	defer w.Close()
+
+	if err := w.MarkFolderRead("/", true); err != nil {
+		t.Fatalf("MarkFolderRead() error = %v", err)
+	}
+
+	if page, read, _ := comicInfoRow(t, path, "no-pages-hash"); page != 1 || !read {
+		t.Errorf("comic = (page=%d read=%v), want (1 true) -- numPages=0 falls back to page 1, not 0", page, read)
+	}
+}
+
+func TestMarkFolderRead_NoMatchingComics_NoError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "library.ydb")
+	setupLibraryFile(t, path)
+	seedFolderSubtree(t, path)
+
+	w, err := OpenWriter(path)
+	if err != nil {
+		t.Fatalf("OpenWriter() error = %v", err)
+	}
+	defer w.Close()
+
+	if err := w.MarkFolderRead("/Nonexistent", true); err != nil {
+		t.Errorf("MarkFolderRead() error = %v, want nil for a path matching no comics", err)
+	}
+}
+
 func TestWriteProgress_HashNotFound(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "library.ydb")
 	setupLibraryFile(t, path)

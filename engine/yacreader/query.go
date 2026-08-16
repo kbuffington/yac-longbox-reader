@@ -84,19 +84,15 @@ func (db *DB) FolderTree() ([]Folder, error) {
 	return folders, nil
 }
 
-// ComicsInFolder returns every comic directly inside the given folder.
-func (db *DB) ComicsInFolder(folderID int64) ([]Comic, error) {
-	rows, err := db.sql.Query(`
-		SELECT c.id, c.parentId, c.fileName, c.path, ci.hash, ci.title,
-		       ci.numPages, ci.currentPage, ci.read, ci.hasBeenOpened
-		FROM comic c
-		JOIN comic_info ci ON c.comicInfoId = ci.id
-		WHERE c.parentId = ?`, folderID)
-	if err != nil {
-		return nil, wrapQueryErr("query comics", err)
-	}
-	defer rows.Close()
+const comicSelectColumns = `c.id, c.parentId, c.fileName, c.path, ci.hash, ci.title,
+	       ci.numPages, ci.currentPage, ci.read, ci.hasBeenOpened`
 
+// scanComics reads every row of a query selecting comicSelectColumns
+// (in that order) into Comics, tolerating NULLs in every comic_info
+// column (see TestComicsInFolderWithNulls) -- shared by ComicsInFolder
+// and ComicsInFolderSubtree so the two queries' only difference is their
+// WHERE clause.
+func scanComics(rows *sql.Rows) ([]Comic, error) {
 	var comics []Comic
 	for rows.Next() {
 		var c Comic
@@ -136,6 +132,57 @@ func (db *DB) ComicsInFolder(folderID int64) ([]Comic, error) {
 		return nil, wrapQueryErr("query comics", err)
 	}
 	return comics, nil
+}
+
+// ComicsInFolder returns every comic directly inside the given folder.
+func (db *DB) ComicsInFolder(folderID int64) ([]Comic, error) {
+	rows, err := db.sql.Query(`
+		SELECT `+comicSelectColumns+`
+		FROM comic c
+		JOIN comic_info ci ON c.comicInfoId = ci.id
+		WHERE c.parentId = ?`, folderID)
+	if err != nil {
+		return nil, wrapQueryErr("query comics", err)
+	}
+	defer rows.Close()
+	return scanComics(rows)
+}
+
+// subtreePathPrefix returns the LIKE pattern matching every folder path
+// nested under path -- pair with "f.path = ? OR f.path LIKE ?" so path's
+// own direct children are covered too, not just deeper descendants.
+// Root's path ("/") is normalized to an empty prefix first so the
+// pattern comes out "/%", not the doubled-slash "//%".
+func subtreePathPrefix(path string) string {
+	prefix := path
+	if prefix == "/" {
+		prefix = ""
+	}
+	return prefix + "/%"
+}
+
+// ComicsInFolderSubtree returns every comic inside folderID or any of
+// its descendant folders, recursively -- one query using the folder's
+// own path as a prefix match against every other folder's path, rather
+// than walking the folder tree and querying each folder individually
+// (which the caller doing a recursive "mark folder read" bulk action
+// otherwise wants to avoid at 10k+-comic scale).
+func (db *DB) ComicsInFolderSubtree(folderID int64) ([]Comic, error) {
+	path, err := db.FolderPath(folderID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.sql.Query(`
+		SELECT `+comicSelectColumns+`
+		FROM comic c
+		JOIN comic_info ci ON c.comicInfoId = ci.id
+		JOIN folder f ON c.parentId = f.id
+		WHERE f.path = ? OR f.path LIKE ?`, path, subtreePathPrefix(path))
+	if err != nil {
+		return nil, wrapQueryErr("query comics in subtree", err)
+	}
+	defer rows.Close()
+	return scanComics(rows)
 }
 
 // ComicCounts is a folder's direct (non-recursive) comic total and how

@@ -135,6 +135,37 @@ func (s *State) ClearProgress(c yacreader.Comic) error {
 	return comic.CheckpointReset(s.progress, s.writer, c.Hash)
 }
 
+// SetFolderRead marks every comic inside folderID or any of its
+// descendant folders read or unread, in one bulk statement
+// (Writer.MarkFolderRead) rather than looping SetRead/ClearProgress
+// (which each cost a separate round trip -- fine for a single grid
+// click, but a folder of even a few hundred comics marked that way took
+// several seconds and stalled the UI for the duration). Any of those
+// comics' local progress rows are then invalidated too
+// (progress.Store.ClearPending): the bulk write already made library.ydb
+// authoritative for them, so a leftover locally-pending row from an
+// earlier interrupted session must not later override it (see
+// AdoptIfNotPending, and ClearPending's own doc comment).
+func (s *State) SetFolderRead(folderID int64, read bool) error {
+	path, err := s.db.FolderPath(folderID)
+	if err != nil {
+		return err
+	}
+	if err := s.writer.MarkFolderRead(path, read); err != nil {
+		return err
+	}
+
+	comics, err := s.db.ComicsInFolderSubtree(folderID)
+	if err != nil {
+		return err
+	}
+	hashes := make([]string, len(comics))
+	for i, c := range comics {
+		hashes[i] = c.Hash
+	}
+	return s.progress.ClearPending(hashes)
+}
+
 // OpenComic opens c's archive for reading and returns its current page's
 // decoded pixels. The absolute path is built from c.FolderID's real
 // on-disk folder path (via yacreader.DB.FolderPath, not c.Path -- see its
