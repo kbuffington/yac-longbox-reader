@@ -373,9 +373,10 @@ func (t *tile) setFolderStack(show bool) {
 
 // setProgress shows or updates the thin read-progress strip along the
 // tile's cover bottom edge, plus the darkening imageShade gradient right
-// above it: both hidden entirely when visible is false (an empty folder,
-// or a comic that's never been opened), otherwise a red fill over a
-// light-grey track, the fill's width proportional to read progress.
+// above it: both hidden entirely when visible is false (a folder with
+// nothing complete yet, or a comic that's never been opened), otherwise
+// a red fill over a light-grey track, the fill's width proportional to
+// read progress.
 func (t *tile) setProgress(fraction float64, visible bool) {
 	if visible {
 		if fraction < 0 {

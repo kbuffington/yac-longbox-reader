@@ -19,9 +19,10 @@ func (p folderProgress) fraction() float64 {
 }
 
 // visible mirrors progressFraction's HasBeenOpened check for comics: a
-// folder with nothing inside has no progress worth showing a bar for.
+// folder with nothing inside, or nothing yet complete, has no progress
+// worth showing a bar for.
 func (p folderProgress) visible() bool {
-	return p.total > 0
+	return p.complete > 0
 }
 
 // computeFolderProgress walks root's subtree once, returning every

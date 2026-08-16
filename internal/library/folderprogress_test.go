@@ -34,6 +34,9 @@ func TestComputeFolderProgress_FolderB_ChildFolderNotFullyRead(t *testing.T) {
 	if frac := got[1].fraction(); frac != 0 {
 		t.Errorf("Folder B fraction = %v, want 0", frac)
 	}
+	if got[1].visible() {
+		t.Error("Folder B visible() = true, want false: a 0% folder shouldn't show a bar at all")
+	}
 }
 
 func TestComputeFolderProgress_FolderC_MixedFoldersAndIssues(t *testing.T) {

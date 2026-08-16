@@ -885,7 +885,8 @@ func TestView_UpdateItem_SetsProgressBar(t *testing.T) {
 // the todo item's own worked examples end-to-end through updateItem
 // (Engine.FolderComicCounts -> View.refreshComicsAndGrid ->
 // computeFolderProgress -> tile.setProgress), not just
-// computeFolderProgress in isolation (see folderprogress_test.go).
+// computeFolderProgress in isolation (see folderprogress_test.go). B
+// sits at 0% and so is hidden entirely, same as an unopened comic.
 func TestView_UpdateItem_SetsFolderProgressBar(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{
@@ -919,22 +920,24 @@ func TestView_UpdateItem_SetsFolderProgressBar(t *testing.T) {
 	drainOne(t, pending)
 	drainOne(t, pending)
 
-	want := map[string]float64{"A": 0.5, "B": 0, "C": 0.75}
+	wantVisible := map[string]bool{"A": true, "B": false, "C": true}
+	wantFrac := map[string]float64{"A": 0.5, "C": 0.75}
 	for i, item := range v.cachedItems {
 		if item.folder == nil {
 			continue
 		}
 		tl := v.createItem().(*tile)
 		v.updateItem(widget.GridWrapItemID(i), tl)
-		wantFrac, ok := want[item.folder.Name]
+		name := item.folder.Name
+		want, ok := wantVisible[name]
 		if !ok {
 			continue
 		}
-		if tl.progressTrack.Hidden {
-			t.Errorf("folder %s: progress bar hidden, want visible", item.folder.Name)
+		if visible := !tl.progressTrack.Hidden; visible != want {
+			t.Errorf("folder %s: progress bar visible = %v, want %v", name, visible, want)
 		}
-		if tl.progressFraction != wantFrac {
-			t.Errorf("folder %s: progressFraction = %v, want %v", item.folder.Name, tl.progressFraction, wantFrac)
+		if want && tl.progressFraction != wantFrac[name] {
+			t.Errorf("folder %s: progressFraction = %v, want %v", name, tl.progressFraction, wantFrac[name])
 		}
 	}
 }
