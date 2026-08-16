@@ -25,7 +25,7 @@ import (
 type Dialog struct {
 	win              fyne.Window
 	pickLibrary      func(win fyne.Window, startDir string, onChosen func(dir string), onCancelled func())
-	onSave           func(libraries []config.LibraryConfig, activeDir string, hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool)
+	onSave           func(libraries []config.LibraryConfig, activeDir string, hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool, selectNextUnreadInFolder bool)
 	onCancel         func()
 	onRemoveBookmark func(config.Bookmark)
 
@@ -33,6 +33,7 @@ type Dialog struct {
 	addLibBtn             *widget.Button
 	hideDuplicateCheck    *widget.Check
 	hideExtensionsCheck   *widget.Check
+	selectNextUnreadCheck *widget.Check
 	blackBackgroundToggle *toggleSwitch
 	editBookmarksBtn      *widget.Button
 	saveBtn               *widget.Button
@@ -64,12 +65,13 @@ type Options struct {
 	// Save starts disabled.
 	Libraries []config.LibraryConfig
 	ActiveDir string
-	// HideDuplicateSeriesNames/HideFileExtensions/BlackBackground are
-	// those settings' current values, seeding their respective controls'
-	// initial state.
+	// HideDuplicateSeriesNames/HideFileExtensions/BlackBackground/
+	// SelectNextUnreadInFolder are those settings' current values,
+	// seeding their respective controls' initial state.
 	HideDuplicateSeriesNames bool
 	HideFileExtensions       bool
 	BlackBackground          bool
+	SelectNextUnreadInFolder bool
 	// Bookmarks feeds the Edit Bookmarks dialog (see openBookmarks) --
 	// every configured bookmark, across every library.
 	Bookmarks []config.Bookmark
@@ -81,11 +83,11 @@ type Options struct {
 	// selected for viewing.
 	PickLibrary func(win fyne.Window, startDir string, onChosen func(dir string), onCancelled func())
 	// OnSave is called with the staged (libraries, activeDir,
-	// hideDuplicateSeriesNames, hideFileExtensions, blackBackground) when
-	// Save is pressed; the dialog does not persist or apply anything
-	// itself. OnCancel is called when Cancel is pressed, unconditionally
-	// -- the caller decides what that means.
-	OnSave   func(libraries []config.LibraryConfig, activeDir string, hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool)
+	// hideDuplicateSeriesNames, hideFileExtensions, blackBackground,
+	// selectNextUnreadInFolder) when Save is pressed; the dialog does not
+	// persist or apply anything itself. OnCancel is called when Cancel is
+	// pressed, unconditionally -- the caller decides what that means.
+	OnSave   func(libraries []config.LibraryConfig, activeDir string, hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool, selectNextUnreadInFolder bool)
 	OnCancel func()
 	// OnRemoveBookmark is called immediately when a bookmark's X is
 	// tapped in the Edit Bookmarks dialog -- removal isn't staged behind
@@ -123,12 +125,15 @@ func Show(win fyne.Window, opts Options) *Dialog {
 	d.hideDuplicateCheck = widget.NewCheck("Hide duplicate series names on issues", nil)
 	d.hideDuplicateCheck.SetChecked(opts.HideDuplicateSeriesNames)
 
+	d.selectNextUnreadCheck = widget.NewCheck("Select next unread in folder", nil)
+	d.selectNextUnreadCheck.SetChecked(opts.SelectNextUnreadInFolder)
+
 	d.blackBackgroundToggle = newToggleSwitch(opts.BlackBackground, nil)
 
 	d.saveBtn = widget.NewButton("Save", func() {
 		d.applyPendingRename()
 		d.dialog.Hide()
-		d.onSave(d.libraries, d.activeDir, d.hideDuplicateCheck.Checked, d.hideExtensionsCheck.Checked, d.blackBackgroundToggle.Toggled)
+		d.onSave(d.libraries, d.activeDir, d.hideDuplicateCheck.Checked, d.hideExtensionsCheck.Checked, d.blackBackgroundToggle.Toggled, d.selectNextUnreadCheck.Checked)
 	})
 	if len(d.libraries) == 0 {
 		d.saveBtn.Disable()
@@ -155,6 +160,7 @@ func Show(win fyne.Window, opts Options) *Dialog {
 		widget.NewFormItem("Libraries", container.NewVBox(d.libraryListContainer, d.addLibBtn)),
 		widget.NewFormItem("", d.hideExtensionsCheck),
 		widget.NewFormItem("", d.hideDuplicateCheck),
+		widget.NewFormItem("", d.selectNextUnreadCheck),
 		widget.NewFormItem("Background color", bgRow),
 		widget.NewFormItem("", d.editBookmarksBtn),
 	)

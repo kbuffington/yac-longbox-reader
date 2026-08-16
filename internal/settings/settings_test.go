@@ -12,7 +12,7 @@ import (
 
 func noopPick(win fyne.Window, startDir string, onChosen func(dir string), onCancelled func()) {}
 
-func noopSave(libraries []config.LibraryConfig, activeDir string, hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool) {
+func noopSave(libraries []config.LibraryConfig, activeDir string, hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool, selectNextUnreadInFolder bool) {
 }
 
 func newWin(t *testing.T) fyne.Window {
@@ -314,7 +314,7 @@ func TestSave_CommitsPendingRenameAndInvokesOnSaveWithFinalState(t *testing.T) {
 	}
 	var gotLibs []config.LibraryConfig
 	var gotActive string
-	onSave := func(libs []config.LibraryConfig, active string, hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool) {
+	onSave := func(libs []config.LibraryConfig, active string, hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool, selectNextUnreadInFolder bool) {
 		gotLibs, gotActive = libs, active
 	}
 
@@ -337,19 +337,33 @@ func TestSave_InvokesOnSaveWithCheckboxAndToggleValues(t *testing.T) {
 	win := newWin(t)
 	libraries := []config.LibraryConfig{{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}}
 
-	var gotHideDup, gotHideExt, gotBlack bool
-	onSave := func(libs []config.LibraryConfig, active string, hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool) {
-		gotHideDup, gotHideExt, gotBlack = hideDuplicateSeriesNames, hideFileExtensions, blackBackground
+	var gotHideDup, gotHideExt, gotBlack, gotSelectNextUnread bool
+	onSave := func(libs []config.LibraryConfig, active string, hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool, selectNextUnreadInFolder bool) {
+		gotHideDup, gotHideExt, gotBlack, gotSelectNextUnread = hideDuplicateSeriesNames, hideFileExtensions, blackBackground, selectNextUnreadInFolder
 	}
 
 	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[0].Dir, PickLibrary: noopPick, OnSave: onSave, OnCancel: func() {}})
 	d.hideDuplicateCheck.SetChecked(true)
 	d.hideExtensionsCheck.SetChecked(true)
 	d.blackBackgroundToggle.SetToggled(true)
+	d.selectNextUnreadCheck.SetChecked(true)
 	test.Tap(d.saveBtn)
 
-	if !gotHideDup || !gotHideExt || !gotBlack {
-		t.Errorf("onSave(hideDup=%v, hideExt=%v, black=%v), want all true", gotHideDup, gotHideExt, gotBlack)
+	if !gotHideDup || !gotHideExt || !gotBlack || !gotSelectNextUnread {
+		t.Errorf("onSave(hideDup=%v, hideExt=%v, black=%v, selectNextUnread=%v), want all true", gotHideDup, gotHideExt, gotBlack, gotSelectNextUnread)
+	}
+}
+
+// TestSelectNextUnreadCheck_SeededFromOptions confirms the checkbox
+// starts checked when the setting is already on.
+func TestSelectNextUnreadCheck_SeededFromOptions(t *testing.T) {
+	win := newWin(t)
+	libraries := []config.LibraryConfig{{Name: "Image", Dir: `F:\Comics\Image\.yacreaderlibrary`}}
+
+	d := Show(win, Options{Libraries: libraries, ActiveDir: libraries[0].Dir, SelectNextUnreadInFolder: true, PickLibrary: noopPick, OnSave: noopSave, OnCancel: func() {}})
+
+	if !d.selectNextUnreadCheck.Checked {
+		t.Error("selectNextUnreadCheck.Checked = false, want true (seeded from SelectNextUnreadInFolder)")
 	}
 }
 

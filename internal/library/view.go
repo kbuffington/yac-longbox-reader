@@ -139,6 +139,50 @@ func buildItems(path []*Node, comics []yacreader.Comic, unreadFirst bool, hideDu
 	return items
 }
 
+// nextUnreadComicIndex finds, in items (natural display order, not
+// unreadFirst-reordered), the index to select for the "Select next
+// unread in folder" setting: the comic right after the last Read one,
+// or the first comic if none are read. Folders don't count. Returns -1
+// if items has no comics at all.
+//
+// If the comic right after the last read one doesn't exist -- the last
+// read comic is also the last comic in the folder -- this falls back to
+// the first unread comic anywhere in the list, rather than re-landing on
+// that already-read last comic: an issue manually marked unread earlier
+// in the list, with later issues still Read from an earlier read-through
+// (so positionally "last read" is one of those later ones, not the
+// manually-unread one), must still be reachable. Only when nothing in
+// the folder is unread at all does this land on the last comic.
+func nextUnreadComicIndex(items []gridItem) int {
+	firstComic, lastRead := -1, -1
+	for i, item := range items {
+		if item.comic == nil {
+			continue
+		}
+		if firstComic < 0 {
+			firstComic = i
+		}
+		if item.comic.Read {
+			lastRead = i
+		}
+	}
+	if firstComic < 0 {
+		return -1
+	}
+	if lastRead < 0 {
+		return firstComic
+	}
+	if next := lastRead + 1; next < len(items) && items[next].comic != nil {
+		return next
+	}
+	for i, item := range items {
+		if item.comic != nil && !item.comic.Read {
+			return i
+		}
+	}
+	return lastRead
+}
+
 func comicSortKey(c yacreader.Comic) string {
 	if c.Title != "" {
 		return c.Title
@@ -240,6 +284,7 @@ type View struct {
 	unreadFirst              bool
 	hideDuplicateSeriesNames bool
 	hideFileExtensions       bool
+	selectNextUnread         bool
 	libraryName              string
 	cachedItems              []gridItem
 
@@ -363,6 +408,9 @@ type Options struct {
 	// SetHideFileExtensions to change them after construction.
 	HideDuplicateSeriesNames bool
 	HideFileExtensions       bool
+	// SelectNextUnreadInFolder is the "Select next unread in folder"
+	// setting's initial value; see SetSelectNextUnreadInFolder.
+	SelectNextUnreadInFolder bool
 	// BlackBackground is the "Background color" setting's initial value;
 	// see SetBlackBackground to change it after construction.
 	BlackBackground bool
@@ -414,7 +462,7 @@ func New(win fyne.Window, worker *engineworker.Worker, state Engine, opts Option
 // instead). dispatch stays its own parameter rather than an Options
 // field -- it's a test seam, not user-facing configuration.
 func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Options, dispatch func(func())) *View {
-	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, covers: newCoverLoader(coverCacheCapacity, coverWorkers), onOpenComic: opts.OnOpenComic, initialFolderPath: opts.InitialFolderPath, onFolderChanged: opts.OnFolderChanged, hideDuplicateSeriesNames: opts.HideDuplicateSeriesNames, hideFileExtensions: opts.HideFileExtensions, blackBackground: opts.BlackBackground, libraryName: opts.LibraryName, libraries: opts.Libraries, activeLibraryDir: opts.ActiveLibraryDir, onSwitchLibrary: opts.OnSwitchLibrary, bookmarks: opts.Bookmarks, onToggleBookmark: opts.OnToggleBookmark, onOpenBookmark: opts.OnOpenBookmark, onToggleFullScreen: opts.OnToggleFullScreen, selected: -1, folderChildMemory: make(map[int64]int64)}
+	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, covers: newCoverLoader(coverCacheCapacity, coverWorkers), onOpenComic: opts.OnOpenComic, initialFolderPath: opts.InitialFolderPath, onFolderChanged: opts.OnFolderChanged, hideDuplicateSeriesNames: opts.HideDuplicateSeriesNames, hideFileExtensions: opts.HideFileExtensions, selectNextUnread: opts.SelectNextUnreadInFolder, blackBackground: opts.BlackBackground, libraryName: opts.LibraryName, libraries: opts.Libraries, activeLibraryDir: opts.ActiveLibraryDir, onSwitchLibrary: opts.OnSwitchLibrary, bookmarks: opts.Bookmarks, onToggleBookmark: opts.OnToggleBookmark, onOpenBookmark: opts.OnOpenBookmark, onToggleFullScreen: opts.OnToggleFullScreen, selected: -1, folderChildMemory: make(map[int64]int64)}
 
 	unreadCheck := widget.NewCheck("Unread first", func(checked bool) {
 		v.unreadFirst = checked
@@ -592,7 +640,7 @@ func (v *View) CanvasObject() fyne.CanvasObject {
 // window's handler on the way out, and nothing else restores it.
 func (v *View) Refresh() {
 	v.win.Canvas().SetOnTypedKey(v.typedKey)
-	v.refreshComicsAndGrid(func() {})
+	v.refreshComicsAndGrid(false, func() {})
 }
 
 // RefreshThen is Refresh plus a completion callback, called once
@@ -607,7 +655,7 @@ func (v *View) Refresh() {
 // could just as easily be the very comic being navigated back to.
 func (v *View) RefreshThen(then func()) {
 	v.win.Canvas().SetOnTypedKey(v.typedKey)
-	v.refreshComicsAndGrid(then)
+	v.refreshComicsAndGrid(false, then)
 }
 
 // SetHideDuplicateSeriesNames updates the flag and redraws the currently
@@ -625,6 +673,12 @@ func (v *View) SetHideDuplicateSeriesNames(hide bool) {
 func (v *View) SetHideFileExtensions(hide bool) {
 	v.hideFileExtensions = hide
 	v.refreshGrid()
+}
+
+// SetSelectNextUnreadInFolder updates the flag. Takes effect on the next
+// folder entered, not the currently displayed one.
+func (v *View) SetSelectNextUnreadInFolder(enabled bool) {
+	v.selectNextUnread = enabled
 }
 
 // SetLibraryName updates the root breadcrumb's label -- called after a
@@ -855,7 +909,7 @@ func (v *View) refreshTree() {
 				v.path = chain
 			}
 			v.notifyFolderChanged()
-			v.refreshComicsAndGrid(func() {})
+			v.refreshComicsAndGrid(true, func() {})
 		})
 	})
 }
@@ -869,13 +923,13 @@ func (v *View) openFolder(n *Node) {
 	v.folderChildMemory[current.ID] = n.ID
 	v.path = append(v.path, n)
 	v.notifyFolderChanged()
-	v.refreshComicsAndGrid(func() {})
+	v.refreshComicsAndGrid(true, func() {})
 }
 
 func (v *View) openBreadcrumb(index int) {
 	v.path = v.path[:index+1]
 	v.notifyFolderChanged()
-	v.refreshComicsAndGrid(func() {})
+	v.refreshComicsAndGrid(true, func() {})
 }
 
 // refreshComicsAndGrid re-fetches the current folder's comics and
@@ -889,7 +943,10 @@ type comicsAndCounts struct {
 	counts map[int64]yacreader.ComicCounts
 }
 
-func (v *View) refreshComicsAndGrid(then func()) {
+// enteringFolder distinguishes refreshComicsAndGrid calls that land on a
+// (possibly new) folder from ones that just re-fetch the current one --
+// only the former apply "Select next unread in folder".
+func (v *View) refreshComicsAndGrid(enteringFolder bool, then func()) {
 	current := v.path[len(v.path)-1]
 	v.worker.Submit(func() (any, error) {
 		comics, err := v.state.ComicsInFolder(current.ID)
@@ -913,6 +970,13 @@ func (v *View) refreshComicsAndGrid(then func()) {
 				v.folderProgress = computeFolderProgress(v.root, r.counts)
 			}
 			v.refreshGrid()
+			// selectNextUnreadComic runs before restoreRememberedChild:
+			// a folder previously browsed into a subfolder from would
+			// otherwise always re-select that subfolder instead of ever
+			// reaching a comic, defeating the whole point of the setting.
+			if v.selected < 0 && enteringFolder && v.selectNextUnread {
+				v.selectNextUnreadComic()
+			}
 			if v.selected < 0 {
 				v.restoreRememberedChild(current.ID)
 			}
@@ -921,6 +985,23 @@ func (v *View) refreshComicsAndGrid(then func()) {
 			then()
 		})
 	})
+}
+
+// selectNextUnreadComic selects "Select next unread in folder"'s target
+// (see nextUnreadComicIndex), computed in natural order regardless of
+// whether unreadFirst is on -- "next issue after the last one read" is
+// about reading order, not display grouping -- then located by hash in
+// whatever order v.cachedItems is actually showing.
+func (v *View) selectNextUnreadComic() {
+	natural := buildItems(v.path, v.comics, false, v.hideDuplicateSeriesNames, v.hideFileExtensions)
+	idx := nextUnreadComicIndex(natural)
+	if idx < 0 {
+		return
+	}
+	target := natural[idx].comic
+	if i := v.comicIndex(target.Hash); i >= 0 {
+		v.selectIndex(i)
+	}
 }
 
 // NavigateToPath descends v.path to the folder whose Path equals path,
@@ -941,7 +1022,7 @@ func (v *View) NavigateToPath(path string) {
 	}
 	v.path = chain
 	v.notifyFolderChanged()
-	v.refreshComicsAndGrid(func() {})
+	v.refreshComicsAndGrid(true, func() {})
 }
 
 // toggleBookmark is bookmarkBtn's tap handler: reports the current
@@ -1227,7 +1308,7 @@ func (v *View) setFolderRead(folder *Node, read bool) {
 				dialog.ShowError(err, v.win)
 				return
 			}
-			v.refreshComicsAndGrid(func() {})
+			v.refreshComicsAndGrid(false, func() {})
 		})
 	})
 }

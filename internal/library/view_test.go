@@ -36,19 +36,51 @@ type setFolderReadCall struct {
 	read     bool
 }
 
-func (f *fakeEngine) FolderTree() ([]yacreader.Folder, error)            { return f.folders, nil }
-func (f *fakeEngine) ComicsInFolder(id int64) ([]yacreader.Comic, error) { return f.comics[id], nil }
+// ComicsInFolder returns a copy, not the stored slice itself: a real
+// engine's ComicsInFolder is a fresh SQL query every call, independent
+// of whatever a caller's own local patching (e.g. View.setRead's
+// v.comics[i] update) did to a previously-returned result.
+func (f *fakeEngine) ComicsInFolder(id int64) ([]yacreader.Comic, error) {
+	return append([]yacreader.Comic(nil), f.comics[id]...), nil
+}
+func (f *fakeEngine) FolderTree() ([]yacreader.Folder, error) { return f.folders, nil }
 func (f *fakeEngine) FolderComicCounts() (map[int64]yacreader.ComicCounts, error) {
 	return f.comicCounts, nil
 }
 func (f *fakeEngine) CoverPath(hash string) string { return f.coverPaths[hash] }
 func (f *fakeEngine) SetRead(c yacreader.Comic, read bool) error {
 	f.setReadCalls = append(f.setReadCalls, setReadCall{hash: c.Hash, read: read})
+	f.updateStoredComic(c.Hash, func(stored *yacreader.Comic) {
+		stored.Read = read
+		stored.HasBeenOpened = true
+		if read && stored.NumPages > 0 {
+			stored.CurrentPage = stored.NumPages - 1
+		}
+	})
 	return nil
 }
 func (f *fakeEngine) ClearProgress(c yacreader.Comic) error {
 	f.clearProgressCalls = append(f.clearProgressCalls, c.Hash)
+	f.updateStoredComic(c.Hash, func(stored *yacreader.Comic) {
+		stored.Read = false
+		stored.CurrentPage = 0
+		stored.HasBeenOpened = false
+	})
 	return nil
+}
+
+// updateStoredComic finds hash across every folder in f.comics and
+// applies fn to it in place, so a later independent ComicsInFolder call
+// reflects the change -- mirroring a real persistence layer.
+func (f *fakeEngine) updateStoredComic(hash string, fn func(*yacreader.Comic)) {
+	for _, comics := range f.comics {
+		for i := range comics {
+			if comics[i].Hash == hash {
+				fn(&comics[i])
+				return
+			}
+		}
+	}
 }
 
 // SetFolderRead records the call and, matching what a real recursive
@@ -334,6 +366,129 @@ func TestBuildItems_UnreadFirst(t *testing.T) {
 	}
 	if items[0].comic == nil || items[0].comic.Hash != "h2" {
 		t.Errorf("items[0] = %+v, want the unread comic (h2) first", items[0])
+	}
+}
+
+// TestNextUnreadComicIndex_SelectsRightAfterLastRead is the "Select next
+// unread in folder" setting's core case: h1/h2 read, h3 not -> h3.
+func TestNextUnreadComicIndex_SelectsRightAfterLastRead(t *testing.T) {
+	path := []*Node{{Folder: yacreader.Folder{ID: 1, Name: "root"}}}
+	comics := []yacreader.Comic{
+		{Hash: "h1", Title: "Issue 1", Read: true},
+		{Hash: "h2", Title: "Issue 2", Read: true},
+		{Hash: "h3", Title: "Issue 3", Read: false},
+		{Hash: "h4", Title: "Issue 4", Read: false},
+	}
+	items := buildItems(path, comics, false, false, false)
+
+	got := nextUnreadComicIndex(items)
+	if got < 0 || items[got].comic.Hash != "h3" {
+		t.Errorf("nextUnreadComicIndex() = %d, want the index of h3", got)
+	}
+}
+
+// TestNextUnreadComicIndex_InProgressComicStillSelected confirms the
+// selected comic can itself have partial progress -- only the one
+// *before* it needs to be fully Read.
+func TestNextUnreadComicIndex_InProgressComicStillSelected(t *testing.T) {
+	path := []*Node{{Folder: yacreader.Folder{ID: 1, Name: "root"}}}
+	comics := []yacreader.Comic{
+		{Hash: "h1", Title: "Issue 1", Read: true},
+		{Hash: "h2", Title: "Issue 2", Read: false, HasBeenOpened: true, CurrentPage: 3},
+	}
+	items := buildItems(path, comics, false, false, false)
+
+	got := nextUnreadComicIndex(items)
+	if got < 0 || items[got].comic.Hash != "h2" {
+		t.Errorf("nextUnreadComicIndex() = %d, want the index of h2 (in progress but still next)", got)
+	}
+}
+
+// TestNextUnreadComicIndex_NoneRead_SelectsFirst covers the fallback:
+// nothing read yet -> first comic in order.
+func TestNextUnreadComicIndex_NoneRead_SelectsFirst(t *testing.T) {
+	path := []*Node{{Folder: yacreader.Folder{ID: 1, Name: "root"}}}
+	comics := []yacreader.Comic{
+		{Hash: "h1", Title: "Issue 1", Read: false},
+		{Hash: "h2", Title: "Issue 2", Read: false},
+	}
+	items := buildItems(path, comics, false, false, false)
+
+	got := nextUnreadComicIndex(items)
+	if got < 0 || items[got].comic.Hash != "h1" {
+		t.Errorf("nextUnreadComicIndex() = %d, want the index of h1 (first comic)", got)
+	}
+}
+
+// TestNextUnreadComicIndex_EverythingRead_SelectsLast covers the other
+// edge: every comic read, so there's no "next" -- stay on the last one.
+func TestNextUnreadComicIndex_EverythingRead_SelectsLast(t *testing.T) {
+	path := []*Node{{Folder: yacreader.Folder{ID: 1, Name: "root"}}}
+	comics := []yacreader.Comic{
+		{Hash: "h1", Title: "Issue 1", Read: true},
+		{Hash: "h2", Title: "Issue 2", Read: true},
+	}
+	items := buildItems(path, comics, false, false, false)
+
+	got := nextUnreadComicIndex(items)
+	if got < 0 || items[got].comic.Hash != "h2" {
+		t.Errorf("nextUnreadComicIndex() = %d, want the index of h2 (last comic)", got)
+	}
+}
+
+// TestNextUnreadComicIndex_UnreadGapBeforeLaterReadComics is the
+// regression test for a real report: manually marking one issue in the
+// middle unread, while everything after it is still marked read (e.g.
+// from an earlier read-through), must select that gap -- not whatever's
+// positionally the last Read=true comic, which here is still h5.
+func TestNextUnreadComicIndex_UnreadGapBeforeLaterReadComics(t *testing.T) {
+	path := []*Node{{Folder: yacreader.Folder{ID: 1, Name: "root"}}}
+	comics := []yacreader.Comic{
+		{Hash: "h1", Title: "Issue 1", Read: true},
+		{Hash: "h2", Title: "Issue 2", Read: true},
+		{Hash: "h3", Title: "Issue 3", Read: false},
+		{Hash: "h4", Title: "Issue 4", Read: true},
+		{Hash: "h5", Title: "Issue 5", Read: true},
+	}
+	items := buildItems(path, comics, false, false, false)
+
+	got := nextUnreadComicIndex(items)
+	if got < 0 || items[got].comic.Hash != "h3" {
+		t.Errorf("nextUnreadComicIndex() = %d, want the index of h3 (the gap), not h5", got)
+	}
+}
+
+// TestNextUnreadComicIndex_FoldersIgnoredForPositionTracking confirms
+// only comics count toward "last read" and the fallback "first" --
+// folders (always sorted before comics by buildItems) don't interfere.
+func TestNextUnreadComicIndex_FoldersIgnoredForPositionTracking(t *testing.T) {
+	path := []*Node{{Folder: yacreader.Folder{ID: 1, Name: "root"}, Children: []*Node{
+		{Folder: yacreader.Folder{ID: 2, Name: "Subfolder"}},
+	}}}
+	comics := []yacreader.Comic{
+		{Hash: "h1", Title: "Issue 1", Read: false},
+	}
+	items := buildItems(path, comics, false, false, false)
+	if items[0].folder == nil {
+		t.Fatalf("items[0] = %+v, want the folder first", items[0])
+	}
+
+	got := nextUnreadComicIndex(items)
+	if got < 0 || items[got].comic == nil || items[got].comic.Hash != "h1" {
+		t.Errorf("nextUnreadComicIndex() = %d, want the index of h1, not the folder", got)
+	}
+}
+
+// TestNextUnreadComicIndex_NoComics_ReturnsNegativeOne confirms a
+// folder with only subfolders (no comics at all) has nothing to select.
+func TestNextUnreadComicIndex_NoComics_ReturnsNegativeOne(t *testing.T) {
+	path := []*Node{{Folder: yacreader.Folder{ID: 1, Name: "root"}, Children: []*Node{
+		{Folder: yacreader.Folder{ID: 2, Name: "Subfolder"}},
+	}}}
+	items := buildItems(path, nil, false, false, false)
+
+	if got := nextUnreadComicIndex(items); got != -1 {
+		t.Errorf("nextUnreadComicIndex() = %d, want -1 (no comics)", got)
 	}
 }
 
@@ -2236,6 +2391,254 @@ func TestView_NavigateToPath_DescendsToMatchingFolder(t *testing.T) {
 	}
 	if len(v.path) != 3 {
 		t.Errorf("len(v.path) = %d, want 3 (root, A, B)", len(v.path))
+	}
+}
+
+// TestView_SelectNextUnreadInFolder_SelectsRightAfterLastRead confirms
+// the setting applies end-to-end when entering a folder (here via
+// NavigateToPath, same code path openFolder/openBreadcrumb share).
+func TestView_SelectNextUnreadInFolder_SelectsRightAfterLastRead(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "Saga", Path: "/Saga"},
+		},
+		comics: map[int64][]yacreader.Comic{
+			2: {
+				{Hash: "h1", Title: "Issue 1", Read: true},
+				{Hash: "h2", Title: "Issue 2", Read: true},
+				{Hash: "h3", Title: "Issue 3", Read: false},
+			},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	v.SetSelectNextUnreadInFolder(true)
+	v.NavigateToPath("/Saga")
+	drainOne(t, pending)
+
+	if v.selected < 0 {
+		t.Fatal("selected = -1, want the index of h3")
+	}
+	if got := v.cachedItems[v.selected].comic; got == nil || got.Hash != "h3" {
+		t.Errorf("selected item = %+v, want h3", got)
+	}
+}
+
+// TestView_SelectNextUnreadInFolder_Disabled_LeavesNothingSelected
+// confirms the default (off) behavior is unchanged.
+func TestView_SelectNextUnreadInFolder_Disabled_LeavesNothingSelected(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "Saga", Path: "/Saga"},
+		},
+		comics: map[int64][]yacreader.Comic{
+			2: {
+				{Hash: "h1", Title: "Issue 1", Read: true},
+				{Hash: "h2", Title: "Issue 2", Read: false},
+			},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	v.NavigateToPath("/Saga")
+	drainOne(t, pending)
+
+	if v.selected >= 0 {
+		t.Errorf("selected = %d, want -1 (setting is off)", v.selected)
+	}
+}
+
+// TestView_SelectNextUnreadInFolder_ReflectsMarkUnreadAfterLeavingAndReturning
+// reproduces a reported bug: mark an issue unread from within a folder,
+// leave (ascend), then re-enter -- the newly-unread issue should become
+// the target, not whatever was picked before the mark-unread.
+func TestView_SelectNextUnreadInFolder_ReflectsMarkUnreadAfterLeavingAndReturning(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "Saga", Path: "/Saga"},
+		},
+		comics: map[int64][]yacreader.Comic{
+			2: {
+				{Hash: "h1", Title: "Issue 1", Read: true},
+				{Hash: "h2", Title: "Issue 2", Read: true},
+				{Hash: "h3", Title: "Issue 3", Read: false},
+			},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending)
+	drainOne(t, pending)
+	v.SetSelectNextUnreadInFolder(true)
+
+	// drainUntil throughout, not drainOne: refreshGrid also drives
+	// GridWrap's own cover-decode dispatches on the same channel, which
+	// drainOne could consume instead of the navigation dispatch actually
+	// being waited for. v.path/v.selected can already reflect a pending
+	// change synchronously (openFolder/openBreadcrumb update v.path
+	// immediately; v.selected may already be set from an earlier
+	// dispatch), so conditions here key off v.comics, only ever mutated
+	// inside the async dispatch callback.
+	hasComic := func(hash string) func() bool {
+		return func() bool {
+			for _, c := range v.comics {
+				if c.Hash == hash {
+					return true
+				}
+			}
+			return false
+		}
+	}
+
+	saga := v.root.Children[0]
+	v.openFolder(saga)
+	drainUntil(t, pending, hasComic("h1"))
+	if got := v.cachedItems[v.selected].comic; got == nil || got.Hash != "h3" {
+		t.Fatalf("initial selection = %+v, want h3", got)
+	}
+
+	// Mark h2 (currently read) unread from within the folder -- h2
+	// becomes the new "right after the last read one" target.
+	var h2 yacreader.Comic
+	for _, c := range v.comics {
+		if c.Hash == "h2" {
+			h2 = c
+		}
+	}
+	v.clearProgress(h2)
+	drainUntil(t, pending, func() bool {
+		for _, c := range v.comics {
+			if c.Hash == "h2" {
+				return !c.Read
+			}
+		}
+		return false
+	})
+
+	v.openBreadcrumb(0) // leave: ascend to root
+	drainUntil(t, pending, func() bool { return len(v.comics) == 0 })
+	v.openFolder(saga) // come back
+	drainUntil(t, pending, hasComic("h1"))
+
+	if got := v.cachedItems[v.selected].comic; got == nil || got.Hash != "h2" {
+		t.Errorf("selection after leaving and returning = %+v, want h2 (the newly-unread issue)", got)
+	}
+}
+
+// TestView_SelectNextUnreadInFolder_SubfolderMemoryDoesNotStealSelection
+// reproduces the same bug via a more realistic setup: Saga has both a
+// subfolder (Annuals) and direct issues, and the user previously
+// descended into Annuals (setting v.folderChildMemory[Saga.ID]).
+// restoreRememberedChild, which runs before selectNextUnreadComic, must
+// not let that stale child-folder memory steal the selection away from
+// the freshly-unread comic on a later re-entry.
+func TestView_SelectNextUnreadInFolder_SubfolderMemoryDoesNotStealSelection(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "Saga", Path: "/Saga"},
+			{ID: 3, ParentID: 2, Name: "Annuals", Path: "/Saga/Annuals"},
+		},
+		comics: map[int64][]yacreader.Comic{
+			2: {
+				{Hash: "h1", Title: "Issue 1", Read: true},
+				{Hash: "h2", Title: "Issue 2", Read: true},
+				{Hash: "h3", Title: "Issue 3", Read: false},
+			},
+			3: {{Hash: "a1", Title: "Annual 1", Read: false}},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending)
+	drainOne(t, pending)
+	v.SetSelectNextUnreadInFolder(true)
+
+	// drainUntil throughout, not drainOne (cover-decode dispatches share
+	// the channel), and keyed off v.comics specifically -- v.path
+	// updates synchronously inside openFolder/openBreadcrumb, before the
+	// dispatch even runs, so waiting on it (or on v.selected, which an
+	// earlier dispatch may have already set) can be satisfied before the
+	// real navigation dispatch is drained at all.
+	hasComic := func(hash string) func() bool {
+		return func() bool {
+			for _, c := range v.comics {
+				if c.Hash == hash {
+					return true
+				}
+			}
+			return false
+		}
+	}
+
+	saga := v.root.Children[0]
+	annuals := saga.Children[0]
+
+	// Enter Saga, then descend into Annuals -- this records
+	// v.folderChildMemory[saga.ID] = annuals.ID, same as a real earlier
+	// browsing session would.
+	v.openFolder(saga)
+	drainUntil(t, pending, hasComic("h1"))
+	v.openFolder(annuals)
+	drainUntil(t, pending, hasComic("a1"))
+	v.openBreadcrumb(0) // back to root
+	drainUntil(t, pending, func() bool { return len(v.comics) == 0 })
+
+	// Mark h2 unread as if done from within Saga in an earlier visit,
+	// then return to Saga fresh.
+	var h2 yacreader.Comic
+	for _, c := range engine.comics[2] {
+		if c.Hash == "h2" {
+			h2 = c
+		}
+	}
+	v.clearProgress(h2)
+	drainUntil(t, pending, func() bool {
+		for _, c := range engine.comics[2] {
+			if c.Hash == "h2" {
+				return !c.Read
+			}
+		}
+		return false
+	})
+
+	v.openFolder(saga)
+	drainUntil(t, pending, hasComic("h1"))
+
+	if v.cachedItems[v.selected].folder != nil {
+		t.Fatalf("selected = folder %+v, want the comic h2 (Annuals memory should not steal selection)", v.cachedItems[v.selected].folder)
+	}
+	if got := v.cachedItems[v.selected].comic; got == nil || got.Hash != "h2" {
+		t.Errorf("selected comic = %+v, want h2", got)
 	}
 }
 

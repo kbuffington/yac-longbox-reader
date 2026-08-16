@@ -84,6 +84,7 @@ func (a *application) openLibrary(dir, name string) {
 		HideDuplicateSeriesNames: a.cfg.HideDuplicateSeriesNames,
 		HideFileExtensions:       a.cfg.HideFileExtensions,
 		BlackBackground:          a.cfg.LibraryBlackBackground,
+		SelectNextUnreadInFolder: a.cfg.SelectNextUnreadInFolder,
 		LibraryName:              name,
 		Libraries:                toLibraryEntries(a.cfg.Libraries),
 		ActiveLibraryDir:         dir,
@@ -341,12 +342,14 @@ func (a *application) openSettings() {
 		HideDuplicateSeriesNames: a.cfg.HideDuplicateSeriesNames,
 		HideFileExtensions:       a.cfg.HideFileExtensions,
 		BlackBackground:          a.cfg.LibraryBlackBackground,
+		SelectNextUnreadInFolder: a.cfg.SelectNextUnreadInFolder,
 		Bookmarks:                a.cfg.Bookmarks,
 		PickLibrary:              firstrun.PickLibrary,
-		OnSave: func(libraries []config.LibraryConfig, activeDir string, hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool) {
+		OnSave: func(libraries []config.LibraryConfig, activeDir string, hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool, selectNextUnreadInFolder bool) {
 			a.cfg.HideDuplicateSeriesNames = hideDuplicateSeriesNames
 			a.cfg.HideFileExtensions = hideFileExtensions
 			a.cfg.LibraryBlackBackground = blackBackground
+			a.cfg.SelectNextUnreadInFolder = selectNextUnreadInFolder
 			a.cfg.Libraries = libraries
 
 			if activeDir != previousActiveDir {
@@ -373,6 +376,7 @@ func (a *application) openSettings() {
 					a.libraryView.SetHideDuplicateSeriesNames(hideDuplicateSeriesNames)
 					a.libraryView.SetHideFileExtensions(hideFileExtensions)
 					a.libraryView.SetBlackBackground(blackBackground)
+					a.libraryView.SetSelectNextUnreadInFolder(selectNextUnreadInFolder)
 					a.libraryView.SetLibraryName(lib.Name)
 					a.libraryView.SetLibraries(toLibraryEntries(libraries))
 				}

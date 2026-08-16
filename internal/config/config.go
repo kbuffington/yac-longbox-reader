@@ -90,7 +90,10 @@ type Bookmark struct {
 // ring in the bottom-right corner of the Reader screen.
 // Seeded true for brand-new installs (see cmd/longbox-reader/main.go's
 // new-install branch). LibraryBlackBackground is the Settings dialog's
-// "Background color" Black/White toggle for the Library view
+// "Background color" Black/White toggle for the Library view.
+// SelectNextUnreadInFolder is the Settings dialog's "Select next unread
+// in folder" checkbox: zero value false = off (the default), no seeding
+// needed.
 type Config struct {
 	Libraries                      []LibraryConfig `json:"libraries"`
 	ActiveLibraryIndex             int             `json:"activeLibraryIndex,omitempty"`
@@ -107,6 +110,7 @@ type Config struct {
 	ReaderBorderDetectionSensitive bool            `json:"readerBorderDetectionSensitive,omitempty"`
 	ReaderShowProgressRing         bool            `json:"readerShowProgressRing,omitempty"`
 	LibraryBlackBackground         bool            `json:"libraryBlackBackground,omitempty"`
+	SelectNextUnreadInFolder       bool            `json:"selectNextUnreadInFolder,omitempty"`
 	Bookmarks                      []Bookmark      `json:"bookmarks,omitempty"`
 }
 

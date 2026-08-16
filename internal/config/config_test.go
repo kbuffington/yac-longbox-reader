@@ -151,6 +151,7 @@ func TestSave_ThenLoad_RoundTrips(t *testing.T) {
 		ReaderBorderDetectionSensitive: true,
 		ReaderShowProgressRing:         true,
 		LibraryBlackBackground:         true,
+		SelectNextUnreadInFolder:       true,
 		Bookmarks: []Bookmark{
 			{LibraryDir: `F:\Comics\Image\.yacreaderlibrary`, Path: "/Saga"},
 		},
