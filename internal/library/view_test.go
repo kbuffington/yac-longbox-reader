@@ -881,33 +881,32 @@ func TestView_UpdateItem_SetsProgressBar(t *testing.T) {
 	}
 }
 
-// TestView_UpdateItem_SetsFolderProgressBar exercises folder A/B/C from
-// the todo item's own worked examples end-to-end through updateItem
-// (Engine.FolderComicCounts -> View.refreshComicsAndGrid ->
-// computeFolderProgress -> tile.setProgress), not just
-// computeFolderProgress in isolation (see folderprogress_test.go). B
-// sits at 0% and so is hidden entirely, same as an unopened comic.
+// TestView_UpdateItem_SetsFolderProgressBar exercises a folder tree end-
+// to-end through updateItem (Engine.FolderComicCounts ->
+// View.refreshComicsAndGrid -> computeFolderProgress -> tile.setProgress),
+// not just computeFolderProgress in isolation (see folderprogress_test.go).
+// B is a leaf; C sums its own issues with its nested child D's, proving
+// the recursive sum reaches through the View plumbing too, not just the
+// pure function. Zero sits at 0% and so is hidden entirely, same as an
+// unopened comic.
 func TestView_UpdateItem_SetsFolderProgressBar(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{
 		folders: []yacreader.Folder{
 			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
-			{ID: 2, ParentID: 1, Name: "A", Path: "/A"},
-			{ID: 3, ParentID: 1, Name: "B", Path: "/B"},
-			{ID: 4, ParentID: 3, Name: "B-child", Path: "/B/child"},
-			{ID: 5, ParentID: 1, Name: "C", Path: "/C"},
-			{ID: 6, ParentID: 5, Name: "C-fully-read", Path: "/C/fully-read"},
-			{ID: 7, ParentID: 5, Name: "C-unread", Path: "/C/unread"},
+			{ID: 2, ParentID: 1, Name: "B", Path: "/B"},
+			{ID: 3, ParentID: 1, Name: "C", Path: "/C"},
+			{ID: 4, ParentID: 3, Name: "D", Path: "/C/D"},
+			{ID: 5, ParentID: 1, Name: "Zero", Path: "/Zero"},
 		},
 		comics: map[int64][]yacreader.Comic{
 			1: {}, // root's direct children are all folders
 		},
 		comicCounts: map[int64]yacreader.ComicCounts{
-			2: {Total: 10, Read: 5}, // A: 10 issues, 5 read -> 50%
-			4: {Total: 3, Read: 1},  // B's child folder: not fully read -> B is 0%
-			5: {Total: 2, Read: 2},  // C's own 2 direct issues, both read
-			6: {Total: 5, Read: 5},  // C's first child folder: fully read -> complete
-			7: {Total: 4, Read: 0},  // C's second child folder: nothing read -> incomplete
+			2: {Total: 10, Read: 5}, // B: leaf, 5/10 -> 50%
+			3: {Total: 3, Read: 1},  // C's own 3 issues, 1 read
+			4: {Total: 2, Read: 2},  // C's nested child D: 2/2 -> folds into C as 3/5 -> 60%
+			5: {Total: 4, Read: 0},  // Zero: nothing read -> hidden
 		},
 	}
 	worker := engineworker.New()
@@ -920,8 +919,8 @@ func TestView_UpdateItem_SetsFolderProgressBar(t *testing.T) {
 	drainOne(t, pending)
 	drainOne(t, pending)
 
-	wantVisible := map[string]bool{"A": true, "B": false, "C": true}
-	wantFrac := map[string]float64{"A": 0.5, "C": 0.75}
+	wantVisible := map[string]bool{"B": true, "C": true, "Zero": false}
+	wantFrac := map[string]float64{"B": 0.5, "C": 0.6}
 	for i, item := range v.cachedItems {
 		if item.folder == nil {
 			continue

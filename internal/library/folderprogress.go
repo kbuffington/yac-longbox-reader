@@ -3,10 +3,12 @@ package library
 import "longbox-reader/engine/yacreader"
 
 // folderProgress is a folder's recursive read-completion: complete and
-// total both count "units", where a unit is either a direct child comic
-// (complete iff read) or a direct child subfolder (complete iff that
-// subfolder's own fraction is 1) -- partial progress on a comic never
-// contributes partial credit.
+// total are the read and total issue counts across the folder's entire
+// subtree (its own direct comics plus every descendant folder's,
+// transitively) -- a subfolder contributes its actual issue counts, not
+// a single all-or-nothing unit, and partial progress on a comic never
+// contributes partial credit (only ComicCounts.Read, fully-read comics,
+// counts).
 type folderProgress struct {
 	complete, total int
 }
@@ -37,10 +39,8 @@ func computeFolderProgress(root *Node, counts map[int64]yacreader.ComicCounts) m
 		p := folderProgress{complete: c.Read, total: c.Total}
 		for _, child := range n.Children {
 			childProgress := walk(child)
-			p.total++
-			if childProgress.total > 0 && childProgress.complete == childProgress.total {
-				p.complete++
-			}
+			p.complete += childProgress.complete
+			p.total += childProgress.total
 		}
 		result[n.ID] = p
 		return p
