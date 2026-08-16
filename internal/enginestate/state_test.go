@@ -163,6 +163,53 @@ func TestSetRead_MarksReadAndChecksPointsToLibrary(t *testing.T) {
 	if !updated[0].Read {
 		t.Error("comic not marked read in library.ydb after SetRead()")
 	}
+	if updated[0].NumPages != comics[0].NumPages {
+		t.Fatalf("updated[0].NumPages = %d, want %d (fixture invariant, not under test)", updated[0].NumPages, comics[0].NumPages)
+	}
+	wantPage := comics[0].NumPages - 1
+	if updated[0].CurrentPage != wantPage {
+		t.Errorf("CurrentPage = %d after SetRead(true), want %d (the last page -- read and progress should be tied)", updated[0].CurrentPage, wantPage)
+	}
+}
+
+// TestSetRead_Unread_DoesNotChangeCurrentPage confirms marking a comic
+// unread leaves its current page untouched -- only marking read ties
+// itself to the last page (see TestSetRead_MarksReadAndChecksPointsToLibrary);
+// clearing progress on unread is a separate, not-yet-built feature.
+func TestSetRead_Unread_DoesNotChangeCurrentPage(t *testing.T) {
+	dir := newTestLibrary(t)
+	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	comics, err := s.ComicsInFolder(2)
+	if err != nil || len(comics) != 1 {
+		t.Fatalf("ComicsInFolder() = %+v, %v", comics, err)
+	}
+	comics[0].CurrentPage = 7
+	comics[0].Read = true
+
+	if err := s.SetRead(comics[0], false); err != nil {
+		t.Fatalf("SetRead() error = %v", err)
+	}
+
+	verifyDB, err := yacreader.Open(filepath.Join(dir, "library.ydb"))
+	if err != nil {
+		t.Fatalf("yacreader.Open() (verify) error = %v", err)
+	}
+	defer verifyDB.Close()
+	updated, err := verifyDB.ComicsInFolder(2)
+	if err != nil || len(updated) != 1 {
+		t.Fatalf("verify ComicsInFolder() = %+v, %v", updated, err)
+	}
+	if updated[0].Read {
+		t.Error("comic still marked read in library.ydb after SetRead(false)")
+	}
+	if updated[0].CurrentPage != 7 {
+		t.Errorf("CurrentPage = %d after SetRead(false), want unchanged 7", updated[0].CurrentPage)
+	}
 }
 
 // TestOpenComic_UsesFolderPathAndFileName_NotComicPathColumn reproduces a

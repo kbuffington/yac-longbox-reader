@@ -1045,7 +1045,7 @@ func (v *View) openLibrarySwitcher() {
 }
 
 func (v *View) showComicMenu(c yacreader.Comic, e *fyne.PointEvent) {
-	label := "Mark read"
+	label := "Mark as read"
 	newRead := true
 	if c.Read {
 		label = "Mark unread"

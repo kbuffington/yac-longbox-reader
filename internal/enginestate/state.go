@@ -90,13 +90,23 @@ func (s *State) CoverPath(hash string) string {
 // SetRead marks c read or unread from the grid, without opening a
 // Session: adopts library.ydb's fresh current-page value if nothing local
 // is pending, applies the toggle, then pushes the result back to
-// library.ydb.
+// library.ydb. Marking read additionally advances the current page to
+// c's true last page -- read and page progress are otherwise decoupled
+// (SetRead alone never touches current_page), which left a comic marked
+// read from the grid still resuming wherever it was last left rather
+// than at the end. Marking unread leaves the current page untouched;
+// clearing progress there is a separate concern.
 func (s *State) SetRead(c yacreader.Comic, read bool) error {
 	if err := comic.AdoptIfNotPending(s.progress, c.Hash, c.CurrentPage, c.Read); err != nil {
 		return err
 	}
 	if err := s.progress.SetRead(c.Hash, read); err != nil {
 		return err
+	}
+	if read && c.NumPages > 0 {
+		if err := s.progress.SetCurrentPage(c.Hash, c.NumPages-1); err != nil {
+			return err
+		}
 	}
 	return comic.Checkpoint(s.progress, s.writer, c.Hash)
 }
