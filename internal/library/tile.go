@@ -14,8 +14,10 @@ import (
 
 // tilePadding is the space reserved around each tile's image+label, on
 // all four sides -- gives adjacent grid cells visual breathing room
-// instead of touching edge to edge.
-const tilePadding = 5
+// instead of touching edge to edge. 6, not the original 5, to widen
+// inter-tile spacing without touching GridWrap's own shared
+// theme.SizeNamePadding (see gridThemeOverride's doc comment for why).
+const tilePadding = 6
 
 // selectionOutlineWidth is the stroke width of the border drawn around
 // the tile currently holding the keyboard/mouse selection cursor (see

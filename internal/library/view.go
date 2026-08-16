@@ -29,7 +29,14 @@ import (
 // ColorNameSelection (the filled background GridWrap paints behind a
 // selected item) is deliberately left alone, not suppressed.
 //
-// Delegates every other color (and all fonts/icons/sizes, via the
+// Does NOT override SizeNamePadding: an earlier attempt to widen
+// inter-tile spacing this way caused a real, confirmed (via git bisect)
+// ~1px rendering shift specific to the selected item, tied to
+// gridWrapItemRenderer's own selected-state refresh path -- widening
+// tilePadding (tile.go) instead achieves the same visual spacing without
+// touching GridWrap's own internals.
+//
+// Delegates every other color/size (and all fonts/icons, via the
 // embedded Theme) unchanged, so nothing else in the app is affected.
 type gridThemeOverride struct {
 	fyne.Theme
