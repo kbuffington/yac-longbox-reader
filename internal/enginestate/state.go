@@ -111,6 +111,24 @@ func (s *State) SetRead(c yacreader.Comic, read bool) error {
 	return comic.Checkpoint(s.progress, s.writer, c.Hash)
 }
 
+// ClearProgress resets c's read status and current page back to their
+// defaults (unread, page 0). Distinct from SetRead(c, false), which
+// leaves the current page untouched: here the point is specifically to clear
+// all progress, not just the read flag. Uses comic.CheckpointReset, not
+// Checkpoint, so HasBeenOpened is reset too.
+func (s *State) ClearProgress(c yacreader.Comic) error {
+	if err := comic.AdoptIfNotPending(s.progress, c.Hash, c.CurrentPage, c.Read); err != nil {
+		return err
+	}
+	if err := s.progress.SetRead(c.Hash, false); err != nil {
+		return err
+	}
+	if err := s.progress.SetCurrentPage(c.Hash, 0); err != nil {
+		return err
+	}
+	return comic.CheckpointReset(s.progress, s.writer, c.Hash)
+}
+
 // OpenComic opens c's archive for reading and returns its current page's
 // decoded pixels. The absolute path is built from c.FolderID's real
 // on-disk folder path (via yacreader.DB.FolderPath, not c.Path -- see its

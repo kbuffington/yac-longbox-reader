@@ -175,7 +175,8 @@ func TestSetRead_MarksReadAndChecksPointsToLibrary(t *testing.T) {
 // TestSetRead_Unread_DoesNotChangeCurrentPage confirms marking a comic
 // unread leaves its current page untouched -- only marking read ties
 // itself to the last page (see TestSetRead_MarksReadAndChecksPointsToLibrary);
-// clearing progress on unread is a separate, not-yet-built feature.
+// resetting the current page too is ClearProgress's own, separate job
+// (see TestClearProgress_ResetsReadAndCurrentPage).
 func TestSetRead_Unread_DoesNotChangeCurrentPage(t *testing.T) {
 	dir := newTestLibrary(t)
 	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
@@ -209,6 +210,50 @@ func TestSetRead_Unread_DoesNotChangeCurrentPage(t *testing.T) {
 	}
 	if updated[0].CurrentPage != 7 {
 		t.Errorf("CurrentPage = %d after SetRead(false), want unchanged 7", updated[0].CurrentPage)
+	}
+}
+
+// TestClearProgress_ResetsReadAndCurrentPage confirms the grid's "Mark
+// as unread" action (distinct from plain SetRead(c, false), which
+// leaves the current page alone) resets both read and current page back
+// to their defaults.
+func TestClearProgress_ResetsReadAndCurrentPage(t *testing.T) {
+	dir := newTestLibrary(t)
+	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	comics, err := s.ComicsInFolder(2)
+	if err != nil || len(comics) != 1 {
+		t.Fatalf("ComicsInFolder() = %+v, %v", comics, err)
+	}
+	if err := s.SetRead(comics[0], true); err != nil {
+		t.Fatalf("SetRead() error = %v", err)
+	}
+
+	if err := s.ClearProgress(comics[0]); err != nil {
+		t.Fatalf("ClearProgress() error = %v", err)
+	}
+
+	verifyDB, err := yacreader.Open(filepath.Join(dir, "library.ydb"))
+	if err != nil {
+		t.Fatalf("yacreader.Open() (verify) error = %v", err)
+	}
+	defer verifyDB.Close()
+	updated, err := verifyDB.ComicsInFolder(2)
+	if err != nil || len(updated) != 1 {
+		t.Fatalf("verify ComicsInFolder() = %+v, %v", updated, err)
+	}
+	if updated[0].Read {
+		t.Error("comic still marked read in library.ydb after ClearProgress()")
+	}
+	if updated[0].CurrentPage != 0 {
+		t.Errorf("CurrentPage = %d after ClearProgress(), want 0", updated[0].CurrentPage)
+	}
+	if updated[0].HasBeenOpened {
+		t.Error("comic still shows HasBeenOpened in library.ydb after ClearProgress(), want false")
 	}
 }
 

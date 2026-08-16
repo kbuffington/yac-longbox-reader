@@ -336,6 +336,73 @@ func TestWriteProgress_ZeroBasedToOneBasedConversion(t *testing.T) {
 	}
 }
 
+// TestResetProgress_ClearsAllFourColumns confirms ResetProgress -- the
+// grid's "Mark as unread" clear-progress action, distinct from
+// WriteProgress -- writes currentPage back to the first page, read to
+// false, and (unlike WriteProgress, which always forces this to true)
+// hasBeenOpened back to false too, so a cleared comic reads as
+// genuinely untouched again rather than "page 1 of N".
+func TestResetProgress_ClearsAllFourColumns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "library.ydb")
+	setupLibraryFile(t, path)
+	insertComicInfo(t, path, "target-hash", 9, true, true)
+
+	w, err := OpenWriter(path)
+	if err != nil {
+		t.Fatalf("OpenWriter() error = %v", err)
+	}
+	defer w.Close()
+
+	if err := w.ResetProgress("target-hash"); err != nil {
+		t.Fatalf("ResetProgress() error = %v", err)
+	}
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open() (verify) error = %v", err)
+	}
+	defer db.Close()
+	var title string
+	var numPages, currentPage int
+	var read, hasBeenOpened bool
+	if err := db.sql.QueryRow(
+		`SELECT title, numPages, currentPage, read, hasBeenOpened FROM comic_info WHERE hash = ?`, "target-hash",
+	).Scan(&title, &numPages, &currentPage, &read, &hasBeenOpened); err != nil {
+		t.Fatalf("query comic_info: %v", err)
+	}
+	if title != "Test Comic" || numPages != 10 {
+		t.Errorf("unrelated columns changed: title=%q numPages=%d, want unchanged (Test Comic, 10)", title, numPages)
+	}
+	if currentPage != 1 {
+		t.Errorf("currentPage = %d, want 1 (the first page, 1-based)", currentPage)
+	}
+	if read {
+		t.Error("read = true, want false")
+	}
+	if hasBeenOpened {
+		t.Error("hasBeenOpened = true, want false")
+	}
+}
+
+func TestResetProgress_HashNotFound(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "library.ydb")
+	setupLibraryFile(t, path)
+
+	w, err := OpenWriter(path)
+	if err != nil {
+		t.Fatalf("OpenWriter() error = %v", err)
+	}
+	defer w.Close()
+
+	err = w.ResetProgress("nonexistent-hash")
+	if err == nil {
+		t.Fatal("ResetProgress() error = nil for a hash with no comic_info row, want non-nil")
+	}
+	if !errors.Is(err, ErrComicNotFound) {
+		t.Errorf("ResetProgress() error = %v, want errors.Is(err, ErrComicNotFound) = true", err)
+	}
+}
+
 func TestWriteProgress_HashNotFound(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "library.ydb")
 	setupLibraryFile(t, path)

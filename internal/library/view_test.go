@@ -17,10 +17,11 @@ import (
 )
 
 type fakeEngine struct {
-	folders      []yacreader.Folder
-	comics       map[int64][]yacreader.Comic
-	setReadCalls []setReadCall
-	coverPaths   map[string]string // hash -> cover file path; missing/empty -> broken-image placeholder
+	folders            []yacreader.Folder
+	comics             map[int64][]yacreader.Comic
+	setReadCalls       []setReadCall
+	clearProgressCalls []string          // hashes, in call order
+	coverPaths         map[string]string // hash -> cover file path; missing/empty -> broken-image placeholder
 }
 
 type setReadCall struct {
@@ -33,6 +34,10 @@ func (f *fakeEngine) ComicsInFolder(id int64) ([]yacreader.Comic, error) { retur
 func (f *fakeEngine) CoverPath(hash string) string                       { return f.coverPaths[hash] }
 func (f *fakeEngine) SetRead(c yacreader.Comic, read bool) error {
 	f.setReadCalls = append(f.setReadCalls, setReadCall{hash: c.Hash, read: read})
+	return nil
+}
+func (f *fakeEngine) ClearProgress(c yacreader.Comic) error {
+	f.clearProgressCalls = append(f.clearProgressCalls, c.Hash)
 	return nil
 }
 
@@ -502,6 +507,146 @@ func TestView_ContextMenuMarksRead(t *testing.T) {
 
 	if len(engine.setReadCalls) != 1 || engine.setReadCalls[0] != (setReadCall{hash: "h1", read: true}) {
 		t.Errorf("setReadCalls = %+v, want one {h1 true}", engine.setReadCalls)
+	}
+}
+
+// TestView_SetRead_MarkAsRead_UpdatesLocalCurrentPageToLastPage
+// reproduces a real reported bug: marking a comic read from the grid,
+// then tapping that same tile again without first navigating to another
+// folder, opened at wherever the comic was last read rather than its
+// true last page.
+func TestView_SetRead_MarkAsRead_UpdatesLocalCurrentPageToLastPage(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {{ID: 1, FolderID: 1, Hash: "h1", Title: "A Comic", FileName: "a.cbz", Read: false, NumPages: 20, CurrentPage: 3}},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	v.setRead(*v.cachedItems[0].comic, true)
+	drainUntil(t, pending, func() bool { return v.comics[0].Read })
+
+	if v.comics[0].CurrentPage != 19 {
+		t.Errorf("comics[0].CurrentPage = %d after setRead(true), want 19 (NumPages-1, the last page)", v.comics[0].CurrentPage)
+	}
+	if !v.comics[0].HasBeenOpened {
+		t.Error("comics[0].HasBeenOpened = false after setRead(true), want true (Checkpoint's WriteProgress always sets this)")
+	}
+}
+
+func TestComicMenuItems_UnreadNeverOpened_OnlyMarkAsRead(t *testing.T) {
+	c := yacreader.Comic{Read: false, HasBeenOpened: false}
+	items := comicMenuItems(c, func() {}, func() {})
+
+	if len(items) != 1 || items[0].Label != comicMenuLabelMarkRead {
+		t.Errorf("items = %+v, want exactly one %q item", items, comicMenuLabelMarkRead)
+	}
+}
+
+// TestComicMenuItems_UnreadWithProgress_BothItems confirms "Mark as
+// unread" becomes visible once a comic has any progress, independent of
+// whether it's actually marked read yet -- todo's own "make it visible
+// if any progress has been made" requirement, letting a partially-read
+// comic offer both "jump to the end" and "clear progress back to the
+// start" at once.
+func TestComicMenuItems_UnreadWithProgress_BothItems(t *testing.T) {
+	c := yacreader.Comic{Read: false, HasBeenOpened: true, CurrentPage: 5}
+	items := comicMenuItems(c, func() {}, func() {})
+
+	if len(items) != 2 {
+		t.Fatalf("len(items) = %d, want 2", len(items))
+	}
+	if items[0].Label != comicMenuLabelMarkRead {
+		t.Errorf("items[0].Label = %q, want %q", items[0].Label, comicMenuLabelMarkRead)
+	}
+	if items[1].Label != comicMenuLabelMarkUnread {
+		t.Errorf("items[1].Label = %q, want %q", items[1].Label, comicMenuLabelMarkUnread)
+	}
+}
+
+func TestComicMenuItems_Read_OnlyMarkAsUnread(t *testing.T) {
+	c := yacreader.Comic{Read: true, HasBeenOpened: true}
+	items := comicMenuItems(c, func() {}, func() {})
+
+	if len(items) != 1 || items[0].Label != comicMenuLabelMarkUnread {
+		t.Errorf("items = %+v, want exactly one %q item", items, comicMenuLabelMarkUnread)
+	}
+}
+
+func TestComicMenuItems_MarkReadItem_InvokesOnMarkRead(t *testing.T) {
+	var called bool
+	c := yacreader.Comic{Read: false}
+	items := comicMenuItems(c, func() { called = true }, func() {})
+
+	items[0].Action()
+
+	if !called {
+		t.Error("onMarkRead was not invoked")
+	}
+}
+
+func TestComicMenuItems_MarkUnreadItem_InvokesOnClearProgress(t *testing.T) {
+	var called bool
+	c := yacreader.Comic{Read: true, HasBeenOpened: true}
+	items := comicMenuItems(c, func() {}, func() { called = true })
+
+	items[0].Action()
+
+	if !called {
+		t.Error("onClearProgress was not invoked")
+	}
+}
+
+// TestView_ClearProgress_ResetsReadAndCurrentPage mirrors
+// TestView_ContextMenuMarksRead for the "Mark as unread" action: calls
+// View.clearProgress directly (bypassing the actual popup menu, same as
+// that test does for setRead), and confirms both the Engine call and
+// this View's own local comics cache reflect the reset.
+func TestView_ClearProgress_ResetsReadAndCurrentPage(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {{ID: 1, FolderID: 1, Hash: "h1", Title: "A Comic", FileName: "a.cbz", Read: true, HasBeenOpened: true, CurrentPage: 7}},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	if len(v.cachedItems) != 1 {
+		t.Fatalf("len(cachedItems) = %d, want 1", len(v.cachedItems))
+	}
+
+	v.clearProgress(*v.cachedItems[0].comic)
+	// drainUntil, not drainOne: same GridWrap-tile-cover-decode race
+	// TestView_ContextMenuMarksRead's own comment describes.
+	drainUntil(t, pending, func() bool { return !v.comics[0].Read })
+
+	if len(engine.clearProgressCalls) != 1 || engine.clearProgressCalls[0] != "h1" {
+		t.Errorf("clearProgressCalls = %+v, want one [h1]", engine.clearProgressCalls)
+	}
+	if v.comics[0].CurrentPage != 0 {
+		t.Errorf("comics[0].CurrentPage = %d after clearProgress, want 0", v.comics[0].CurrentPage)
+	}
+	if v.comics[0].HasBeenOpened {
+		t.Error("comics[0].HasBeenOpened = true after clearProgress, want false (else the grid still shows \"Page 1 of N\" instead of \"Not read\")")
 	}
 }
 

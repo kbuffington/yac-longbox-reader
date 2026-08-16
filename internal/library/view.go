@@ -53,6 +53,7 @@ type Engine interface {
 	ComicsInFolder(folderID int64) ([]yacreader.Comic, error)
 	CoverPath(hash string) string
 	SetRead(c yacreader.Comic, read bool) error
+	ClearProgress(c yacreader.Comic) error
 }
 
 type gridItem struct {
@@ -1044,17 +1045,49 @@ func (v *View) openLibrarySwitcher() {
 	widget.ShowPopUpMenuAtRelativePosition(menu, v.win.Canvas(), fyne.NewPos(0, libraryStorageButtonSize), v.storageBtn)
 }
 
-func (v *View) showComicMenu(c yacreader.Comic, e *fyne.PointEvent) {
-	label := "Mark as read"
-	newRead := true
-	if c.Read {
-		label = "Mark unread"
-		newRead = false
+// comicMenuLabelMarkRead/comicMenuLabelMarkUnread are the tile context
+// menu's two possible actions' labels -- see comicMenuItems.
+const (
+	comicMenuLabelMarkRead   = "Mark as read"
+	comicMenuLabelMarkUnread = "Mark as unread"
+)
+
+// comicMenuItems returns the tile context menu's items for c:
+// "Mark as read" while c isn't already read, "Mark as unread" once c
+// has progress (c.HasBeenOpened).
+func comicMenuItems(c yacreader.Comic, onMarkRead, onClearProgress func()) []*fyne.MenuItem {
+	var items []*fyne.MenuItem
+	if !c.Read {
+		items = append(items, fyne.NewMenuItem(comicMenuLabelMarkRead, onMarkRead))
 	}
-	menu := fyne.NewMenu("", fyne.NewMenuItem(label, func() { v.setRead(c, newRead) }))
+	if c.HasBeenOpened {
+		items = append(items, fyne.NewMenuItem(comicMenuLabelMarkUnread, onClearProgress))
+	}
+	return items
+}
+
+// showComicMenu shows c's tile context menu, if it has any items to
+// offer (comicMenuItems) -- a no-op otherwise, rather than popping up
+// an empty menu.
+func (v *View) showComicMenu(c yacreader.Comic, e *fyne.PointEvent) {
+	items := comicMenuItems(c, func() { v.setRead(c, true) }, func() { v.clearProgress(c) })
+	if len(items) == 0 {
+		return
+	}
+	menu := fyne.NewMenu("", items...)
 	widget.NewPopUpMenu(menu, v.win.Canvas()).ShowAtPosition(e.AbsolutePosition)
 }
 
+// setRead's local-cache update mirrors State.SetRead's own persisted
+// effect exactly (see its doc comment): marking read also advances
+// CurrentPage to the last page, and either direction sets
+// HasBeenOpened (Checkpoint's WriteProgress always does, regardless of
+// the read value). Without this, cachedItems would still carry the pre-read
+// CurrentPage, and tapping this same tile again without an intervening
+// folder navigation (which would otherwise Refresh() and re-fetch
+// correct data) would feed that stale value into comic.Open, whose
+// AdoptIfNotPending would then overwrite the correct last-page value
+// State.SetRead just persisted.
 func (v *View) setRead(c yacreader.Comic, read bool) {
 	v.worker.Submit(func() (any, error) {
 		return nil, v.state.SetRead(c, read)
@@ -1067,6 +1100,37 @@ func (v *View) setRead(c yacreader.Comic, read bool) {
 			for i := range v.comics {
 				if v.comics[i].Hash == c.Hash {
 					v.comics[i].Read = read
+					v.comics[i].HasBeenOpened = true
+					if read && v.comics[i].NumPages > 0 {
+						v.comics[i].CurrentPage = v.comics[i].NumPages - 1
+					}
+					break
+				}
+			}
+			v.refreshGrid()
+		})
+	})
+}
+
+// clearProgress is comicMenuItems' "Mark as unread" action: unlike
+// setRead(c, false), which only flips the read flag, this resets the
+// current page back to 0 too -- see State.ClearProgress's own doc
+// comment for why it's a distinct call rather than an extra parameter
+// on setRead.
+func (v *View) clearProgress(c yacreader.Comic) {
+	v.worker.Submit(func() (any, error) {
+		return nil, v.state.ClearProgress(c)
+	}, func(_ any, err error) {
+		v.dispatch(func() {
+			if err != nil {
+				dialog.ShowError(err, v.win)
+				return
+			}
+			for i := range v.comics {
+				if v.comics[i].Hash == c.Hash {
+					v.comics[i].Read = false
+					v.comics[i].CurrentPage = 0
+					v.comics[i].HasBeenOpened = false
 					break
 				}
 			}

@@ -649,3 +649,68 @@ func TestCheckpoint_NilWriter_ReturnsNil(t *testing.T) {
 		t.Error("IsPending() = false after Checkpoint() with nil writer, want true (no push happened)")
 	}
 }
+
+// TestCheckpointReset_PushesResetStateRegardlessOfLocalRecord confirms
+// CheckpointReset writes library.ydb back to fully reset (including
+// hasBeenOpened=false) even though the local Progress Store's own
+// record for this hash still holds unrelated, non-reset values --
+// unlike Checkpoint, it never reads or pushes the Store's own record,
+// only the fixed reset state.
+func TestCheckpointReset_PushesResetStateRegardlessOfLocalRecord(t *testing.T) {
+	store := newTestStore(t)
+	writer, libPath := newTestWriter(t, "reset-hash", 9, true)
+
+	if err := store.SetCurrentPage("reset-hash", 9); err != nil {
+		t.Fatalf("store.SetCurrentPage() error = %v", err)
+	}
+	if err := store.SetRead("reset-hash", true); err != nil {
+		t.Fatalf("store.SetRead() error = %v", err)
+	}
+
+	if err := CheckpointReset(store, writer, "reset-hash"); err != nil {
+		t.Fatalf("CheckpointReset() error = %v", err)
+	}
+
+	pending, err := store.IsPending("reset-hash")
+	if err != nil {
+		t.Fatalf("IsPending() error = %v", err)
+	}
+	if pending {
+		t.Error("IsPending() = true after CheckpointReset(), want false")
+	}
+	rec, ok, err := store.Get("reset-hash")
+	if err != nil || !ok {
+		t.Fatalf("store.Get() = %+v, %v, %v", rec, ok, err)
+	}
+	if rec.CurrentPage != 0 || rec.Read {
+		t.Errorf("local record = %+v, want CurrentPage=0, Read=false", rec)
+	}
+
+	verifyDB, err := sql.Open("sqlite", libPath)
+	if err != nil {
+		t.Fatalf("sql.Open() (verify) error = %v", err)
+	}
+	defer verifyDB.Close()
+	var currentPage int
+	var read, hasBeenOpened bool
+	if err := verifyDB.QueryRow(`SELECT currentPage, read, hasBeenOpened FROM comic_info WHERE hash = ?`, "reset-hash").
+		Scan(&currentPage, &read, &hasBeenOpened); err != nil {
+		t.Fatalf("query comic_info: %v", err)
+	}
+	if currentPage != 1 {
+		t.Errorf("comic_info.currentPage = %d, want 1 (the first page, 1-based)", currentPage)
+	}
+	if read {
+		t.Error("comic_info.read = true, want false")
+	}
+	if hasBeenOpened {
+		t.Error("comic_info.hasBeenOpened = true, want false")
+	}
+}
+
+func TestCheckpointReset_NilWriter_ReturnsNil(t *testing.T) {
+	store := newTestStore(t)
+	if err := CheckpointReset(store, nil, "nilreset-hash"); err != nil {
+		t.Fatalf("CheckpointReset() with nil writer error = %v, want nil", err)
+	}
+}

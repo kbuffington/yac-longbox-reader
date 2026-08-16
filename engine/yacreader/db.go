@@ -182,3 +182,31 @@ func (w *Writer) WriteProgress(hash string, currentPage int, read bool) error {
 	}
 	return nil
 }
+
+// ResetProgress clears hash's stored progress entirely: back to the
+// first page, unread, and not-yet-opened. Unlike WriteProgress, which
+// always sets hasBeenOpened=1 (a comic actually being read is
+// definitionally "opened"), this is the one write path that can ever
+// set it back to 0 -- for the grid's "Mark as unread" clear-progress
+// action, explicitly undoing that so a cleared comic reads as
+// genuinely untouched again rather than "page 1 of N". Only these four
+// columns are ever touched, same as WriteProgress; same
+// ErrComicNotFound behavior too.
+func (w *Writer) ResetProgress(hash string) error {
+	result, err := w.sql.Exec(`
+		UPDATE comic_info
+		SET currentPage = 1, read = 0, hasBeenOpened = 0, lastTimeOpened = ?
+		WHERE hash = ?`,
+		time.Now().Unix(), hash)
+	if err != nil {
+		return wrapQueryErr(fmt.Sprintf("reset progress for hash %q", hash), err)
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("reset progress for hash %q: %w", hash, err)
+	}
+	if rowsAffected == 0 {
+		return fmt.Errorf("reset progress for hash %q: %w", hash, ErrComicNotFound)
+	}
+	return nil
+}

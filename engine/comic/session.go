@@ -140,24 +140,51 @@ func Checkpoint(store *progress.Store, writer *yacreader.Writer, hash string) er
 		return nil
 	}
 
+	if err := retryOnBusy(func() error { return writer.WriteProgress(hash, rec.CurrentPage, rec.Read) }); err != nil {
+		return fmt.Errorf("checkpoint %q: write progress: %w", hash, err)
+	}
+	if err := store.SetSynced(hash, rec.CurrentPage, rec.Read); err != nil {
+		return fmt.Errorf("checkpoint %q: mark synced: %w", hash, err)
+	}
+	return nil
+}
+
+// CheckpointReset pushes hash's progress back to library.ydb as fully
+// reset (first page, unread, not-yet-opened) rather than whatever the
+// local Progress Store currently holds, and marks the local record
+// synced to match -- for the grid's "Mark as unread" clear-progress
+// action (enginestate.State.ClearProgress).
+func CheckpointReset(store *progress.Store, writer *yacreader.Writer, hash string) error {
+	if writer == nil {
+		return nil
+	}
+
+	if err := retryOnBusy(func() error { return writer.ResetProgress(hash) }); err != nil {
+		return fmt.Errorf("checkpoint reset %q: write progress: %w", hash, err)
+	}
+	if err := store.SetSynced(hash, 0, false); err != nil {
+		return fmt.Errorf("checkpoint reset %q: mark synced: %w", hash, err)
+	}
+	return nil
+}
+
+// retryOnBusy calls write, retrying up to checkpointRetries additional
+// times (waiting checkpointRetryDelay between attempts) if it fails with
+// errors.Is(err, yacreader.ErrLibraryBusy) -- any other failure (e.g.
+// ErrComicNotFound) is not retried. Shared by Checkpoint/CheckpointReset,
+// which differ only in what they write.
+func retryOnBusy(write func() error) error {
 	var writeErr error
 	for attempt := 0; attempt <= checkpointRetries; attempt++ {
 		if attempt > 0 {
 			time.Sleep(checkpointRetryDelay)
 		}
-		writeErr = writer.WriteProgress(hash, rec.CurrentPage, rec.Read)
+		writeErr = write()
 		if writeErr == nil || !errors.Is(writeErr, yacreader.ErrLibraryBusy) {
 			break
 		}
 	}
-	if writeErr != nil {
-		return fmt.Errorf("checkpoint %q: write progress: %w", hash, writeErr)
-	}
-
-	if err := store.SetSynced(hash, rec.CurrentPage, rec.Read); err != nil {
-		return fmt.Errorf("checkpoint %q: mark synced: %w", hash, err)
-	}
-	return nil
+	return writeErr
 }
 
 func openArchive(path string) (archive.Archive, error) {
