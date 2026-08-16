@@ -175,6 +175,41 @@ func (m mutedTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) c
 	return m.Theme.Color(name, variant)
 }
 
+// titleStatusLayout puts the status line right below the title's actual
+// height (1 or 2 lines) instead of always reserving tileLabelLines'
+// worth of space. MinSize stays fixed regardless of title length, same
+// reasoning as folderCoverLayout: widget.GridWrap sizes every grid cell
+// from one measurement (see tileImageWidth's doc comment).
+//
+// measure is a second, untruncated label kept in sync with the real one
+// purely for querying wrapped height: a Truncation-enabled Label's own
+// MinSize always reports its collapsible single-line size, not its
+// wrapped height at the current width (Fyne 2.8.0's RichText behavior).
+type titleStatusLayout struct {
+	measure                           *widget.Label
+	maxTitleHeight, statusHeight, gap float32
+}
+
+func (l titleStatusLayout) MinSize(_ []fyne.CanvasObject) fyne.Size {
+	return fyne.NewSize(tileImageWidth, l.maxTitleHeight+l.gap+l.statusHeight)
+}
+
+func (l titleStatusLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+	label, status := objects[0].(*widget.Label), objects[1]
+
+	l.measure.SetText(label.Text)
+	l.measure.Resize(fyne.NewSize(size.Width, l.maxTitleHeight))
+	titleHeight := l.measure.MinSize().Height
+	if titleHeight > l.maxTitleHeight {
+		titleHeight = l.maxTitleHeight
+	}
+	label.Move(fyne.NewPos(0, 0))
+	label.Resize(fyne.NewSize(size.Width, titleHeight))
+
+	status.Move(fyne.NewPos(0, titleHeight+l.gap))
+	status.Resize(fyne.NewSize(size.Width, l.statusHeight))
+}
+
 // tile is one grid cell: an image (folder icon or cover), a title label,
 // and a status label underneath ("Read" / "Not read" / "Page N of M"),
 // responding to primary taps (open) and secondary taps (context menu).
@@ -236,30 +271,22 @@ func newTile() *tile {
 	label.Wrapping = fyne.TextWrapWord
 	label.Truncation = fyne.TextTruncateEllipsis
 
+	measureLabel := widget.NewLabel("")
+	measureLabel.Wrapping = fyne.TextWrapWord
+
 	statusLabel := widget.NewLabel("")
 	statusLabel.Importance = widget.LowImportance
 
 	mutedStatus := container.NewThemeOverride(statusLabel, mutedTheme{theme.DefaultTheme()})
 
 	lineHeight := fyne.MeasureText("Ag", theme.TextSize(), fyne.TextStyle{}).Height
-	titleHeight := lineHeight*tileLabelLines + theme.InnerPadding()*2
+	maxTitleHeight := lineHeight*tileLabelLines + theme.InnerPadding()*2
 	statusHeight := lineHeight + theme.InnerPadding()
-	titleBox := container.NewGridWrap(fyne.NewSize(tileImageWidth, titleHeight), label)
-	statusBox := container.NewGridWrap(fyne.NewSize(tileImageWidth, statusHeight), mutedStatus)
-	// A negative gap, not 0: widget.Label's own RichText renderer insets
-	// its text by theme.InnerPadding() on every side regardless of the
-	// box size it's given (confirmed by inspecting rendered text
-	// position, not just MinSize) -- so even at 0 VBox gap, the title's
-	// own bottom inset plus the status label's own top inset still
-	// leaves 2*InnerPadding() of dead space between the title's last
-	// line and the status text, which reads as a much bigger gap than
-	// "0 gap" suggests. A 2-line title's last line never sits closer
-	// than exactly that 2*InnerPadding() to titleBox's bottom edge
-	// (also confirmed by measurement), so pulling statusBox up by
-	// slightly less than that closes most of the gap without the two
-	// ever touching, for a title of any length.
+	// Negative, not 0: widget.Label insets its text by InnerPadding() on
+	// every side regardless of box size, so 0 gap still leaves
+	// 2*InnerPadding() of dead space between title and status.
 	titleStatusGap := -(theme.InnerPadding() * 1.5)
-	labelBox := container.New(layout.NewCustomPaddedVBoxLayout(titleStatusGap), titleBox, statusBox)
+	labelBox := container.New(titleStatusLayout{measure: measureLabel, maxTitleHeight: maxTitleHeight, statusHeight: statusHeight, gap: titleStatusGap}, label, mutedStatus)
 
 	stackLayerBack := canvas.NewRectangle(folderStackBackFillColor)
 	stackLayerBack.StrokeColor = folderStackBackStrokeColor

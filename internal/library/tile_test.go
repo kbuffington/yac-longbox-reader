@@ -107,6 +107,47 @@ func TestTile_LongTitleActuallyWrapsToTwoLines(t *testing.T) {
 	}
 }
 
+// tileTitleHeight returns a fresh tile's title label height after
+// layout. Fresh tile each call: Resize no-ops when the target size
+// already matches the current one, and tl.MinSize() is deliberately
+// fixed regardless of title length (see titleStatusLayout).
+func tileTitleHeight(t *testing.T, title string) float32 {
+	t.Helper()
+	tl := newTile()
+	tl.label.SetText(title)
+	w := test.NewTempWindow(t, tl)
+	w.Resize(fyne.NewSize(400, 400))
+	tl.Resize(tl.MinSize())
+	return tl.label.Size().Height
+}
+
+// TestTile_TitleHeight_ShrinksForShortTitle is the regression test for a
+// real complaint: the title box always reserved 2 lines' height even
+// when the title only needed 1, leaving a gap above the status line.
+func TestTile_TitleHeight_ShrinksForShortTitle(t *testing.T) {
+	shortHeight := tileTitleHeight(t, "Hi")
+	longHeight := tileTitleHeight(t, "This Is A Very Long Comic Book Title That Should Definitely Wrap")
+
+	if shortHeight >= longHeight {
+		t.Errorf("short-title label height = %v, want less than long-title (2-line) height %v", shortHeight, longHeight)
+	}
+}
+
+// TestTile_MinSize_UnaffectedByTitleLength confirms grid cells stay
+// uniform (widget.GridWrap sizes every cell from one measurement) even
+// though the title/status split within that budget now varies.
+func TestTile_MinSize_UnaffectedByTitleLength(t *testing.T) {
+	short := newTile()
+	short.label.SetText("Hi")
+
+	long := newTile()
+	long.label.SetText("This Is A Very Long Comic Book Title That Should Definitely Wrap")
+
+	if short.MinSize() != long.MinSize() {
+		t.Errorf("MinSize() differs by title length: short=%v long=%v, want equal", short.MinSize(), long.MinSize())
+	}
+}
+
 // TestMutedTheme_Color_RedirectsDisabledToPlaceHolder is the regression
 // test for a real complaint: theme.ColorNameDisabled (what
 // widget.LowImportance uses) is deliberately very low contrast in both
