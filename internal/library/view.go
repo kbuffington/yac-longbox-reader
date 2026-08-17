@@ -36,6 +36,22 @@ import (
 // tilePadding (tile.go) instead achieves the same visual spacing without
 // touching GridWrap's own internals.
 //
+// Also redirects SizeNameText to tile.go's titleTextSize() -- every
+// tile's title label deliberately carries no per-tile theme override of
+// its own (unlike the status line's mutedTheme, which opens its own
+// isolated scope; see mutedTheme's doc comment), specifically so its
+// font size shrinks via this shared ancestor while its color still
+// cascades down from here too, same as every other color this override
+// doesn't touch -- composing correctly with baseTheme/libraryDarkTheme's
+// "Background color: black" setting below. Confirmed the hard way: an
+// earlier version wrapped the title label directly in its own
+// ThemeOverride to shrink just its size, and that per-tile override
+// silently disconnected its color from this cascade too (a
+// container.NewThemeOverride'd widget is a hard scope boundary an
+// ancestor's own theme changes can never reach back through), rendering
+// visibly dimmer than intended regardless of the "black background"
+// setting.
+//
 // Delegates every other color/size (and all fonts/icons, via the
 // embedded Theme) unchanged, so nothing else in the app is affected.
 type gridThemeOverride struct {
@@ -47,6 +63,13 @@ func (n gridThemeOverride) Color(name fyne.ThemeColorName, variant fyne.ThemeVar
 		return color.Transparent
 	}
 	return n.Theme.Color(name, variant)
+}
+
+func (n gridThemeOverride) Size(name fyne.ThemeSizeName) float32 {
+	if name == theme.SizeNameText {
+		return titleTextSize()
+	}
+	return n.Theme.Size(name)
 }
 
 // Engine is the subset of *enginestate.State the Library view needs.

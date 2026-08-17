@@ -181,15 +181,16 @@ func TestMutedTheme_Color_PassesThroughOtherNames(t *testing.T) {
 	}
 }
 
-// TestMutedTheme_Size_RedirectsTextToStatusTextSize confirms the status
+// TestMutedTheme_Size_RedirectsTextToCaptionSize confirms the status
 // label renders smaller than the title, same redirect-one-lookup shape
 // as Color above, just for Size.
-func TestMutedTheme_Size_RedirectsTextToStatusTextSize(t *testing.T) {
+func TestMutedTheme_Size_RedirectsTextToCaptionSize(t *testing.T) {
 	base := theme.DefaultTheme()
 	mt := mutedTheme{base}
 
-	if got := mt.Size(theme.SizeNameText); got != statusTextSize() {
-		t.Errorf("Size(SizeNameText) = %v, want statusTextSize() = %v", got, statusTextSize())
+	want := base.Size(theme.SizeNameCaptionText)
+	if got := mt.Size(theme.SizeNameText); got != want {
+		t.Errorf("Size(SizeNameText) = %v, want SizeNameCaptionText = %v", got, want)
 	}
 }
 
@@ -204,17 +205,18 @@ func TestMutedTheme_Size_PassesThroughOtherNames(t *testing.T) {
 	}
 }
 
-// TestStatusTextSize_BetweenCaptionAndTextSize mirrors
+// TestTitleTextSize_BetweenCaptionAndTextSize mirrors
 // internal/settings/bookmarksdialog.go's rowTextSize -- an intermediate
-// size, smaller than the title but more legible than full caption size.
-func TestStatusTextSize_BetweenCaptionAndTextSize(t *testing.T) {
+// size, smaller than the theme's normal text size but more legible than
+// full caption size (which the status line below the title uses).
+func TestTitleTextSize_BetweenCaptionAndTextSize(t *testing.T) {
 	base := theme.DefaultTheme()
 	text := base.Size(theme.SizeNameText)
 	caption := base.Size(theme.SizeNameCaptionText)
 
-	got := statusTextSize()
+	got := titleTextSize()
 	if got <= caption || got >= text {
-		t.Errorf("statusTextSize() = %v, want strictly between caption (%v) and text (%v)", got, caption, text)
+		t.Errorf("titleTextSize() = %v, want strictly between caption (%v) and text (%v)", got, caption, text)
 	}
 }
 

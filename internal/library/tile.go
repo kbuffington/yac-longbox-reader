@@ -164,9 +164,9 @@ const tileLabelLines = 2
 // inactive controls, not secondary-but-still-legible text like the
 // status line. PlaceHolder's color (#888888 light / #b2b2b2 dark) is
 // still visibly muted but stays readable. Also redirects the text size
-// to statusTextSize, smaller than the title. Delegates every other
-// color/size/font/icon lookup unchanged, same pattern as
-// gridThemeOverride in view.go.
+// to the wrapped theme's caption size, smaller than the title.
+// Delegates every other color/size/font/icon lookup unchanged, same
+// pattern as gridThemeOverride in view.go.
 type mutedTheme struct {
 	fyne.Theme
 }
@@ -180,32 +180,48 @@ func (m mutedTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) c
 
 func (m mutedTheme) Size(name fyne.ThemeSizeName) float32 {
 	if name == theme.SizeNameText {
-		return statusTextSize()
+		return m.Theme.Size(theme.SizeNameCaptionText)
 	}
 	return m.Theme.Size(name)
 }
 
-// statusTextSize is the status line's font size -- midway between the
+// titleTextSize is the tile title's font size -- midway between the
 // theme's text and caption sizes, same intermediate-size idea as
 // internal/settings/bookmarksdialog.go's rowTextSize.
-func statusTextSize() float32 {
+func titleTextSize() float32 {
 	base := theme.DefaultTheme()
 	return (base.Size(theme.SizeNameText) + base.Size(theme.SizeNameCaptionText)) / 2
 }
 
 // titleStatusLayout puts the status line right below the title's actual
-// height (1 or 2 lines) instead of always reserving tileLabelLines'
-// worth of space. MinSize stays fixed regardless of title length, same
-// reasoning as folderCoverLayout: widget.GridWrap sizes every grid cell
-// from one measurement (see tileImageWidth's doc comment).
+// height (1 line or tileLabelLines) instead of always reserving
+// tileLabelLines' worth of space. MinSize stays fixed regardless of
+// title length, same reasoning as folderCoverLayout: widget.GridWrap
+// sizes every grid cell from one measurement (see tileImageWidth's doc
+// comment).
 //
-// measure is a second, untruncated label kept in sync with the real one
-// purely for querying wrapped height: a Truncation-enabled Label's own
-// MinSize always reports its collapsible single-line size, not its
-// wrapped height at the current width (Fyne 2.8.0's RichText behavior).
+// Layout decides 1 line vs. tileLabelLines by directly comparing the
+// title's own unwrapped fyne.MeasureText width against the available
+// width (size.Width minus the label's own left+right InnerPadding()
+// inset, same as widget.Label/RichText's own internal wrap-width
+// formula), rather than asking a second scratch *widget.Label to report
+// its own wrapped MinSize. That's a deliberate simplification, not a
+// loss of accuracy: tileLabelLines is capped at 2, so "does the whole
+// title fit on one line" is the only distinction that ever matters, and
+// fyne.MeasureText is the exact primitive Fyne's own RichText word-wrap
+// uses internally (widget/richtext.go's lineBounds) to make that same
+// call, so this reaches an identical 1-vs-more-than-1 answer without a
+// second widget at all -- and, unlike an earlier version of this that
+// used one, it measures at titleTextSize() exactly, matching the real
+// title label's rendered size pixel-for-pixel (that earlier mismatched
+// estimate pushed the status line down by a few px for every
+// single-line title). See newTile's lineSpacing comment for the other
+// half of that earlier version's trouble: the box height fed to
+// label.Resize below has to clear Fyne's own internal per-line height
+// with real margin, or a Truncation-enabled label can panic deep in
+// RichText's word-wrap the next time a title goes from short to long.
 type titleStatusLayout struct {
-	measure                           *widget.Label
-	maxTitleHeight, statusHeight, gap float32
+	oneLineHeight, maxTitleHeight, statusHeight, gap float32
 }
 
 func (l titleStatusLayout) MinSize(_ []fyne.CanvasObject) fyne.Size {
@@ -215,10 +231,10 @@ func (l titleStatusLayout) MinSize(_ []fyne.CanvasObject) fyne.Size {
 func (l titleStatusLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	label, status := objects[0].(*widget.Label), objects[1]
 
-	l.measure.SetText(label.Text)
-	l.measure.Resize(fyne.NewSize(size.Width, l.maxTitleHeight))
-	titleHeight := l.measure.MinSize().Height
-	if titleHeight > l.maxTitleHeight {
+	titleHeight := l.oneLineHeight
+	availableWidth := size.Width - theme.InnerPadding()*2
+	textWidth := fyne.MeasureText(label.Text, titleTextSize(), fyne.TextStyle{}).Width
+	if textWidth > availableWidth {
 		titleHeight = l.maxTitleHeight
 	}
 	label.Move(fyne.NewPos(0, 0))
@@ -289,23 +305,30 @@ func newTile() *tile {
 	label.Wrapping = fyne.TextWrapWord
 	label.Truncation = fyne.TextTruncateEllipsis
 
-	measureLabel := widget.NewLabel("")
-	measureLabel.Wrapping = fyne.TextWrapWord
-
 	statusLabel := widget.NewLabel("")
 	statusLabel.Importance = widget.LowImportance
 
 	mutedStatus := container.NewThemeOverride(statusLabel, mutedTheme{theme.DefaultTheme()})
 
-	lineHeight := fyne.MeasureText("Ag", theme.TextSize(), fyne.TextStyle{}).Height
-	statusLineHeight := fyne.MeasureText("Ag", statusTextSize(), fyne.TextStyle{}).Height
-	maxTitleHeight := lineHeight*tileLabelLines + theme.InnerPadding()*2
+	base := theme.DefaultTheme()
+	lineHeight := fyne.MeasureText("Ag", titleTextSize(), fyne.TextStyle{}).Height
+	statusLineHeight := fyne.MeasureText("Ag", base.Size(theme.SizeNameCaptionText), fyne.TextStyle{}).Height
+	// lineSpacing is safety margin, confirmed necessary the hard way: with
+	// none, this hand-computed height sits exactly on the knife's edge of
+	// RichText's own internal row-height check (widget/richtext.go's
+	// updateRowBounds), and a Truncation-enabled label (like label below)
+	// panics on bounds[-1] the instant its own measurement comes out even
+	// a hair taller than this estimate -- reproduced by SetText-ing a
+	// single-line title's label straight to a long, wrapping one.
+	lineSpacing := base.Size(theme.SizeNameLineSpacing)
+	oneLineHeight := lineHeight + lineSpacing + theme.InnerPadding()*2
+	maxTitleHeight := lineHeight*tileLabelLines + lineSpacing + theme.InnerPadding()*2
 	statusHeight := statusLineHeight + theme.InnerPadding()
 	// Negative, not 0: widget.Label insets its text by InnerPadding() on
 	// every side regardless of box size, so 0 gap still leaves
 	// 2*InnerPadding() of dead space between title and status.
-	titleStatusGap := -(theme.InnerPadding() * 1.5)
-	labelBox := container.New(titleStatusLayout{measure: measureLabel, maxTitleHeight: maxTitleHeight, statusHeight: statusHeight, gap: titleStatusGap}, label, mutedStatus)
+	titleStatusGap := -(theme.InnerPadding() * 1.8)
+	labelBox := container.New(titleStatusLayout{oneLineHeight: oneLineHeight, maxTitleHeight: maxTitleHeight, statusHeight: statusHeight, gap: titleStatusGap}, label, mutedStatus)
 
 	stackLayerBack := canvas.NewRectangle(folderStackBackFillColor)
 	stackLayerBack.StrokeColor = folderStackBackStrokeColor
