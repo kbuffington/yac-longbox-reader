@@ -201,13 +201,11 @@ func titleTextSize() float32 {
 // comment).
 //
 // Layout decides 1 line vs. tileLabelLines by directly comparing the
-// title's own unwrapped fyne.MeasureText width against the available
-// width (size.Width minus the label's own left+right InnerPadding()
-// inset, same as widget.Label/RichText's own internal wrap-width
-// formula), rather than asking a second scratch *widget.Label to report
-// its own wrapped MinSize. That's a deliberate simplification, not a
-// loss of accuracy: tileLabelLines is capped at 2, so "does the whole
-// title fit on one line" is the only distinction that ever matters, and
+// title's own unwrapped fyne.MeasureText width against size.Width,
+// rather than asking a second scratch *widget.Label to report its own
+// wrapped MinSize. That's a deliberate simplification, not a loss of
+// accuracy: tileLabelLines is capped at 2, so "does the whole title fit
+// on one line" is the only distinction that ever matters, and
 // fyne.MeasureText is the exact primitive Fyne's own RichText word-wrap
 // uses internally (widget/richtext.go's lineBounds) to make that same
 // call, so this reaches an identical 1-vs-more-than-1 answer without a
@@ -220,6 +218,18 @@ func titleTextSize() float32 {
 // label.Resize below has to clear Fyne's own internal per-line height
 // with real margin, or a Truncation-enabled label can panic deep in
 // RichText's word-wrap the next time a title goes from short to long.
+//
+// Layout moves/widens both label and status by InnerPadding() on each
+// side, past size.Width, to cancel out widget.Label's own left+right
+// InnerPadding() inset -- otherwise the *visible* text sits InnerPadding
+// in from a comic tile's flush cover edges (a folder tile's inset,
+// stacked cover happens to come close to InnerPadding too, so this was
+// easy to miss there). This deliberately targets tileImageWidth -- a
+// single, flush comic cover's own width -- not whatever a specific
+// tile's cover is actually inset to (see folderCoverLayout): title and
+// status should line up with a comic's cover, the same for every tile,
+// whether that tile's own cover happens to be flush or (for a folder
+// with a stack showing) inset.
 type titleStatusLayout struct {
 	oneLineHeight, maxTitleHeight, statusHeight, gap float32
 }
@@ -230,18 +240,18 @@ func (l titleStatusLayout) MinSize(_ []fyne.CanvasObject) fyne.Size {
 
 func (l titleStatusLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	label, status := objects[0].(*widget.Label), objects[1]
+	inset := theme.InnerPadding()
 
 	titleHeight := l.oneLineHeight
-	availableWidth := size.Width - theme.InnerPadding()*2
 	textWidth := fyne.MeasureText(label.Text, titleTextSize(), fyne.TextStyle{}).Width
-	if textWidth > availableWidth {
+	if textWidth > size.Width {
 		titleHeight = l.maxTitleHeight
 	}
-	label.Move(fyne.NewPos(0, 0))
-	label.Resize(fyne.NewSize(size.Width, titleHeight))
+	label.Move(fyne.NewPos(-inset, 0))
+	label.Resize(fyne.NewSize(size.Width+inset*2, titleHeight))
 
-	status.Move(fyne.NewPos(0, titleHeight+l.gap))
-	status.Resize(fyne.NewSize(size.Width, l.statusHeight))
+	status.Move(fyne.NewPos(-inset, titleHeight+l.gap))
+	status.Resize(fyne.NewSize(size.Width+inset*2, l.statusHeight))
 }
 
 // tile is one grid cell: an image (folder icon or cover), a title label,
