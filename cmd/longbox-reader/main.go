@@ -681,7 +681,9 @@ func main() {
 	// Fyne stores its preferences under a separate %AppData%/fyne/<ID>
 	// subtree, so there's no overlap with internal/config's own file.
 	fyneApp := app.NewWithID("longbox-reader")
+	fyneApp.SetIcon(appIcon)
 	win := fyneApp.NewWindow(appTitle)
+	win.SetIcon(appIcon)
 
 	// Fyne windows reserve theme.Padding() around their content by
 	// default, showing the canvas's own background color (light grey/
