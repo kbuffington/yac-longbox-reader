@@ -176,19 +176,20 @@ func (m mutedTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) c
 	return m.Theme.Color(name, variant)
 }
 
+// also used for status text
 func (m mutedTheme) Size(name fyne.ThemeSizeName) float32 {
 	if name == theme.SizeNameText {
-		return m.Theme.Size(theme.SizeNameCaptionText)
+		// return m.Theme.Size(theme.SizeNameCaptionText)
+		return 11.5
 	}
 	return m.Theme.Size(name)
 }
 
-// titleTextSize is the tile title's font size -- midway between the
-// theme's text and caption sizes, same intermediate-size idea as
-// internal/settings/bookmarksdialog.go's rowTextSize.
+// titleTextSize is the tile title's font size
 func titleTextSize() float32 {
-	base := theme.DefaultTheme()
-	return (base.Size(theme.SizeNameText) + base.Size(theme.SizeNameCaptionText)) / 2
+	// base := theme.DefaultTheme()
+	// return (base.Size(theme.SizeNameText) + base.Size(theme.SizeNameCaptionText)) / 2
+	return 13 
 }
 
 // titleStatusLayout puts the status line right below the title's actual
@@ -209,13 +210,7 @@ func titleTextSize() float32 {
 // call, so this reaches an identical 1-vs-more-than-1 answer without a
 // second widget at all -- and, unlike an earlier version of this that
 // used one, it measures at titleTextSize() exactly, matching the real
-// title label's rendered size pixel-for-pixel (that earlier mismatched
-// estimate pushed the status line down by a few px for every
-// single-line title). See newTile's lineSpacing comment for the other
-// half of that earlier version's trouble: the box height fed to
-// label.Resize below has to clear Fyne's own internal per-line height
-// with real margin, or a Truncation-enabled label can panic deep in
-// RichText's word-wrap the next time a title goes from short to long.
+// title label's rendered size pixel-for-pixel.
 //
 // Layout moves/widens both label and status by InnerPadding() on each
 // side, past size.Width, to cancel out widget.Label's own left+right
