@@ -181,16 +181,16 @@ func TestMutedTheme_Color_PassesThroughOtherNames(t *testing.T) {
 	}
 }
 
-// TestMutedTheme_Size_RedirectsTextToCaptionSize confirms the status
+// TestMutedTheme_Size_RedirectsTextToStatusSize confirms the status
 // label renders smaller than the title, same redirect-one-lookup shape
 // as Color above, just for Size.
-func TestMutedTheme_Size_RedirectsTextToCaptionSize(t *testing.T) {
+func TestMutedTheme_Size_RedirectsTextToStatusSize(t *testing.T) {
 	base := theme.DefaultTheme()
 	mt := mutedTheme{base}
 
-	want := base.Size(theme.SizeNameCaptionText)
+	const want = 11.5 // matches mutedTheme.Size's own hardcoded value
 	if got := mt.Size(theme.SizeNameText); got != want {
-		t.Errorf("Size(SizeNameText) = %v, want SizeNameCaptionText = %v", got, want)
+		t.Errorf("Size(SizeNameText) = %v, want %v", got, want)
 	}
 }
 

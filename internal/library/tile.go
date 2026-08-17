@@ -189,7 +189,7 @@ func (m mutedTheme) Size(name fyne.ThemeSizeName) float32 {
 func titleTextSize() float32 {
 	// base := theme.DefaultTheme()
 	// return (base.Size(theme.SizeNameText) + base.Size(theme.SizeNameCaptionText)) / 2
-	return 13 
+	return 13
 }
 
 // titleStatusLayout puts the status line right below the title's actual
