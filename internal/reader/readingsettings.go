@@ -18,6 +18,7 @@ type readingSettingsDialog struct {
 	detectBordersCheck    *widget.Check
 	sensitivityToggle     *toggleSwitch
 	showProgressRingCheck *widget.Check
+	showPageNumberCheck   *widget.Check
 	closeBtn              *widget.Button
 }
 
@@ -43,14 +44,20 @@ type readingSettingsDialog struct {
 // onShowProgressRingChanged reports a change immediately, same
 // apply-immediately pattern as the rest of this dialog.
 //
-// autoDetectCheck/detectBordersCheck/showProgressRingCheck are seeded by
-// setting Checked directly (not via SetChecked, which fires OnChanged as
-// a side effect whenever the value differs from the widget's own
-// zero-value default -- see readingsettings_test.go's
-// seeding-doesn't-fire-OnChanged tests) -- mirrors newToggleSwitch's
-// identical reasoning for seeding Toggled via its own struct literal
-// instead of SetToggled.
-func showReadingSettings(win fyne.Window, backgroundBlack bool, onChanged func(black bool), autoDetectSpreads bool, onAutoDetectChanged func(auto bool), detectBorders bool, onDetectBordersChanged func(detect bool), borderSensitive bool, onBorderSensitivityChanged func(sensitive bool), showProgressRing bool, onShowProgressRingChanged func(show bool)) *readingSettingsDialog {
+// showPageNumber seeds the "Always show page number" checkbox -- the
+// current page number centered inside that same ring (see
+// progressring.go's pageText/SetShowPageNumber). onShowPageNumberChanged
+// reports a change immediately, same apply-immediately pattern as the
+// rest of this dialog.
+//
+// autoDetectCheck/detectBordersCheck/showProgressRingCheck/
+// showPageNumberCheck are seeded by setting Checked directly (not via
+// SetChecked, which fires OnChanged as a side effect whenever the value
+// differs from the widget's own zero-value default -- see
+// readingsettings_test.go's seeding-doesn't-fire-OnChanged tests) --
+// mirrors newToggleSwitch's identical reasoning for seeding Toggled via
+// its own struct literal instead of SetToggled.
+func showReadingSettings(win fyne.Window, backgroundBlack bool, onChanged func(black bool), autoDetectSpreads bool, onAutoDetectChanged func(auto bool), detectBorders bool, onDetectBordersChanged func(detect bool), borderSensitive bool, onBorderSensitivityChanged func(sensitive bool), showProgressRing bool, onShowProgressRingChanged func(show bool), showPageNumber bool, onShowPageNumberChanged func(show bool)) *readingSettingsDialog {
 	d := &readingSettingsDialog{}
 	// Toggled represents black directly -- no negation needed, matching
 	// the Library Settings dialog's "Background color" toggle (see
@@ -78,6 +85,9 @@ func showReadingSettings(win fyne.Window, backgroundBlack bool, onChanged func(b
 	d.showProgressRingCheck = widget.NewCheck("", onShowProgressRingChanged)
 	d.showProgressRingCheck.Checked = showProgressRing
 
+	d.showPageNumberCheck = widget.NewCheck("", onShowPageNumberChanged)
+	d.showPageNumberCheck.Checked = showPageNumber
+
 	// White then Black, not Black then White: toggleSwitchRenderer.Layout
 	// slides the indicator right when Toggled is true, and Toggled here
 	// represents black -- the right-hand label must be whichever state
@@ -91,6 +101,7 @@ func showReadingSettings(win fyne.Window, backgroundBlack bool, onChanged func(b
 		widget.NewFormItem("Detect page borders", d.detectBordersCheck),
 		widget.NewFormItem("Border sensitivity", sensitivityRow),
 		widget.NewFormItem("Show circular progress bar", d.showProgressRingCheck),
+		widget.NewFormItem("Always show page number", d.showPageNumberCheck),
 	)
 
 	d.dialog = dialog.NewCustomWithoutButtons("Reading Settings", content, win)

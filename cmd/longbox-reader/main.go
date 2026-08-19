@@ -495,6 +495,8 @@ func (a *application) openComicInReader(c yacreader.Comic, landOnLastPageIfRead 
 				OnBorderSensitivityChanged: a.onReaderBorderSensitivityChanged,
 				ShowProgressRing:           a.cfg.ReaderShowProgressRing,
 				OnShowProgressRingChanged:  a.onReaderShowProgressRingChanged,
+				ShowPageNumber:             a.cfg.ReaderShowPageNumber,
+				OnShowPageNumberChanged:    a.onReaderShowPageNumberChanged,
 				HasPreviousComic:           hasPrevious,
 				HasNextComic:               hasNext,
 				PreviousCoverPath:          prevCoverPath,
@@ -605,6 +607,13 @@ func (a *application) onReaderBorderSensitivityChanged(sensitive bool) {
 
 func (a *application) onReaderShowProgressRingChanged(show bool) {
 	a.cfg.ReaderShowProgressRing = show
+	if err := config.Save(a.configPath, a.cfg); err != nil {
+		dialog.ShowError(err, a.win)
+	}
+}
+
+func (a *application) onReaderShowPageNumberChanged(show bool) {
+	a.cfg.ReaderShowPageNumber = show
 	if err := config.Save(a.configPath, a.cfg); err != nil {
 		dialog.ShowError(err, a.win)
 	}
@@ -769,6 +778,7 @@ func main() {
 		a.cfg.HideFileExtensions = true
 		a.cfg.ReaderSpreadAutoDetect = true
 		a.cfg.ReaderShowProgressRing = true
+		a.cfg.ReaderShowPageNumber = true
 		a.cfg.LibraryBlackBackground = true
 		a.cfg.ReaderBackgroundBlack = true
 		a.openSettings()

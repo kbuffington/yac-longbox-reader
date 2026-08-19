@@ -150,6 +150,7 @@ func TestSave_ThenLoad_RoundTrips(t *testing.T) {
 		ReaderDetectBorders:            true,
 		ReaderBorderDetectionSensitive: true,
 		ReaderShowProgressRing:         true,
+		ReaderShowPageNumber:           true,
 		LibraryBlackBackground:         true,
 		SelectNextUnreadInFolder:       true,
 		Bookmarks: []Bookmark{

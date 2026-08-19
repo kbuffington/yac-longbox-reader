@@ -89,7 +89,11 @@ type Bookmark struct {
 // progressring.go/readingsettings.go): an always-visible page-progress
 // ring in the bottom-right corner of the Reader screen.
 // Seeded true for brand-new installs (see cmd/longbox-reader/main.go's
-// new-install branch). LibraryBlackBackground is the Settings dialog's
+// new-install branch). ReaderShowPageNumber is the Reading Settings
+// "Always show page number" checkbox: the current page number centered
+// inside that same ring. Also seeded true for brand-new installs only --
+// existing configs upgrading without the field simply get Go's zero
+// value (false) rather than any migration. LibraryBlackBackground is the Settings dialog's
 // "Background color" Black/White toggle for the Library view.
 // SelectNextUnreadInFolder is the Settings dialog's "Select next unread
 // in folder" checkbox: zero value false = off (the default), no seeding
@@ -109,6 +113,7 @@ type Config struct {
 	ReaderDetectBorders            bool            `json:"readerDetectBorders,omitempty"`
 	ReaderBorderDetectionSensitive bool            `json:"readerBorderDetectionSensitive,omitempty"`
 	ReaderShowProgressRing         bool            `json:"readerShowProgressRing,omitempty"`
+	ReaderShowPageNumber           bool            `json:"readerShowPageNumber,omitempty"`
 	LibraryBlackBackground         bool            `json:"libraryBlackBackground,omitempty"`
 	SelectNextUnreadInFolder       bool            `json:"selectNextUnreadInFolder,omitempty"`
 	Bookmarks                      []Bookmark      `json:"bookmarks,omitempty"`

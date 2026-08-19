@@ -281,6 +281,25 @@ func newTestViewWithProgressRing(win fyne.Window, worker *engineworker.Worker, s
 	return v, pending
 }
 
+// newTestViewWithPageNumber is newTestView plus explicit control over the
+// showPageNumber constructor param and its change callback, for tests
+// exercising the "Always show page number" feature.
+func newTestViewWithPageNumber(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, showPageNumber bool, onShowPageNumberChanged func(bool)) (*View, chan func()) {
+	pending := make(chan func(), 8)
+	opts := Options{
+		FirstPage:               firstPage,
+		OnBack:                  func() {},
+		BackgroundBlack:         true,
+		PageMode:                PageDisplaySingle,
+		ShowProgressRing:        true,
+		ShowPageNumber:          showPageNumber,
+		OnShowPageNumberChanged: onShowPageNumberChanged,
+		OnToggleFullScreen:      testToggleFullScreen(win),
+	}
+	v := newView(win, worker, state, opts, func(fn func()) { pending <- fn })
+	return v, pending
+}
+
 // newTestViewWithNeighboringComics is newTestView plus explicit control
 // over the HasPreviousComic/HasNextComic constructor params, for tests
 // exercising progressBar's skip-to-previous/skip-to-next-comic buttons'
@@ -2279,6 +2298,49 @@ func TestView_ProgressRing_SettingOff_StaysHiddenAcrossBarsToggle(t *testing.T) 
 
 	if v.progressRing.Visible() {
 		t.Error("progressRing.Visible() = true after hideBars(), want false (ShowProgressRing setting is off)")
+	}
+}
+
+func TestView_PageNumber_InitialVisibility_FromConstructorParam(t *testing.T) {
+	_ = test.NewApp()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+	vOn, _ := newTestViewWithPageNumber(win, worker, engine, testPage(), true, nil)
+	if !vOn.progressRing.pageText.Visible() {
+		t.Error("progressRing.pageText.Visible() = false with showPageNumber=true, want true")
+	}
+
+	win2 := test.NewTempWindow(t, widget.NewLabel(""))
+	engine2 := &fakeEngine{pages: testPages(1), current: 0}
+	worker2 := engineworker.New()
+	defer worker2.Close()
+	vOff, _ := newTestViewWithPageNumber(win2, worker2, engine2, testPage(), false, nil)
+	if vOff.progressRing.pageText.Visible() {
+		t.Error("progressRing.pageText.Visible() = true with showPageNumber=false, want false")
+	}
+}
+
+func TestView_SetShowPageNumber_TogglesVisibilityAndCallsCallback(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	var called bool
+	var gotShow bool
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithPageNumber(win, worker, engine, testPage(), false, func(show bool) { called = true; gotShow = show })
+
+	v.setShowPageNumber(true)
+
+	if !v.progressRing.pageText.Visible() {
+		t.Error("progressRing.pageText.Visible() = false after setShowPageNumber(true), want true")
+	}
+	if !called || !gotShow {
+		t.Errorf("onShowPageNumberChanged called = %v with %v, want true with true", called, gotShow)
 	}
 }
 

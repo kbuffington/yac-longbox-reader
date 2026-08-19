@@ -2,6 +2,7 @@ package reader
 
 import (
 	"fmt"
+	"image/color"
 	"math"
 	"strings"
 
@@ -31,6 +32,10 @@ const progressRingRadius float32 = progressRingDiameter/2 - progressRingThicknes
 // relative to the window's bottom-right corner -- see bottomRightLayout.
 const progressRingBottomInset float32 = 46
 const progressRingRightInset float32 = 46
+
+// progressRingPageTextSize is the current-page number's font size,
+// centered inside the ring (see progressRing.pageText).
+const progressRingPageTextSize float32 = 10
 
 // ringSegmentsPerFullCircle is the number of straight-line chords used
 // to approximate a full 360-degree ring; a partial ring uses
@@ -100,7 +105,8 @@ func ringSVG(fraction float64, ringColor string, opacity float64) []byte {
 // package (see backbutton.go's backArrowIcons).
 type progressRing struct {
 	widget.BaseWidget
-	image *canvas.Image
+	image    *canvas.Image
+	pageText *canvas.Text
 
 	fraction float64 // 0 < fraction <= 1; see SetProgress
 
@@ -108,7 +114,8 @@ type progressRing struct {
 	// the ring's actual drawn color is derived as its opposite
 	// (backgroundColor(!pageWhite) in spirit -- here, "white"/"black"
 	// passed to ringSVG), same as backButton.colors() does for its own
-	// icon color.
+	// icon color. pageText uses the same color.White/color.Black pairing,
+	// via layoutPageText/SetPageBackgroundWhite.
 	pageWhite bool
 }
 
@@ -119,10 +126,13 @@ type progressRing struct {
 func newProgressRing(pageWhite bool) *progressRing {
 	r := &progressRing{
 		image:     canvas.NewImageFromResource(nil),
+		pageText:  canvas.NewText("", pageTextColor(pageWhite)),
 		pageWhite: pageWhite,
 	}
 	r.image.FillMode = canvas.ImageFillContain
+	r.pageText.TextSize = progressRingPageTextSize
 	r.refreshImage()
+	r.layoutPageText()
 	r.ExtendBaseWidget(r)
 	return r
 }
@@ -161,6 +171,60 @@ func (r *progressRing) SetProgress(fraction float64) {
 	r.refreshImage()
 }
 
+// SetPage updates the page number shown centered inside the ring,
+// 1-based (matching progressBar.SetCurrentPage's own page+1 display
+// convention) -- called from View.showSpread alongside SetProgress, so
+// both stay in lockstep on every page turn.
+func (r *progressRing) SetPage(page int) {
+	text := fmt.Sprintf("%d", page+1)
+	if text == r.pageText.Text {
+		return
+	}
+	r.pageText.Text = text
+	r.layoutPageText()
+}
+
+// pageTextColor mirrors refreshImage's own ringColor logic: the ring
+// (and its centered page number) are drawn in whichever of black/white
+// contrasts with the page background, not whichever pageWhite literally
+// names.
+func pageTextColor(pageWhite bool) color.Color {
+	if pageWhite {
+		return color.Black
+	}
+	return color.White
+}
+
+// layoutPageText re-centers pageText inside the ring's fixed
+// progressRingDiameter x progressRingDiameter box, sized to its own
+// current text's natural MinSize -- called whenever that text (or its
+// size/style) changes, since resizing to fit new content is not
+// something a bare canvas.Refresh() does on its own.
+func (r *progressRing) layoutPageText() {
+	textSize := r.pageText.MinSize()
+	r.pageText.Resize(textSize)
+	r.pageText.Move(fyne.NewPos(
+		(progressRingDiameter-textSize.Width)/2,
+		(progressRingDiameter-textSize.Height)/2,
+	))
+	r.pageText.Refresh()
+}
+
+// SetShowPageNumber shows or hides the page-number text centered inside
+// the ring, independent of the ring circle's own Show()/Hide() lifecycle
+// (see View.setShowPageNumber) -- the "Always show page number" Reading
+// Setting. When the ring circle itself is hidden (bars shown, or "Show
+// circular progress bar" off), the text stays hidden alongside it
+// regardless of this setting, same as any other child of a hidden
+// widget.
+func (r *progressRing) SetShowPageNumber(show bool) {
+	if show {
+		r.pageText.Show()
+	} else {
+		r.pageText.Hide()
+	}
+}
+
 // SetPageBackgroundWhite updates the ring's contrast color -- called
 // from View.setBackgroundBlack alongside backButton.SetPageBackgroundWhite.
 func (r *progressRing) SetPageBackgroundWhite(pageWhite bool) {
@@ -168,7 +232,9 @@ func (r *progressRing) SetPageBackgroundWhite(pageWhite bool) {
 		return
 	}
 	r.pageWhite = pageWhite
+	r.pageText.Color = pageTextColor(pageWhite)
 	r.refreshImage()
+	r.layoutPageText()
 }
 
 func (r *progressRing) CreateRenderer() fyne.WidgetRenderer {
@@ -185,7 +251,7 @@ type progressRingRenderer struct {
 }
 
 func (rr *progressRingRenderer) Objects() []fyne.CanvasObject {
-	return []fyne.CanvasObject{rr.ring.image}
+	return []fyne.CanvasObject{rr.ring.image, rr.ring.pageText}
 }
 
 func (rr *progressRingRenderer) MinSize() fyne.Size {
@@ -195,6 +261,7 @@ func (rr *progressRingRenderer) MinSize() fyne.Size {
 func (rr *progressRingRenderer) Layout(size fyne.Size) {
 	rr.ring.image.Resize(size)
 	rr.ring.image.Move(fyne.NewPos(0, 0))
+	rr.ring.layoutPageText()
 }
 
 func (rr *progressRingRenderer) Refresh() {

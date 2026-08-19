@@ -145,6 +145,9 @@ type View struct {
 	showProgressRing          bool
 	onShowProgressRingChanged func(show bool)
 
+	showPageNumber          bool
+	onShowPageNumberChanged func(show bool)
+
 	// onToggleFullScreen is typedKey's F/Escape fullscreen handler -- see
 	// main.go's application.toggleFullScreen doc comment for why this
 	// routes through the caller rather than calling win.SetFullScreen
@@ -224,6 +227,9 @@ type Options struct {
 	ShowProgressRing          bool
 	OnShowProgressRingChanged func(show bool)
 
+	ShowPageNumber          bool
+	OnShowPageNumberChanged func(show bool)
+
 	// HasPreviousComic/HasNextComic seed progressBar's skip-to-previous/
 	// skip-to-next-comic buttons' initial enabled state: whether another
 	// comic exists before/after this one in the folder it was opened
@@ -279,6 +285,8 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 		onBorderSensitivityChanged: opts.OnBorderSensitivityChanged,
 		showProgressRing:           opts.ShowProgressRing,
 		onShowProgressRingChanged:  opts.OnShowProgressRingChanged,
+		showPageNumber:             opts.ShowPageNumber,
+		onShowPageNumberChanged:    opts.OnShowPageNumberChanged,
 		onToggleFullScreen:         opts.OnToggleFullScreen,
 	}
 
@@ -300,6 +308,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	} else {
 		v.progressRing.Hide()
 	}
+	v.progressRing.SetShowPageNumber(opts.ShowPageNumber)
 	v.coverPanel = newCoverPanel(opts.Title, opts.CoverPath, win, v.dispatch)
 	v.backButton = newBackButton(!opts.BackgroundBlack, v.back)
 
@@ -452,6 +461,7 @@ func (v *View) showSpread(left, right image.Image, hasRight, showMore bool) {
 	v.pageArea.Refresh()
 	v.progressBar.SetCurrentPage(v.state.CurrentPage())
 	v.progressRing.SetProgress(float64(v.state.CurrentPage()+1) / float64(v.state.PageCount()))
+	v.progressRing.SetPage(v.state.CurrentPage())
 }
 
 // showBars shows both the top bar and the progress bar (plus the page
@@ -621,7 +631,7 @@ func (v *View) pageAreaScrolled(deltaY float32) {
 // state and wired to apply changes immediately via
 // setBackgroundBlack/setSpreadAutoDetect/setDetectBorders/setBorderSensitivity.
 func (v *View) openReadingSettings() {
-	showReadingSettings(v.win, v.backgroundBlack, v.setBackgroundBlack, v.autoDetectSpreads, v.setSpreadAutoDetect, v.detectBorders, v.setDetectBorders, v.borderSensitive, v.setBorderSensitivity, v.showProgressRing, v.setShowProgressRing)
+	showReadingSettings(v.win, v.backgroundBlack, v.setBackgroundBlack, v.autoDetectSpreads, v.setSpreadAutoDetect, v.detectBorders, v.setDetectBorders, v.borderSensitive, v.setBorderSensitivity, v.showProgressRing, v.setShowProgressRing, v.showPageNumber, v.setShowPageNumber)
 }
 
 // setBackgroundBlack applies a Reading Settings background-color change
@@ -720,6 +730,21 @@ func (v *View) setShowProgressRing(show bool) {
 	}
 	if v.onShowProgressRingChanged != nil {
 		v.onShowProgressRingChanged(show)
+	}
+}
+
+// setShowPageNumber applies a Reading Settings "Always show page number"
+// change immediately (shows/hides the ring's centered page-number text),
+// then reports it to the caller (persisted to config.json) via
+// onShowPageNumberChanged. No bars-interaction subtlety like
+// setShowProgressRing's own: the ring circle's own Show()/Hide() already
+// governs whether anything in it is visible at all; this only toggles
+// the text within whatever that state currently is.
+func (v *View) setShowPageNumber(show bool) {
+	v.showPageNumber = show
+	v.progressRing.SetShowPageNumber(show)
+	if v.onShowPageNumberChanged != nil {
+		v.onShowPageNumberChanged(show)
 	}
 }
 

@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"image/color"
 	"math"
 	"regexp"
 	"strconv"
@@ -172,6 +173,62 @@ func TestProgressRing_SetPageBackgroundWhite_TogglesRingColor(t *testing.T) {
 
 	if !strings.Contains(imageSVG(t, r), `stroke="black"`) {
 		t.Errorf("SVG after SetPageBackgroundWhite(true) = %q, want stroke=\"black\"", imageSVG(t, r))
+	}
+}
+
+func TestNewProgressRing_PageText_StartsAt10pt(t *testing.T) {
+	r := newProgressRing(false)
+
+	if r.pageText.TextSize != progressRingPageTextSize {
+		t.Errorf("pageText.TextSize = %v, want %v", r.pageText.TextSize, progressRingPageTextSize)
+	}
+}
+
+func TestProgressRing_SetShowPageNumber_TogglesPageTextVisibility(t *testing.T) {
+	r := newProgressRing(false)
+
+	r.SetShowPageNumber(false)
+	if r.pageText.Visible() {
+		t.Error("pageText.Visible() = true after SetShowPageNumber(false), want false")
+	}
+
+	r.SetShowPageNumber(true)
+	if !r.pageText.Visible() {
+		t.Error("pageText.Visible() = false after SetShowPageNumber(true), want true")
+	}
+}
+
+func TestProgressRing_SetPage_ShowsOneBasedPageNumber(t *testing.T) {
+	r := newProgressRing(false)
+
+	r.SetPage(0) // 0-based page index, same convention as progressBar.SetCurrentPage
+
+	if r.pageText.Text != "1" {
+		t.Errorf("pageText.Text after SetPage(0) = %q, want %q (1-based)", r.pageText.Text, "1")
+	}
+}
+
+func TestProgressRing_SetPage_CentersTextInRing(t *testing.T) {
+	r := newProgressRing(false)
+
+	r.SetPage(99) // "100" -- a wider string than "1", to exercise re-centering on width change
+
+	textSize := r.pageText.MinSize()
+	wantX := (progressRingDiameter - textSize.Width) / 2
+	wantY := (progressRingDiameter - textSize.Height) / 2
+	got := r.pageText.Position()
+	if got.X != wantX || got.Y != wantY {
+		t.Errorf("pageText.Position() after SetPage(99) = %v, want (%v, %v) (centered in the %vx%v ring)", got, wantX, wantY, progressRingDiameter, progressRingDiameter)
+	}
+}
+
+func TestProgressRing_SetPageBackgroundWhite_TogglesPageTextColor(t *testing.T) {
+	r := newProgressRing(false)
+
+	r.SetPageBackgroundWhite(true)
+
+	if r.pageText.Color != color.Black {
+		t.Errorf("pageText.Color after SetPageBackgroundWhite(true) = %v, want color.Black (contrast against a white background)", r.pageText.Color)
 	}
 }
 

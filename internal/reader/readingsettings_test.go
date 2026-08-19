@@ -11,7 +11,7 @@ func TestShowReadingSettings_SeedsToggleFromCurrentValue(t *testing.T) {
 	_ = test.NewApp()
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 
-	d := showReadingSettings(win, true, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {})
+	d := showReadingSettings(win, true, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {})
 
 	if !d.toggle.Toggled {
 		t.Error("toggle.Toggled = false, want true (seeded from backgroundBlack=true)")
@@ -27,7 +27,7 @@ func TestShowReadingSettings_ToggleChange_AppliesImmediately(t *testing.T) {
 
 	var called bool
 	var got bool
-	d := showReadingSettings(win, false, func(black bool) { called = true; got = black }, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {})
+	d := showReadingSettings(win, false, func(black bool) { called = true; got = black }, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {})
 
 	test.Tap(d.toggle)
 
@@ -40,7 +40,7 @@ func TestShowReadingSettings_SeedsAutoDetectCheckFromCurrentValue(t *testing.T) 
 	_ = test.NewApp()
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 
-	d := showReadingSettings(win, false, func(bool) {}, true, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {})
+	d := showReadingSettings(win, false, func(bool) {}, true, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {})
 
 	if !d.autoDetectCheck.Checked {
 		t.Error("autoDetectCheck.Checked = false, want true (seeded from autoDetectSpreads=true)")
@@ -58,7 +58,7 @@ func TestShowReadingSettings_SeedingAutoDetectCheck_DoesNotFireOnChanged(t *test
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 
 	var called bool
-	showReadingSettings(win, false, func(bool) {}, true, func(bool) { called = true }, false, func(bool) {}, false, func(bool) {}, false, func(bool) {})
+	showReadingSettings(win, false, func(bool) {}, true, func(bool) { called = true }, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {})
 
 	if called {
 		t.Error("onAutoDetectChanged was called during construction/seeding, want it to only fire on real user interaction")
@@ -71,7 +71,7 @@ func TestShowReadingSettings_AutoDetectCheckChange_AppliesImmediately(t *testing
 
 	var called bool
 	var got bool
-	d := showReadingSettings(win, false, func(bool) {}, false, func(auto bool) { called = true; got = auto }, false, func(bool) {}, false, func(bool) {}, false, func(bool) {})
+	d := showReadingSettings(win, false, func(bool) {}, false, func(auto bool) { called = true; got = auto }, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {})
 
 	test.Tap(d.autoDetectCheck)
 
@@ -84,7 +84,7 @@ func TestShowReadingSettings_SeedsDetectBordersCheckFromCurrentValue(t *testing.
 	_ = test.NewApp()
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 
-	d := showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, true, func(bool) {}, false, func(bool) {}, false, func(bool) {})
+	d := showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, true, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {})
 
 	if !d.detectBordersCheck.Checked {
 		t.Error("detectBordersCheck.Checked = false, want true (seeded from detectBorders=true)")
@@ -96,7 +96,7 @@ func TestShowReadingSettings_SeedingDetectBordersCheck_DoesNotFireOnChanged(t *t
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 
 	var called bool
-	showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, true, func(bool) { called = true }, false, func(bool) {}, false, func(bool) {})
+	showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, true, func(bool) { called = true }, false, func(bool) {}, false, func(bool) {}, false, func(bool) {})
 
 	if called {
 		t.Error("onDetectBordersChanged was called during construction/seeding, want it to only fire on real user interaction")
@@ -109,7 +109,7 @@ func TestShowReadingSettings_DetectBordersCheckChange_AppliesImmediately(t *test
 
 	var called bool
 	var got bool
-	d := showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, false, func(detect bool) { called = true; got = detect }, false, func(bool) {}, false, func(bool) {})
+	d := showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, false, func(detect bool) { called = true; got = detect }, false, func(bool) {}, false, func(bool) {}, false, func(bool) {})
 
 	test.Tap(d.detectBordersCheck)
 
@@ -122,7 +122,7 @@ func TestShowReadingSettings_SeedsSensitivityToggleFromCurrentValue(t *testing.T
 	_ = test.NewApp()
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 
-	d := showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, true, func(bool) {}, true, func(bool) {}, false, func(bool) {})
+	d := showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, true, func(bool) {}, true, func(bool) {}, false, func(bool) {}, false, func(bool) {})
 
 	if !d.sensitivityToggle.Toggled {
 		t.Error("sensitivityToggle.Toggled = false, want true (seeded from borderSensitive=true)")
@@ -134,7 +134,7 @@ func TestShowReadingSettings_SeedingSensitivityToggle_DoesNotFireOnChanged(t *te
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 
 	var called bool
-	showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, true, func(bool) {}, true, func(bool) { called = true }, false, func(bool) {})
+	showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, true, func(bool) {}, true, func(bool) { called = true }, false, func(bool) {}, false, func(bool) {})
 
 	if called {
 		t.Error("onBorderSensitivityChanged was called during construction/seeding, want it to only fire on real user interaction")
@@ -147,7 +147,7 @@ func TestShowReadingSettings_SensitivityToggleChange_AppliesImmediately(t *testi
 
 	var called bool
 	var got bool
-	d := showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, true, func(bool) {}, false, func(sensitive bool) { called = true; got = sensitive }, false, func(bool) {})
+	d := showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, true, func(bool) {}, false, func(sensitive bool) { called = true; got = sensitive }, false, func(bool) {}, false, func(bool) {})
 
 	test.Tap(d.sensitivityToggle)
 
@@ -164,7 +164,7 @@ func TestShowReadingSettings_SensitivityToggle_DisabledWhenDetectBordersOff(t *t
 	_ = test.NewApp()
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 
-	d := showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {})
+	d := showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {})
 
 	if !d.sensitivityToggle.Disabled() {
 		t.Error("sensitivityToggle.Disabled() = false, want true (detectBorders is off)")
@@ -175,7 +175,7 @@ func TestShowReadingSettings_SensitivityToggle_EnabledWhenDetectBordersOn(t *tes
 	_ = test.NewApp()
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 
-	d := showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, true, func(bool) {}, false, func(bool) {}, false, func(bool) {})
+	d := showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, true, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {})
 
 	if d.sensitivityToggle.Disabled() {
 		t.Error("sensitivityToggle.Disabled() = true, want false (detectBorders is on)")
@@ -190,7 +190,7 @@ func TestShowReadingSettings_TogglingDetectBordersCheck_UpdatesSensitivityToggle
 	_ = test.NewApp()
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 
-	d := showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {})
+	d := showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {})
 
 	if !d.sensitivityToggle.Disabled() {
 		t.Fatal("setup: sensitivityToggle.Disabled() = false, want true before enabling detectBorders")
@@ -213,7 +213,7 @@ func TestShowReadingSettings_SeedsShowProgressRingCheckFromCurrentValue(t *testi
 	_ = test.NewApp()
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 
-	d := showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, true, func(bool) {})
+	d := showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, true, func(bool) {}, false, func(bool) {})
 
 	if !d.showProgressRingCheck.Checked {
 		t.Error("showProgressRingCheck.Checked = false, want true (seeded from showProgressRing=true)")
@@ -225,7 +225,7 @@ func TestShowReadingSettings_SeedingShowProgressRingCheck_DoesNotFireOnChanged(t
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 
 	var called bool
-	showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, true, func(bool) { called = true })
+	showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, true, func(bool) { called = true }, false, func(bool) {})
 
 	if called {
 		t.Error("onShowProgressRingChanged was called during construction/seeding, want it to only fire on real user interaction")
@@ -238,11 +238,49 @@ func TestShowReadingSettings_ShowProgressRingCheckChange_AppliesImmediately(t *t
 
 	var called bool
 	var got bool
-	d := showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(show bool) { called = true; got = show })
+	d := showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(show bool) { called = true; got = show }, false, func(bool) {})
 
 	test.Tap(d.showProgressRingCheck)
 
 	if !called || !got {
 		t.Errorf("onShowProgressRingChanged called = %v with %v, want true with true", called, got)
+	}
+}
+
+func TestShowReadingSettings_SeedsShowPageNumberCheckFromCurrentValue(t *testing.T) {
+	_ = test.NewApp()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+
+	d := showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, true, func(bool) {})
+
+	if !d.showPageNumberCheck.Checked {
+		t.Error("showPageNumberCheck.Checked = false, want true (seeded from showPageNumber=true)")
+	}
+}
+
+func TestShowReadingSettings_SeedingShowPageNumberCheck_DoesNotFireOnChanged(t *testing.T) {
+	_ = test.NewApp()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+
+	var called bool
+	showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, true, func(bool) { called = true })
+
+	if called {
+		t.Error("onShowPageNumberChanged was called during construction/seeding, want it to only fire on real user interaction")
+	}
+}
+
+func TestShowReadingSettings_ShowPageNumberCheckChange_AppliesImmediately(t *testing.T) {
+	_ = test.NewApp()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+
+	var called bool
+	var got bool
+	d := showReadingSettings(win, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(bool) {}, false, func(show bool) { called = true; got = show })
+
+	test.Tap(d.showPageNumberCheck)
+
+	if !called || !got {
+		t.Errorf("onShowPageNumberChanged called = %v with %v, want true with true", called, got)
 	}
 }
