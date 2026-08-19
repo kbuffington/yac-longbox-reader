@@ -300,6 +300,25 @@ func newTestViewWithPageNumber(win fyne.Window, worker *engineworker.Worker, sta
 	return v, pending
 }
 
+// newTestViewWithRingAndPageNumber is newTestView plus explicit,
+// independent control over both the showProgressRing and showPageNumber
+// constructor params -- for tests exercising the two settings' decoupled
+// visibility (e.g. ring off, page number still on).
+func newTestViewWithRingAndPageNumber(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, showProgressRing, showPageNumber bool) (*View, chan func()) {
+	pending := make(chan func(), 8)
+	opts := Options{
+		FirstPage:          firstPage,
+		OnBack:             func() {},
+		BackgroundBlack:    true,
+		PageMode:           PageDisplaySingle,
+		ShowProgressRing:   showProgressRing,
+		ShowPageNumber:     showPageNumber,
+		OnToggleFullScreen: testToggleFullScreen(win),
+	}
+	v := newView(win, worker, state, opts, func(fn func()) { pending <- fn })
+	return v, pending
+}
+
 // newTestViewWithNeighboringComics is newTestView plus explicit control
 // over the HasPreviousComic/HasNextComic constructor params, for tests
 // exercising progressBar's skip-to-previous/skip-to-next-comic buttons'
@@ -2341,6 +2360,81 @@ func TestView_SetShowPageNumber_TogglesVisibilityAndCallsCallback(t *testing.T) 
 	}
 	if !called || !gotShow {
 		t.Errorf("onShowPageNumberChanged called = %v with %v, want true with true", called, gotShow)
+	}
+}
+
+// TestView_ProgressRingOff_PageNumberOn_ShowsWidgetWithTextOnly and
+// TestView_ProgressRingOn_PageNumberOff_ShowsWidgetWithRingOnly are the
+// actual "decoupled" feature: the ring widget itself is shown whenever
+// *either* setting is on (see showProgressRingWanted), with the circle
+// and text each independently visible/hidden per their own setting --
+// so a reader can have just the ring, just the number, both, or neither.
+func TestView_ProgressRingOff_PageNumberOn_ShowsWidgetWithTextOnly(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithRingAndPageNumber(win, worker, engine, testPage(), false, true)
+	win.SetContent(v.CanvasObject())
+
+	if !v.progressRing.Visible() {
+		t.Error("progressRing.Visible() = false with showProgressRing=false, showPageNumber=true, want true (widget shown for the text)")
+	}
+	if v.progressRing.image.Visible() {
+		t.Error("progressRing.image.Visible() = true with showProgressRing=false, want false")
+	}
+	if !v.progressRing.pageText.Visible() {
+		t.Error("progressRing.pageText.Visible() = false with showPageNumber=true, want true")
+	}
+}
+
+func TestView_ProgressRingOn_PageNumberOff_ShowsWidgetWithRingOnly(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithRingAndPageNumber(win, worker, engine, testPage(), true, false)
+	win.SetContent(v.CanvasObject())
+
+	if !v.progressRing.Visible() {
+		t.Error("progressRing.Visible() = false with showProgressRing=true, showPageNumber=false, want true (widget shown for the ring)")
+	}
+	if !v.progressRing.image.Visible() {
+		t.Error("progressRing.image.Visible() = false with showProgressRing=true, want true")
+	}
+	if v.progressRing.pageText.Visible() {
+		t.Error("progressRing.pageText.Visible() = true with showPageNumber=false, want false")
+	}
+}
+
+// TestView_SetShowProgressRing_Off_KeepsPageNumberVisible_WhenSettingOn
+// confirms flipping "Show circular progress bar" off from Reading
+// Settings doesn't take the page number down with it, when "Always show
+// page number" is independently on.
+func TestView_SetShowProgressRing_Off_KeepsPageNumberVisible_WhenSettingOn(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithRingAndPageNumber(win, worker, engine, testPage(), true, true)
+	win.SetContent(v.CanvasObject())
+
+	v.setShowProgressRing(false)
+
+	if !v.progressRing.Visible() {
+		t.Error("progressRing.Visible() = false after setShowProgressRing(false) with showPageNumber still on, want true")
+	}
+	if v.progressRing.image.Visible() {
+		t.Error("progressRing.image.Visible() = true after setShowProgressRing(false), want false")
+	}
+	if !v.progressRing.pageText.Visible() {
+		t.Error("progressRing.pageText.Visible() = false after setShowProgressRing(false) with showPageNumber still on, want true")
 	}
 }
 

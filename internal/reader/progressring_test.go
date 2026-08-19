@@ -198,6 +198,62 @@ func TestProgressRing_SetShowPageNumber_TogglesPageTextVisibility(t *testing.T) 
 	}
 }
 
+func TestProgressRing_SetShowRing_TogglesImageVisibility(t *testing.T) {
+	r := newProgressRing(false)
+
+	r.SetShowRing(false)
+	if r.image.Visible() {
+		t.Error("image.Visible() = true after SetShowRing(false), want false")
+	}
+
+	r.SetShowRing(true)
+	if !r.image.Visible() {
+		t.Error("image.Visible() = false after SetShowRing(true), want true")
+	}
+}
+
+func TestProgressRing_SetShowRing_ResizesPageTextToMatch(t *testing.T) {
+	r := newProgressRing(false)
+
+	r.SetShowRing(false)
+	if r.pageText.TextSize != progressRingPageTextSizeStandalone {
+		t.Errorf("pageText.TextSize after SetShowRing(false) = %v, want %v (standalone size)", r.pageText.TextSize, progressRingPageTextSizeStandalone)
+	}
+
+	r.SetShowRing(true)
+	if r.pageText.TextSize != progressRingPageTextSize {
+		t.Errorf("pageText.TextSize after SetShowRing(true) = %v, want %v", r.pageText.TextSize, progressRingPageTextSize)
+	}
+}
+
+// TestProgressRing_SetShowRing_LeavesPageTextVisibilityAlone and
+// TestProgressRing_SetShowPageNumber_LeavesImageVisibilityAlone are the
+// actual "decoupled" guarantee: each setter only ever touches its own
+// object, regardless of the other's current state -- so a caller (see
+// View.setShowProgressRing/setShowPageNumber) can turn the ring circle
+// off while keeping the page number on, or vice versa.
+func TestProgressRing_SetShowRing_LeavesPageTextVisibilityAlone(t *testing.T) {
+	r := newProgressRing(false)
+	r.SetShowPageNumber(true)
+
+	r.SetShowRing(false)
+
+	if !r.pageText.Visible() {
+		t.Error("pageText.Visible() = false after SetShowRing(false), want true (unaffected)")
+	}
+}
+
+func TestProgressRing_SetShowPageNumber_LeavesImageVisibilityAlone(t *testing.T) {
+	r := newProgressRing(false)
+	r.SetShowRing(true)
+
+	r.SetShowPageNumber(false)
+
+	if !r.image.Visible() {
+		t.Error("image.Visible() = false after SetShowPageNumber(false), want true (unaffected)")
+	}
+}
+
 func TestProgressRing_SetPage_ShowsOneBasedPageNumber(t *testing.T) {
 	r := newProgressRing(false)
 

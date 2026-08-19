@@ -303,12 +303,13 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 		Dispatch:       v.dispatch,
 	})
 	v.progressRing = newProgressRing(!opts.BackgroundBlack)
-	if opts.ShowProgressRing {
+	v.progressRing.SetShowRing(opts.ShowProgressRing)
+	v.progressRing.SetShowPageNumber(opts.ShowPageNumber)
+	if v.showProgressRingWanted() {
 		v.progressRing.Show()
 	} else {
 		v.progressRing.Hide()
 	}
-	v.progressRing.SetShowPageNumber(opts.ShowPageNumber)
 	v.coverPanel = newCoverPanel(opts.Title, opts.CoverPath, win, v.dispatch)
 	v.backButton = newBackButton(!opts.BackgroundBlack, v.back)
 
@@ -476,9 +477,7 @@ func (v *View) showBars() {
 	v.progressBar.SetCoversVisible(true)
 	v.coverPanel.Show()
 	// progressRing would otherwise show page position redundantly
-	// alongside progressBar's own scrubber -- hidden unconditionally
-	// here regardless of the showProgressRing setting, restored to
-	// match that setting in hideBars below.
+	// alongside progressBar's own scrubber.
 	v.progressRing.Hide()
 	v.pageArea.SetOverlayVisible(true)
 	// barsSlideLayout resizes/repositions topBar/progressBar
@@ -508,7 +507,7 @@ func (v *View) hideBars() {
 	v.progressBar.SetCoversVisible(false)
 	v.pageArea.SetOverlayVisible(false)
 	v.backButton.SetBarVisible(false)
-	if v.showProgressRing {
+	if v.showProgressRingWanted() {
 		v.progressRing.Show()
 	}
 	if v.barsHideTimer != nil {
@@ -721,9 +720,13 @@ func (v *View) setBorderSensitivity(sensitive bool) {
 // own "hidden while the full progress bar is shown" rule takes priority;
 // this only shows the ring right away if the bars happen to already be
 // hidden, and otherwise leaves it for hideBars to pick up once they are.
+// This toggle no longer solely decides the ring widget's own visibility
+// -- see showProgressRingWanted -- so a "Show circular progress bar" off
+// doesn't hide the page number if "Always show page number" is still on.
 func (v *View) setShowProgressRing(show bool) {
 	v.showProgressRing = show
-	if show && !v.topBar.Visible() {
+	v.progressRing.SetShowRing(show)
+	if v.showProgressRingWanted() && !v.topBar.Visible() {
 		v.progressRing.Show()
 	} else {
 		v.progressRing.Hide()
@@ -736,16 +739,31 @@ func (v *View) setShowProgressRing(show bool) {
 // setShowPageNumber applies a Reading Settings "Always show page number"
 // change immediately (shows/hides the ring's centered page-number text),
 // then reports it to the caller (persisted to config.json) via
-// onShowPageNumberChanged. No bars-interaction subtlety like
-// setShowProgressRing's own: the ring circle's own Show()/Hide() already
-// governs whether anything in it is visible at all; this only toggles
-// the text within whatever that state currently is.
+// onShowPageNumberChanged. Same bars-interaction rule as
+// setShowProgressRing, and for the same reason: this setting can now
+// keep the ring widget itself visible (just its text, with the circle
+// off) so it needs the identical "don't show behind still-open bars"
+// guard setShowProgressRing already has.
 func (v *View) setShowPageNumber(show bool) {
 	v.showPageNumber = show
 	v.progressRing.SetShowPageNumber(show)
+	if v.showProgressRingWanted() && !v.topBar.Visible() {
+		v.progressRing.Show()
+	} else {
+		v.progressRing.Hide()
+	}
 	if v.onShowPageNumberChanged != nil {
 		v.onShowPageNumberChanged(show)
 	}
+}
+
+// showProgressRingWanted reports whether the progressRing widget should
+// be visible at all: true if either "Show circular
+// progress bar" or "Always show page number" is on. The ring circle and
+// page-number text each then independently show/hide within that via
+// progressRing.SetShowRing/SetShowPageNumber.
+func (v *View) showProgressRingWanted() bool {
+	return v.showProgressRing || v.showPageNumber
 }
 
 // turnToSpread fetches and displays the spread containing target (any

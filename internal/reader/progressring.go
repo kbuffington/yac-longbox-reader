@@ -33,9 +33,12 @@ const progressRingRadius float32 = progressRingDiameter/2 - progressRingThicknes
 const progressRingBottomInset float32 = 46
 const progressRingRightInset float32 = 46
 
-// progressRingPageTextSize is the current-page number's font size,
-// centered inside the ring (see progressRing.pageText).
+// progressRingPageTextSize is the current-page number's font size while
+// the ring circle is also shown alongside it (see progressRing.pageText).
+// progressRingPageTextSizeStandalone is used instead whenever the ring
+// circle is off (SetShowRing(false)).
 const progressRingPageTextSize float32 = 10
+const progressRingPageTextSizeStandalone float32 = 13
 
 // ringSegmentsPerFullCircle is the number of straight-line chords used
 // to approximate a full 360-degree ring; a partial ring uses
@@ -211,18 +214,43 @@ func (r *progressRing) layoutPageText() {
 }
 
 // SetShowPageNumber shows or hides the page-number text centered inside
-// the ring, independent of the ring circle's own Show()/Hide() lifecycle
-// (see View.setShowPageNumber) -- the "Always show page number" Reading
-// Setting. When the ring circle itself is hidden (bars shown, or "Show
-// circular progress bar" off), the text stays hidden alongside it
-// regardless of this setting, same as any other child of a hidden
-// widget.
+// the ring -- the "Always show page number" Reading Setting. Independent
+// of SetShowRing: either can be on while the other is off (e.g. the ring
+// circle hidden but its page number still shown), since image and
+// pageText are each individually Hidden/Shown, and Fyne's canvas painter
+// skips drawing a hidden object regardless of whether its (visible)
+// parent widget still returns it from Objects(). What both share is the
+// progressRing widget's own overall Show()/Hide() -- see
+// View.refreshProgressRingVisibility, which shows the widget whenever
+// either setting is on (and hides it unconditionally while the reader's
+// bars are up, regardless of either setting).
 func (r *progressRing) SetShowPageNumber(show bool) {
 	if show {
 		r.pageText.Show()
 	} else {
 		r.pageText.Hide()
 	}
+}
+
+// SetShowRing shows or hides the progress circle itself -- the "Show
+// circular progress bar" Reading Setting. See SetShowPageNumber's doc
+// comment for how this composes with that independent setting.
+//
+// Also resizes pageText between progressRingPageTextSize/
+// progressRingPageTextSizeStandalone to match: whether the ring is
+// currently shown determines the page number's font size regardless of
+// pageText's own visibility, so it's already correctly sized if
+// SetShowPageNumber(true) is called later, or if the ring is toggled
+// back on/off while the page number is already showing.
+func (r *progressRing) SetShowRing(show bool) {
+	if show {
+		r.image.Show()
+		r.pageText.TextSize = progressRingPageTextSize
+	} else {
+		r.image.Hide()
+		r.pageText.TextSize = progressRingPageTextSizeStandalone
+	}
+	r.layoutPageText()
 }
 
 // SetPageBackgroundWhite updates the ring's contrast color -- called
