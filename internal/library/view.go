@@ -776,7 +776,7 @@ func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
 		}
 		t.setProgress(p.fraction(), p.visible())
 		t.onTapped = func() { v.activateItem(id) }
-		t.onTappedSecondary = func(e *fyne.PointEvent) { v.showFolderMenu(folder, e) }
+		t.onTappedSecondary = func(e *fyne.PointEvent) { v.selectIndex(id); v.showFolderMenu(folder, e) }
 	} else {
 		c := *item.comic
 		if t.coverHash != c.Hash {
@@ -792,7 +792,7 @@ func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
 		fraction, visible := progressFraction(c)
 		t.setProgress(fraction, visible)
 		t.onTapped = func() { v.activateItem(id) }
-		t.onTappedSecondary = func(e *fyne.PointEvent) { v.showComicMenu(c, e) }
+		t.onTappedSecondary = func(e *fyne.PointEvent) { v.selectIndex(id); v.showComicMenu(c, e) }
 	}
 	t.setSelected(id == v.selected)
 	t.Refresh()

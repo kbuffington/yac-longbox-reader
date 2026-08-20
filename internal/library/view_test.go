@@ -1780,6 +1780,79 @@ func TestView_TappingTile_MovesSelectionCursor(t *testing.T) {
 	}
 }
 
+// TestView_TappedSecondary_Comic_MovesSelectionCursor confirms right-
+// clicking a comic tile moves the selection cursor there, same as
+// left-click via activateItem -- previously right-click only opened the
+// context menu without touching v.selected, leaving the highlight on
+// whatever tile (if any) was selected before.
+func TestView_TappedSecondary_Comic_MovesSelectionCursor(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {
+				{ID: 1, FolderID: 1, Hash: "h1", FileName: "a.cbz"},
+				{ID: 2, FolderID: 1, Hash: "h2", FileName: "b.cbz"},
+			},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	if v.selected != -1 {
+		t.Fatalf("v.selected = %d before any right-click, want -1", v.selected)
+	}
+
+	tl := v.createItem().(*tile)
+	v.updateItem(1, tl)
+	tl.onTappedSecondary(&fyne.PointEvent{})
+
+	if v.selected != 1 {
+		t.Errorf("v.selected = %d after right-clicking the second comic tile, want 1", v.selected)
+	}
+}
+
+// TestView_TappedSecondary_Folder_MovesSelectionCursor mirrors the comic
+// case above for a folder tile.
+func TestView_TappedSecondary_Folder_MovesSelectionCursor(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "Saga", Path: "/Saga"},
+		},
+		comics: map[int64][]yacreader.Comic{},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	if v.selected != -1 {
+		t.Fatalf("v.selected = %d before any right-click, want -1", v.selected)
+	}
+
+	tl := v.createItem().(*tile)
+	v.updateItem(0, tl)
+	tl.onTappedSecondary(&fyne.PointEvent{})
+
+	if v.selected != 0 {
+		t.Errorf("v.selected = %d after right-clicking the folder tile, want 0", v.selected)
+	}
+}
+
 func TestView_KeyLeftRight_MovesSelectionByOne(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{
