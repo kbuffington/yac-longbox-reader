@@ -3,8 +3,9 @@ package reader
 import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/widget"
+
+	"longbox-reader/internal/dialogshell"
 )
 
 // readingSettingsDialog is the handle returned by showReadingSettings.
@@ -12,7 +13,7 @@ import (
 // button directly, the same way internal/settings.Dialog exposes its
 // fields.
 type readingSettingsDialog struct {
-	dialog                *dialog.CustomDialog
+	dialog                *dialogshell.Shell
 	toggle                *toggleSwitch
 	autoDetectCheck       *widget.Check
 	detectBordersCheck    *widget.Check
@@ -104,7 +105,7 @@ func showReadingSettings(win fyne.Window, backgroundBlack bool, onChanged func(b
 		widget.NewFormItem("Always show page number", d.showPageNumberCheck),
 	)
 
-	d.dialog = dialog.NewCustomWithoutButtons("Reading Settings", content, win)
+	d.dialog = dialogshell.New("Reading Settings", content, win)
 	d.closeBtn = widget.NewButton("Close", func() { d.dialog.Hide() })
 	d.dialog.SetButtons([]fyne.CanvasObject{d.closeBtn})
 	d.dialog.Show()
