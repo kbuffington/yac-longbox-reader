@@ -107,16 +107,15 @@ modal's edge.
 ## Testing
 
 - New `internal/dialogshell/dialogshell_test.go`, following this codebase's established pattern of
-  asserting on rendered widget geometry rather than just structural presence (e.g. `progressring_test.go`):
-  the title label renders at `TitleTextSize` in bold; the button row is actually right-aligned at a real
-  size (not merely present in the object tree) — checked by asserting its rendered position/size against
-  a known width, the same class of check `barslayout_test.go`/`progressring_test.go` already do for this
-  app's other custom layouts. `Shell` has no exported `Resize` (see API above — no current call site
-  needs one), so this test resizes the shell's underlying content directly rather than through a public
-  method: it's a same-package (white-box) test in `package dialogshell`, so it can reach the unexported
-  layout object and call its own `Resize`/`Layout` the same way `barslayout_test.go` and
-  `progressring_test.go` already drive their own package-internal layouts directly rather than through
-  the outer widget's public surface.
+  asserting on rendered widget geometry rather than just structural presence (e.g. `progressring_test.go`,
+  `barslayout_test.go`): the title label renders at `TitleTextSize` in bold; the button row is actually
+  right-aligned at a real size (not merely present in the object tree) — checked by asserting its
+  rendered position/size against a known width. `Shell` has no exported `Resize` (see API above — no
+  current call site needs one), so the test gets a real size by resizing the button row's container
+  directly rather than through a public method on `Shell`: an ordinary same-package (white-box) test in
+  `package dialogshell` can reach the unexported field holding that `*fyne.Container` and call its own
+  (already-exported-on-`fyne.Container`) `Resize` — no bespoke unexported layout type is needed for this,
+  since the button row is built from a plain `container.NewBorder`, not a custom layout.
 - No new tests needed in `readingsettings_test.go` (see Migration above) — its existing suite is the
   regression check that migrating the dialog didn't change any of Reading Settings' actual behavior.
 
