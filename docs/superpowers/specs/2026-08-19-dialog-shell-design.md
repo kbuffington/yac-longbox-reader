@@ -111,11 +111,13 @@ modal's edge.
   `barslayout_test.go`): the title label renders at `TitleTextSize` in bold; the button row is actually
   right-aligned at a real size (not merely present in the object tree) — checked by asserting its
   rendered position/size against a known width. `Shell` has no exported `Resize` (see API above — no
-  current call site needs one), so the test gets a real size by resizing the button row's container
-  directly rather than through a public method on `Shell`: an ordinary same-package (white-box) test in
-  `package dialogshell` can reach the unexported field holding that `*fyne.Container` and call its own
-  (already-exported-on-`fyne.Container`) `Resize` — no bespoke unexported layout type is needed for this,
-  since the button row is built from a plain `container.NewBorder`, not a custom layout.
+  current call site needs one), so the test gets a real size by resizing the popup's own content
+  directly (an exported field, `PopUp.Content`) rather than through a public method on `Shell`: an
+  ordinary same-package (white-box) test in `package dialogshell` can reach the unexported `popup` field
+  and resize `popup.Content`, and since every layer in between is a plain `fyne.Container`, that single
+  resize cascades synchronously down through the whole nested layout (title row, content, button row) —
+  no bespoke unexported layout type is needed for this, since the button row is built from a plain
+  `container.NewBorder`, not a custom layout.
 - No new tests needed in `readingsettings_test.go` (see Migration above) — its existing suite is the
   regression check that migrating the dialog didn't change any of Reading Settings' actual behavior.
 
