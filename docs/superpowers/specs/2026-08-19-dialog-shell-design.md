@@ -69,12 +69,19 @@ Since the shell owns the whole layout (not just the title), it also has to suppl
 `dialogLayout` used to give every dialog for free — without it, content would sit flush against the
 modal's edge.
 
-- **Title**: a `canvas.Text` (not `widget.Label` — this codebase already reaches for `canvas.Text`
-  wherever it needs a specific font size outside the theme's default, e.g. `progressring.go`'s
-  `pageText`, `dropdown.go`'s `label`), bold, `TextSize: dialogshell.TitleTextSize` (18), left-aligned.
-  Comfortable padding above and below it, so it reads as visually separated from both the modal's top
-  edge and the content below — exact value left to pick a reasonable starting constant and adjust after
-  a real screenshot (see Verification below), not pinned here.
+- **Title**: a `widget.NewLabelWithStyle(title, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})`
+  wrapped in `container.NewThemeOverride` with a size-redirecting theme (same shape as
+  `internal/settings/bookmarksdialog.go`'s `sizedTextTheme`, redirecting `theme.SizeNameText` to
+  `dialogshell.TitleTextSize`), not a raw `canvas.Text`. `progressring.go`'s `pageText`/`dropdown.go`'s
+  `label` also use a custom text size via `canvas.Text`, but both of those sit on this app's fixed
+  black/white reader background and hand-manage their own color for that reason (see
+  `progressRingRenderer.Refresh()`) — that precedent doesn't transfer here, since a dialog title sits on
+  the theme's normal overlay background, which changes with light/dark mode, and `canvas.Text` (unlike
+  `widget.Label`) does not recompute its color on a theme change. Going through `widget.Label` gets the
+  larger/bold styling while still inheriting `Label`'s own theme-reactive color for free, with no
+  hand-rolled refresh logic needed. Comfortable padding above and below it, so it reads as visually
+  separated from both the modal's top edge and the content below — exact value left to pick a reasonable
+  starting constant and adjust after a real screenshot (see Verification below), not pinned here.
 - **Content**: the passed-in `fyne.CanvasObject`, unchanged, with consistent left/right/bottom outer
   padding around the whole dialog (replacing Fyne's old `padWidth`/`padHeight` constants, which go away
   along with `dialogLayout`).
@@ -101,10 +108,15 @@ modal's edge.
 
 - New `internal/dialogshell/dialogshell_test.go`, following this codebase's established pattern of
   asserting on rendered widget geometry rather than just structural presence (e.g. `progressring_test.go`):
-  the title's `canvas.Text` has the expected text, `TitleTextSize`, and bold style; the button row is
-  actually right-aligned after a resize (not merely present in the object tree) — checked by asserting
-  its rendered position/size against the dialog's known width, the same class of check
-  `barslayout_test.go`/`progressring_test.go` already do for this app's other custom layouts.
+  the title label renders at `TitleTextSize` in bold; the button row is actually right-aligned at a real
+  size (not merely present in the object tree) — checked by asserting its rendered position/size against
+  a known width, the same class of check `barslayout_test.go`/`progressring_test.go` already do for this
+  app's other custom layouts. `Shell` has no exported `Resize` (see API above — no current call site
+  needs one), so this test resizes the shell's underlying content directly rather than through a public
+  method: it's a same-package (white-box) test in `package dialogshell`, so it can reach the unexported
+  layout object and call its own `Resize`/`Layout` the same way `barslayout_test.go` and
+  `progressring_test.go` already drive their own package-internal layouts directly rather than through
+  the outer widget's public surface.
 - No new tests needed in `readingsettings_test.go` (see Migration above) — its existing suite is the
   regression check that migrating the dialog didn't change any of Reading Settings' actual behavior.
 
