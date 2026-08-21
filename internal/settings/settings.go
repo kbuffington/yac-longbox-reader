@@ -15,6 +15,7 @@ import (
 	"fyne.io/fyne/v2/widget"
 
 	"longbox-reader/internal/config"
+	"longbox-reader/internal/dialogshell"
 	"longbox-reader/internal/firstrun"
 )
 
@@ -29,7 +30,7 @@ type Dialog struct {
 	onCancel         func()
 	onRemoveBookmark func(config.Bookmark)
 
-	dialog                *dialog.CustomDialog
+	dialog                *dialogshell.Shell
 	addLibBtn             *widget.Button
 	hideDuplicateCheck    *widget.Check
 	hideExtensionsCheck   *widget.Check
@@ -165,7 +166,7 @@ func Show(win fyne.Window, opts Options) *Dialog {
 		widget.NewFormItem("", d.editBookmarksBtn),
 	)
 
-	d.dialog = dialog.NewCustomWithoutButtons("Settings", content, win)
+	d.dialog = dialogshell.New("Settings", content, win)
 	d.dialog.SetButtons([]fyne.CanvasObject{d.cancelBtn, d.saveBtn})
 	d.dialog.Show()
 
