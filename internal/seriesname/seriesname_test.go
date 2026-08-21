@@ -78,6 +78,33 @@ func TestStripCommonPrefixes(t *testing.T) {
 			input: []string{"001", "002", "Free Comic Book Day Special"},
 			want:  []string{"001", "002", "Free Comic Book Day Special"},
 		},
+		{
+			// Regression case for a real false positive: a folder of
+			// unrelated one-shots where only one comic happens to have a
+			// bare numeric token (here, a page count, not an issue
+			// number) at all. The old rule ("strip whenever one prefix
+			// is a strict plurality, even of 1") let that lone comic
+			// "win" a folder it doesn't actually share a prefix with
+			// anything in, since every comic with no numeric token was
+			// silently excluded from consideration rather than counting
+			// against it.
+			name: "lone numeric-tagged comic among several without issue numbers doesn't strip",
+			input: []string{
+				"The Test - 1063 pages.cbz",
+				"Wolverine - Weapon X.cbr",
+				"X-Factor TPB v1 (1996).cbr",
+			},
+			want: []string{
+				"The Test - 1063 pages.cbz",
+				"Wolverine - Weapon X.cbr",
+				"X-Factor TPB v1 (1996).cbr",
+			},
+		},
+		{
+			name:  "exactly two comics, only one has an issue number, doesn't strip",
+			input: []string{"Saga 001", "One-Shot Special"},
+			want:  []string{"Saga 001", "One-Shot Special"},
+		},
 	}
 
 	for _, tt := range tests {

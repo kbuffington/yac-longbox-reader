@@ -25,11 +25,19 @@ var (
 // StripCommonPrefixes returns, for each name in names, the name with its
 // folder's most common series-name prefix removed -- or the name
 // unchanged if it doesn't share that prefix, has no identifiable issue
-// number at all, or if no prefix in the set is strictly more common than
-// every other. names is expected to be one folder's worth of comic
-// display names (title, or file name when title is empty); order is
-// irrelevant to the result, and the returned slice is the same length and
-// order as names.
+// number at all, if no prefix in the set is strictly more common than
+// every other, or if the winning prefix is shared by only one comic in a
+// folder that contains more than one comic. That last rule matters
+// because comics with no identifiable issue number are otherwise
+// silently excluded from consideration entirely -- without it, one
+// comic whose title happens to end in a bare number  "wins" its folder by
+// default whenever nothing else in the folder happens to have any numeric
+// token to compete with it. A folder containing only one comic is exempt
+// from this stricter rule -- there's nothing else in it to compare
+// against, so a single match is as conclusive as it'll ever get. names is
+// expected to be one folder's worth of comic display names (title, or
+// file name when title is empty); order is irrelevant to the result, and
+// the returned slice is the same length and order as names.
 func StripCommonPrefixes(names []string) []string {
 	prefixes := make([]string, len(names))
 	suffixes := make([]string, len(names))
@@ -65,6 +73,9 @@ func StripCommonPrefixes(names []string) []string {
 	result := make([]string, len(names))
 	copy(result, names)
 	if winnerCount == 0 || tie {
+		return result
+	}
+	if winnerCount < 2 && len(names) > 1 {
 		return result
 	}
 	for i := range names {
