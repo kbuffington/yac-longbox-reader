@@ -3,6 +3,7 @@ package library
 import (
 	"errors"
 	"image"
+	"image/color"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -111,15 +112,15 @@ func TestCoverLoader_Load_DedupsConcurrentRequestsForSameHash(t *testing.T) {
 // confirming it actually reads and decodes image bytes from disk rather
 // than e.g. always erroring or being unused dead code.
 func TestCoverLoader_DecodeCover_ReadsRealFile(t *testing.T) {
-	path := writeTestCoverFile(t, 3, 4)
+	path := writeTestCoverFile(t, 3, 5) // h/w = 1.667, above minCoverHeightToWidthRatio so decodeCover doesn't crop it
 
 	img, err := decodeCover(path)
 	if err != nil {
 		t.Fatalf("decodeCover(%q) error = %v", path, err)
 	}
 	b := img.Bounds()
-	if b.Dx() != 3 || b.Dy() != 4 {
-		t.Errorf("decoded image bounds = %v, want 3x4", b)
+	if b.Dx() != 3 || b.Dy() != 5 {
+		t.Errorf("decoded image bounds = %v, want 3x5", b)
 	}
 }
 
@@ -133,7 +134,7 @@ func TestCoverLoader_DecodeCover_ReadsRealFile(t *testing.T) {
 // must come back scaled down to fit within that box, aspect ratio
 // preserved (not stretched/cropped).
 func TestCoverLoader_DecodeCover_DownscalesLargeImage(t *testing.T) {
-	path := writeTestCoverFile(t, 900, 1200) // 3:4, larger than coverMaxWidth x coverMaxHeight in both dimensions
+	path := writeTestCoverFile(t, 800, 1200) // 2:3, above minCoverHeightToWidthRatio (so decodeCover's crop step is a no-op) and larger than coverMaxWidth x coverMaxHeight in both dimensions
 
 	img, err := decodeCover(path)
 	if err != nil {
@@ -143,7 +144,7 @@ func TestCoverLoader_DecodeCover_DownscalesLargeImage(t *testing.T) {
 	if b.Dx() > coverMaxWidth || b.Dy() > coverMaxHeight {
 		t.Fatalf("decoded image bounds = %v, want within %dx%d", b, coverMaxWidth, coverMaxHeight)
 	}
-	wantRatio := 900.0 / 1200.0
+	wantRatio := 800.0 / 1200.0
 	gotRatio := float64(b.Dx()) / float64(b.Dy())
 	if diff := wantRatio - gotRatio; diff > 0.01 || diff < -0.01 {
 		t.Errorf("decoded image bounds = %v (ratio %.4f), want aspect ratio preserved (~%.4f)", b, gotRatio, wantRatio)
@@ -185,5 +186,77 @@ func TestScaleToFit_ImageExceedsBounds_ReturnsYCbCrNotRGBA(t *testing.T) {
 	got := scaleToFit(img, coverMaxWidth, coverMaxHeight)
 	if _, ok := got.(*image.YCbCr); !ok {
 		t.Errorf("scaleToFit() returned %T, want *image.YCbCr (more memory-efficient than RGBA for caching)", got)
+	}
+}
+
+func TestCropToMinAspectRatio_AlreadyTallEnough_ReturnsUnchanged(t *testing.T) {
+	src := image.NewRGBA(image.Rect(0, 0, 100, 300)) // h/w = 3.0, well above minCoverHeightToWidthRatio
+	got := cropToMinAspectRatio(src, minCoverHeightToWidthRatio)
+	if got != image.Image(src) {
+		t.Errorf("cropToMinAspectRatio() returned a different image for one already tall enough, want the original unchanged")
+	}
+}
+
+func TestCropToMinAspectRatio_ExactlyAtThreshold_ReturnsUnchanged(t *testing.T) {
+	src := image.NewRGBA(image.Rect(0, 0, 100, 140)) // h/w = 1.4 = minCoverHeightToWidthRatio exactly
+	got := cropToMinAspectRatio(src, minCoverHeightToWidthRatio)
+	if got != image.Image(src) {
+		t.Errorf("cropToMinAspectRatio() returned a different image at exactly minRatio, want unchanged (only ratios strictly below minRatio should crop)")
+	}
+}
+
+// TestCropToMinAspectRatio_TooWide_CropsCenteredToMinRatio covers the
+// actual target case: an unusually wide "cover" (e.g. a scanned
+// double-page spread) narrowed to minRatio by trimming equal amounts
+// off the left and right, not by squashing/scaling.
+func TestCropToMinAspectRatio_TooWide_CropsCenteredToMinRatio(t *testing.T) {
+	w, h := 200, 100 // h/w = 0.5, below minCoverHeightToWidthRatio
+	src := image.NewRGBA(image.Rect(0, 0, w, h))
+	for x := 0; x < w; x++ {
+		for y := 0; y < h; y++ {
+			src.Set(x, y, color.RGBA{R: uint8(x), A: 255}) // column-distinct color so the crop offset is checkable
+		}
+	}
+
+	got := cropToMinAspectRatio(src, minCoverHeightToWidthRatio)
+
+	b := got.Bounds()
+	wantW := 71 // floor(h / minRatio) = floor(100 / 1.4) = 71, the narrowest width that keeps h/w >= minCoverHeightToWidthRatio
+	if b.Dx() != wantW || b.Dy() != h {
+		t.Fatalf("cropToMinAspectRatio() bounds = %v, want %dx%d", b, wantW, h)
+	}
+	gotRatio := float64(b.Dy()) / float64(b.Dx())
+	if gotRatio < minCoverHeightToWidthRatio {
+		t.Errorf("cropped ratio = %.4f, want >= %.4f", gotRatio, minCoverHeightToWidthRatio)
+	}
+
+	wantOffset := (w - wantW) / 2 // 64: centered, so this many columns trimmed off the left
+	leftR, _, _, _ := got.At(b.Min.X, 0).RGBA()
+	if got8 := uint8(leftR >> 8); int(got8) != wantOffset {
+		t.Errorf("leftmost cropped pixel's R = %d, want %d (source column at the centered offset)", got8, wantOffset)
+	}
+	rightR, _, _, _ := got.At(b.Max.X-1, 0).RGBA()
+	wantRightSrcX := wantOffset + wantW - 1
+	if got8 := uint8(rightR >> 8); int(got8) != wantRightSrcX {
+		t.Errorf("rightmost cropped pixel's R = %d, want %d (source column at the centered offset)", got8, wantRightSrcX)
+	}
+}
+
+// TestCoverLoader_DecodeCover_CropsWideCoverToMinRatio is the
+// integration case through the real decode path: a too-wide source
+// file on disk must come back center-cropped to minCoverHeightToWidthRatio
+// before tile.go's ImageFillStretch ever sees it, not passed through
+// at its original (absurd) ratio.
+func TestCoverLoader_DecodeCover_CropsWideCoverToMinRatio(t *testing.T) {
+	path := writeTestCoverFile(t, 200, 100) // h/w = 0.5, below minCoverHeightToWidthRatio
+
+	img, err := decodeCover(path)
+	if err != nil {
+		t.Fatalf("decodeCover(%q) error = %v", path, err)
+	}
+
+	b := img.Bounds()
+	if b.Dx() != 71 || b.Dy() != 100 {
+		t.Fatalf("decoded image bounds = %v, want 71x100 (cropped to minCoverHeightToWidthRatio, well within coverMaxWidth/coverMaxHeight so scaleToFit is a no-op)", b)
 	}
 }

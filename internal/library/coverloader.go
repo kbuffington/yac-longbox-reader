@@ -31,6 +31,14 @@ const (
 // unbounded memory growth for very large libraries.
 const coverCacheCapacity = 200
 
+// minCoverHeightToWidthRatio is the minimum height:width ratio a
+// decoded cover is allowed to keep before decodeCover center-crops it
+// down to this ratio. Guards against unusually wide "covers". The
+// Library grid intentionally coerces normal portrait covers to
+// exactly fill their tile; this just bounds how far off-ratio the
+// input to that stretch can be.
+const minCoverHeightToWidthRatio = 1.4
+
 // coverWorkers bounds how many cover decodes run concurrently. Unlike
 // comic.Session (which engineworker.Worker deliberately serializes onto
 // one goroutine, since Session isn't safe for concurrent use), decoding
@@ -148,7 +156,45 @@ func decodeCover(path string) (image.Image, error) {
 	if err != nil {
 		return nil, err
 	}
+	img = cropToMinAspectRatio(img, minCoverHeightToWidthRatio)
 	return scaleToFit(img, coverMaxWidth, coverMaxHeight), nil
+}
+
+// subImager is satisfied by every stdlib image type image.Decode can
+// return (YCbCr for JPEG, NRGBA/RGBA/Paletted/etc. for PNG) -- used to
+// crop via a cheap bounds-adjusted view instead of copying pixels, the
+// same trick scaleToFit's early-return relies on for the "already fits"
+// case.
+type subImager interface {
+	SubImage(r image.Rectangle) image.Image
+}
+
+// cropToMinAspectRatio returns img unchanged if its height:width ratio
+// is already >= minRatio, or a copy center-cropped (equal amounts
+// trimmed from left and right, height untouched) down to the narrowest
+// width that reaches minRatio otherwise. See minCoverHeightToWidthRatio's
+// doc comment for why decodeCover calls this before scaleToFit.
+func cropToMinAspectRatio(img image.Image, minRatio float64) image.Image {
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w == 0 || h == 0 || float64(h)/float64(w) >= minRatio {
+		return img
+	}
+
+	targetW := int(math.Floor(float64(h) / minRatio))
+	if targetW < 1 {
+		targetW = 1
+	}
+	if targetW >= w {
+		return img
+	}
+
+	si, ok := img.(subImager)
+	if !ok {
+		return img
+	}
+	offset := (w - targetW) / 2
+	return si.SubImage(image.Rect(b.Min.X+offset, b.Min.Y, b.Min.X+offset+targetW, b.Max.Y))
 }
 
 // scaleToFit returns img unchanged if it already fits within maxW x maxH

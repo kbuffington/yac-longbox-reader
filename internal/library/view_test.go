@@ -3180,7 +3180,7 @@ func paddingComics(n int) []yacreader.Comic {
 // a background coverLoader dispatch.
 func TestView_UpdateItem_ComicCover_ShowsPlaceholderThenLoadsAsync(t *testing.T) {
 	_ = test.NewApp()
-	coverPath := writeTestCoverFile(t, 4, 5)
+	coverPath := writeTestCoverFile(t, 4, 6) // h/w = 1.5, above minCoverHeightToWidthRatio so decodeCover doesn't crop it
 	targetIdx := len(paddingComics(5))
 	engine := &fakeEngine{
 		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
@@ -3211,8 +3211,8 @@ func TestView_UpdateItem_ComicCover_ShowsPlaceholderThenLoadsAsync(t *testing.T)
 	if tl.image.Image == nil {
 		t.Fatal("image.Image is nil after the async decode dispatch")
 	}
-	if b := tl.image.Image.Bounds(); b.Dx() != 4 || b.Dy() != 5 {
-		t.Errorf("decoded cover bounds = %v, want 4x5 (the test fixture's size)", b)
+	if b := tl.image.Image.Bounds(); b.Dx() != 4 || b.Dy() != 6 {
+		t.Errorf("decoded cover bounds = %v, want 4x6 (the test fixture's size)", b)
 	}
 }
 
@@ -3223,7 +3223,7 @@ func TestView_UpdateItem_ComicCover_ShowsPlaceholderThenLoadsAsync(t *testing.T)
 // shouldn't redecode or flicker back to grey.
 func TestView_UpdateItem_ComicCover_CacheHitSkipsPlaceholder(t *testing.T) {
 	_ = test.NewApp()
-	coverPath := writeTestCoverFile(t, 4, 5)
+	coverPath := writeTestCoverFile(t, 4, 6) // h/w = 1.5, above minCoverHeightToWidthRatio so decodeCover doesn't crop it
 	targetIdx := len(paddingComics(5))
 	engine := &fakeEngine{
 		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
@@ -3285,7 +3285,7 @@ func TestView_UpdateItem_ComicCover_MissingFileShowsBrokenImageAsync(t *testing.
 
 func TestView_UpdateItem_FolderWithFirstChildHash_ShowsCoverAndStack(t *testing.T) {
 	_ = test.NewApp()
-	coverPath := writeTestCoverFile(t, 4, 5)
+	coverPath := writeTestCoverFile(t, 4, 6) // h/w = 1.5, above minCoverHeightToWidthRatio so decodeCover doesn't crop it
 	engine := &fakeEngine{
 		folders: []yacreader.Folder{
 			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
@@ -3302,7 +3302,7 @@ func TestView_UpdateItem_FolderWithFirstChildHash_ShowsCoverAndStack(t *testing.
 	// Blocks the real decode until release closes, so the "still the
 	// placeholder immediately after updateItem" assertion below is
 	// deterministic rather than racing a real background goroutine
-	// (which, for a tiny 4x5 fixture, can finish fast enough to flake) --
+	// (which, for a tiny 4x6 fixture, can finish fast enough to flake) --
 	// same pattern (and the same reason for swapping in a whole new
 	// coverLoader rather than mutating the existing one's decode field)
 	// as TestView_UpdateItem_StaleCoverResult_DoesNotOverwriteRecycledTile.
@@ -3338,8 +3338,8 @@ func TestView_UpdateItem_FolderWithFirstChildHash_ShowsCoverAndStack(t *testing.
 	close(release)
 	drainUntil(t, pending, func() bool { return tl.image.Image != coverPlaceholder })
 
-	if b := tl.image.Image.Bounds(); b.Dx() != 4 || b.Dy() != 5 {
-		t.Errorf("decoded cover bounds = %v, want 4x5 (the test fixture's size)", b)
+	if b := tl.image.Image.Bounds(); b.Dx() != 4 || b.Dy() != 6 {
+		t.Errorf("decoded cover bounds = %v, want 4x6 (the test fixture's size)", b)
 	}
 }
 
@@ -3381,7 +3381,7 @@ func TestView_UpdateItem_FolderWithoutFirstChildHash_ShowsPlainFolderIcon(t *tes
 // happens.
 func TestView_UpdateItem_RecycledFromFolderToComic_HidesFolderStack(t *testing.T) {
 	_ = test.NewApp()
-	coverPath := writeTestCoverFile(t, 4, 5)
+	coverPath := writeTestCoverFile(t, 4, 6) // h/w = 1.5, above minCoverHeightToWidthRatio so decodeCover doesn't crop it
 	engine := &fakeEngine{
 		folders: []yacreader.Folder{
 			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
