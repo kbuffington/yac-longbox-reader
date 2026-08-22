@@ -219,3 +219,37 @@ func setTitleBarDarkMode(handle nativeWindowHandle, dark bool) {
 	procSendMessageW.Call(uintptr(handle), wmNCActivate, 0, 0)
 	procSendMessageW.Call(uintptr(handle), wmNCActivate, 1, 0)
 }
+
+// hwndNotopmost is HWND_NOTOPMOST (-2), the special SetWindowPos
+// hWndInsertAfter value that removes a window's WS_EX_TOPMOST style --
+// unlike gwlStyle/gwlExStyle above (read as a 32-bit int regardless of
+// register width), hWndInsertAfter is a real pointer-sized value, so it
+// needs the actual sign-extended bit pattern. ^uintptr(1) produces that
+// (all-ones except the low bit) correctly at any pointer width.
+const hwndNotopmost = ^uintptr(1)
+
+// swpClearTopmostFlags: NOMOVE|NOSIZE|NOACTIVATE -- change only the
+// window's topmost z-order placement, nothing else about its position,
+// size, or focus.
+const swpClearTopmostFlags = 0x0002 | 0x0001 | 0x0010
+
+// clearAlwaysOnTop removes handle's WS_EX_TOPMOST style, if set. Exists
+// because Fyne's SetFullScreen(true) (via its glfw driver) leaves a
+// fullscreened window both topmost AND never auto-minimized on focus
+// loss -- go-gl/glfw's Win32 backend sets WS_EX_TOPMOST on any window
+// with window->monitor set (win32_window.c's getWindowExStyle), and
+// normally un-sets it again via GLFW's own auto-iconify-on-blur handling,
+// but Fyne unconditionally disables that
+// (glfw.WindowHint(glfw.AutoIconify, glfw.False), window_desktop.go, no
+// per-window override). Left alone, that combination means Alt+Tab moves
+// focus away from a fullscreened window here but it stays visually
+// pinned in front of whatever was switched to -- confirmed live (a
+// GetWindowLongPtrW read showed WS_EX_TOPMOST set immediately after
+// SetFullScreen(true), and this app never calls RequestAlwaysOnTop
+// itself). A one-time clear right after SetFullScreen(true) is enough:
+// GLFW only (re)applies HWND_TOPMOST on entering fullscreen or on
+// un-iconifying a fullscreen window, and since auto-iconify is off,
+// neither happens again on its own -- see toggleFullScreen's call site.
+func clearAlwaysOnTop(handle nativeWindowHandle) {
+	procSetWindowPos.Call(uintptr(handle), hwndNotopmost, 0, 0, 0, 0, uintptr(swpClearTopmostFlags))
+}

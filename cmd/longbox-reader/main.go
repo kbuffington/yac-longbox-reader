@@ -664,6 +664,17 @@ func (a *application) toggleFullScreen() {
 	}
 	a.fsWidth, a.fsHeight, a.fsMaximized = windowSizeAndMaximized(a.win)
 	a.win.SetFullScreen(true)
+	// SetFullScreen leaves the window WS_EX_TOPMOST with no way back off
+	// it via Alt+Tab -- see clearAlwaysOnTop's doc comment
+	// (windowplacement_windows.go) for the full mechanism. Safe to call
+	// synchronously right here: SetFullScreen above already ran on this
+	// same goroutine (async.EnsureMain runs inline when already on the
+	// main goroutine, which key handlers like this one are), so the
+	// native fullscreen transition -- and the topmost flag it sets --
+	// has already happened by the time this line runs.
+	if handle, ok := findOwnWindow(); ok {
+		clearAlwaysOnTop(handle)
+	}
 }
 
 func main() {

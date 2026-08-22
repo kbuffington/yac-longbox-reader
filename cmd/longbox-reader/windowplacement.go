@@ -34,6 +34,11 @@ import "time"
 //		Toggles the window's title bar between the OS's own dark/light
 //		caption look. Best-effort -- a no-op on platforms/OS versions
 //		without support.
+//
+//	clearAlwaysOnTop(nativeWindowHandle)
+//		Removes the OS-level "always on top" flag GLFW's fullscreen
+//		implementation sets, if present. Best-effort -- a no-op on
+//		platforms without support.
 type nativeWindowHandle uintptr
 
 // waitForOwnWindow polls briefly, synchronously on the calling goroutine,
