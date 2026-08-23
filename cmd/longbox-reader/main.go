@@ -649,16 +649,16 @@ func (a *application) backToLibrary() {
 // for exactly this "get the window's true normal size, independent of
 // Fyne's own internal tracking" need (used at close time to persist the
 // right size regardless of current maximize state); capturing it here
-// before going fullscreen and explicitly reapplying it -- Resize, plus
-// re-maximizing if it was maximized -- after Fyne turns fullscreen back
-// off sidesteps Fyne's unreliable internal state entirely rather than
-// depending on it.
+// before going fullscreen and reapplying it via setNormalPlacement after
+// Fyne turns fullscreen back off sidesteps Fyne's unreliable internal
+// state entirely rather than depending on it.
 func (a *application) toggleFullScreen() {
 	if a.win.FullScreen() {
 		a.win.SetFullScreen(false)
-		a.win.Resize(fyne.NewSize(float32(a.fsWidth), float32(a.fsHeight)))
-		if a.fsMaximized {
-			restoreMaximized()
+		if handle, ok := findOwnWindow(); ok {
+			setNormalPlacement(handle, a.fsWidth, a.fsHeight, a.fsMaximized)
+		} else {
+			a.win.Resize(fyne.NewSize(float32(a.fsWidth), float32(a.fsHeight)))
 		}
 		return
 	}

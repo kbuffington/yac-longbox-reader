@@ -30,6 +30,14 @@ import "time"
 //	maximizeWindow(nativeWindowHandle)
 //		Tells the OS to maximize the window.
 //
+//	setNormalPlacement(handle nativeWindowHandle, width, height int, maximized bool)
+//		Atomically sets the window's remembered normal (non-maximized)
+//		size to width x height (client area) and its show state to
+//		maximized or restored -- see its own doc comment
+//		(windowplacement_windows.go) for why this exists instead of
+//		Resize + maximizeWindow. Best-effort -- a no-op on platforms
+//		without support.
+//
 //	setTitleBarDarkMode(nativeWindowHandle, dark bool)
 //		Toggles the window's title bar between the OS's own dark/light
 //		caption look. Best-effort -- a no-op on platforms/OS versions

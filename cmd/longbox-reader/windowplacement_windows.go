@@ -19,6 +19,7 @@ import (
 var (
 	user32                    = windows.NewLazySystemDLL("user32.dll")
 	procGetWindowPlacement    = user32.NewProc("GetWindowPlacement")
+	procSetWindowPlacement    = user32.NewProc("SetWindowPlacement")
 	procShowWindow            = user32.NewProc("ShowWindow")
 	procGetWindowLongPtrW     = user32.NewProc("GetWindowLongPtrW")
 	procAdjustWindowRectEx    = user32.NewProc("AdjustWindowRectEx")
@@ -53,6 +54,11 @@ func windowLongIndex(index int32) uintptr {
 // SW_SHOWMAXIMIZED (the state GetWindowPlacement reports back) -- both
 // the same value, 3, in the real Win32 API.
 const swMaximize = 3
+
+// swShowNormal is SW_SHOWNORMAL -- the WINDOWPLACEMENT ShowCmd value for
+// an ordinary, non-maximized/non-minimized window, used by
+// setNormalPlacement below.
+const swShowNormal = 1
 
 // point/windowPlacement mirror the native POINT/WINDOWPLACEMENT struct
 // layouts exactly (matching field sizes/order is required for the raw
@@ -172,6 +178,31 @@ func windowChrome(handle nativeWindowHandle) (extraWidth, extraHeight int, ok bo
 
 func maximizeWindow(handle nativeWindowHandle) {
 	procShowWindow.Call(uintptr(handle), uintptr(swMaximize))
+}
+
+// setNormalPlacement sets handle's remembered normal (non-maximized)
+// CLIENT size to width x height, and its show state to maximized or
+// restored-to-that-size, in one atomic native call -- see
+// toggleFullScreen's exit-fullscreen branch (main.go) for why this
+// exists instead of the more obvious fyne.Window.Resize +
+// (conditionally) maximizeWindow.
+func setNormalPlacement(handle nativeWindowHandle, width, height int, maximized bool) {
+	p, ok := getPlacement(handle)
+	if !ok {
+		return
+	}
+	extraW, extraH, ok := windowChrome(handle)
+	if !ok {
+		return
+	}
+	p.RcNormalPosition.Right = p.RcNormalPosition.Left + int32(width+extraW)
+	p.RcNormalPosition.Bottom = p.RcNormalPosition.Top + int32(height+extraH)
+	if maximized {
+		p.ShowCmd = swMaximize
+	} else {
+		p.ShowCmd = swShowNormal
+	}
+	procSetWindowPlacement.Call(uintptr(handle), uintptr(unsafe.Pointer(&p)))
 }
 
 // dwmwaUseImmersiveDarkMode is DWMWA_USE_IMMERSIVE_DARK_MODE, the
