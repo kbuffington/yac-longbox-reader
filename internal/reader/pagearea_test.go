@@ -287,6 +287,44 @@ func TestPageArea_Scrolled_NoCallbackInstalled_DoesNotPanic(t *testing.T) {
 	p.Scrolled(&fyne.ScrollEvent{Scrolled: fyne.NewDelta(0, 5)})
 }
 
+func TestPageArea_MouseMoved_InvokesOnMouseActivity(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	right := canvas.NewImageFromResource(nil)
+	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	var called bool
+	p.SetOnMouseActivity(func() { called = true })
+
+	p.MouseMoved(nil)
+
+	if !called {
+		t.Error("onMouseActivity called = false after MouseMoved, want true")
+	}
+}
+
+func TestPageArea_MouseIn_InvokesOnMouseActivity(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	right := canvas.NewImageFromResource(nil)
+	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	var called bool
+	p.SetOnMouseActivity(func() { called = true })
+
+	p.MouseIn(nil)
+
+	if !called {
+		t.Error("onMouseActivity called = false after MouseIn, want true")
+	}
+}
+
+func TestPageArea_MouseMoved_NoCallbackInstalled_DoesNotPanic(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	right := canvas.NewImageFromResource(nil)
+	p := newPageArea(left, right, color.Black, func(tapZone) {})
+
+	p.MouseIn(nil)
+	p.MouseMoved(nil)
+	p.MouseOut()
+}
+
 // TestPageArea_ShowMoreIndicator_TogglesIconVisibility covers the
 // indicator's own show/hide lifecycle in isolation -- View.showSpread is
 // what actually drives it in practice (see view_test.go).

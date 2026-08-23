@@ -6,6 +6,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 )
@@ -65,13 +66,14 @@ const moreIndicatorIconSize float32 = 48
 // menus themselves (View.showBars/hideBars).
 type pageArea struct {
 	widget.BaseWidget
-	left, right    *canvas.Image
-	seamLine       *canvas.Rectangle
-	moreIcon       *widget.Icon
-	bg             *canvas.Rectangle
-	dismissOverlay *canvas.Rectangle
-	onZoneTapped   func(zone tapZone)
-	onScrolled     func(deltaY float32)
+	left, right     *canvas.Image
+	seamLine        *canvas.Rectangle
+	moreIcon        *widget.Icon
+	bg              *canvas.Rectangle
+	dismissOverlay  *canvas.Rectangle
+	onZoneTapped    func(zone tapZone)
+	onScrolled      func(deltaY float32)
+	onMouseActivity func()
 }
 
 func newPageArea(left, right *canvas.Image, bgColor color.Color, onZoneTapped func(zone tapZone)) *pageArea {
@@ -223,6 +225,26 @@ func (p *pageArea) Scrolled(e *fyne.ScrollEvent) {
 		p.onScrolled(e.Scrolled.DY)
 	}
 }
+
+func (p *pageArea) SetOnMouseActivity(f func()) {
+	p.onMouseActivity = f
+}
+
+// MouseIn/MouseMoved report mouse activity over pageArea; MouseOut does
+// nothing. Implements desktop.Hoverable.
+func (p *pageArea) MouseIn(*desktop.MouseEvent) {
+	if p.onMouseActivity != nil {
+		p.onMouseActivity()
+	}
+}
+
+func (p *pageArea) MouseMoved(*desktop.MouseEvent) {
+	if p.onMouseActivity != nil {
+		p.onMouseActivity()
+	}
+}
+
+func (p *pageArea) MouseOut() {}
 
 func (p *pageArea) Tapped(e *fyne.PointEvent) {
 	third := p.Size().Width / 3

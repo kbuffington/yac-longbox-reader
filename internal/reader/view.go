@@ -48,6 +48,11 @@ var progressBarHideDelay = 3 * time.Second
 // needs to change to do that.
 var autoHideBarsEnabled = false
 
+// cursorHideDelay is how long the mouse cursor stays visible in
+// fullscreen, with the menus hidden, before it auto-hides. A var, not a
+// const, so tests can shrink it.
+var cursorHideDelay = 5 * time.Second
+
 // barsSlideInDuration/barsSlideOutDuration are how long topBar/
 // progressBar take to slide fully in or out of view.
 const (
@@ -154,6 +159,12 @@ type View struct {
 	// directly.
 	onToggleFullScreen func()
 
+	// onSetCursorVisible shows/hides the OS mouse cursor -- see
+	// resetCursorHideTimer/hideCursor/showCursor.
+	onSetCursorVisible func(visible bool)
+	cursorHideTimer    *time.Timer
+	cursorHidden       bool
+
 	busy bool // true while a page-turn/close request is in flight
 
 	topBar        *topBar
@@ -253,6 +264,11 @@ type Options struct {
 	// routes through the caller rather than calling win.SetFullScreen
 	// directly.
 	OnToggleFullScreen func()
+
+	// OnSetCursorVisible shows/hides the OS mouse cursor -- called while
+	// fullscreen, with the menus hidden, after cursorHideDelay of no
+	// mouse movement (hide) or on the next mouse movement (show).
+	OnSetCursorVisible func(visible bool)
 }
 
 // New builds a Reader view already showing opts.FirstPage. See Options'
@@ -288,6 +304,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 		showPageNumber:             opts.ShowPageNumber,
 		onShowPageNumberChanged:    opts.OnShowPageNumberChanged,
 		onToggleFullScreen:         opts.OnToggleFullScreen,
+		onSetCursorVisible:         opts.OnSetCursorVisible,
 	}
 
 	v.topBar = newTopBar(v.pageMode, v.openReadingSettings, v.setPageDisplayMode)
@@ -318,6 +335,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	v.pageImageRight.Hide()
 	v.pageArea = newPageArea(v.pageImageLeft, v.pageImageRight, backgroundColor(!opts.BackgroundBlack), v.pageAreaTapped)
 	v.pageArea.SetOnScrolled(v.pageAreaScrolled)
+	v.pageArea.SetOnMouseActivity(v.showCursor)
 
 	// pageArea is the sole layer that determines the window's content
 	// size: both fading bars float over it as a single barsSlideLayout
@@ -421,12 +439,14 @@ func (v *View) typedKey(e *fyne.KeyEvent) {
 		v.back()
 	case fyne.KeyF:
 		v.onToggleFullScreen()
+		v.syncCursorForFullScreen()
 	case fyne.KeyEscape:
 		switch {
 		case v.topBar.Visible():
 			v.hideBars()
 		case v.win.FullScreen():
 			v.onToggleFullScreen()
+			v.syncCursorForFullScreen()
 		default:
 			v.back()
 		}
@@ -490,6 +510,8 @@ func (v *View) showBars() {
 	v.barsLayer.Refresh()
 	v.backButton.SetBarVisible(true)
 	v.resetBarsHideTimer()
+	v.forceShowCursor()
+	v.resetCursorHideTimer()
 	v.animateBars(1)
 }
 
@@ -548,6 +570,7 @@ func (v *View) animateBars(target float32) {
 			if target == 0 {
 				v.topBar.Hide()
 				v.progressBar.Hide()
+				v.resetCursorHideTimer()
 			}
 		}
 	})
@@ -581,6 +604,67 @@ func (v *View) resetBarsHideTimer() {
 			v.hideBars()
 		})
 	})
+}
+
+// resetCursorHideTimer restarts the cursor auto-hide countdown. A no-op
+// while not fullscreen or while the menus are visible.
+func (v *View) resetCursorHideTimer() {
+	if v.cursorHideTimer != nil {
+		v.cursorHideTimer.Stop()
+	}
+	if !v.win.FullScreen() || v.topBar.Visible() {
+		return
+	}
+	v.cursorHideTimer = time.AfterFunc(cursorHideDelay, func() {
+		v.dispatch(func() {
+			v.hideCursor()
+		})
+	})
+}
+
+// hideCursor hides the OS mouse cursor. A no-op if already hidden, or if
+// no longer fullscreen/menus have been shown since the timer was
+// scheduled.
+func (v *View) hideCursor() {
+	if v.cursorHidden || !v.win.FullScreen() || v.topBar.Visible() {
+		return
+	}
+	v.cursorHidden = true
+	if v.onSetCursorVisible != nil {
+		v.onSetCursorVisible(false)
+	}
+}
+
+// forceShowCursor shows the OS mouse cursor. A no-op if already visible.
+func (v *View) forceShowCursor() {
+	if !v.cursorHidden {
+		return
+	}
+	v.cursorHidden = false
+	if v.onSetCursorVisible != nil {
+		v.onSetCursorVisible(true)
+	}
+}
+
+// showCursor shows the OS mouse cursor and restarts the auto-hide
+// countdown -- pageArea's mouse-activity callback.
+func (v *View) showCursor() {
+	v.forceShowCursor()
+	v.resetCursorHideTimer()
+}
+
+// syncCursorForFullScreen starts the cursor auto-hide countdown on
+// entering fullscreen, or force-shows the cursor and stops the countdown
+// on exiting it.
+func (v *View) syncCursorForFullScreen() {
+	if v.win.FullScreen() {
+		v.resetCursorHideTimer()
+		return
+	}
+	if v.cursorHideTimer != nil {
+		v.cursorHideTimer.Stop()
+	}
+	v.forceShowCursor()
 }
 
 // pageAreaTapped interprets a pageArea tap according to whether the
@@ -909,6 +993,10 @@ func (v *View) closeComicThen(then func()) {
 	if v.barsHideTimer != nil {
 		v.barsHideTimer.Stop()
 	}
+	if v.cursorHideTimer != nil {
+		v.cursorHideTimer.Stop()
+	}
+	v.forceShowCursor()
 	v.worker.Submit(func() (any, error) {
 		return nil, v.state.CloseComic()
 	}, func(_ any, err error) {

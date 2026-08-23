@@ -397,6 +397,23 @@ func newTestViewWithSkipComic(win fyne.Window, worker *engineworker.Worker, stat
 	return v, pending
 }
 
+// newTestViewWithCursorVisibility is newTestView plus explicit control
+// over the OnSetCursorVisible callback, for tests that exercise the
+// fullscreen cursor auto-hide feature.
+func newTestViewWithCursorVisibility(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, onSetCursorVisible func(bool)) (*View, chan func()) {
+	pending := make(chan func(), 8)
+	opts := Options{
+		FirstPage:          firstPage,
+		OnBack:             func() {},
+		BackgroundBlack:    true,
+		PageMode:           PageDisplaySingle,
+		OnToggleFullScreen: testToggleFullScreen(win),
+		OnSetCursorVisible: onSetCursorVisible,
+	}
+	v := newView(win, worker, state, opts, func(fn func()) { pending <- fn })
+	return v, pending
+}
+
 func drainOne(t *testing.T, pending chan func()) {
 	t.Helper()
 	select {
@@ -1270,6 +1287,177 @@ func TestView_Bars_AutoHideAfterDelay(t *testing.T) {
 	}
 	if v.topBar.Visible() {
 		t.Error("topBar.Visible() = true after the hide delay elapsed, want false")
+	}
+}
+
+func TestView_CursorHides_AfterDelayWhileFullScreenAndBarsHidden(t *testing.T) {
+	original := cursorHideDelay
+	cursorHideDelay = 10 * time.Millisecond
+	defer func() { cursorHideDelay = original }()
+
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	var calls []bool
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithCursorVisibility(win, worker, engine, testPage(), func(visible bool) { calls = append(calls, visible) })
+	win.SetContent(v.CanvasObject())
+
+	win.Canvas().OnTypedKey()(&fyne.KeyEvent{Name: fyne.KeyF})
+	drainOne(t, pending)
+
+	if len(calls) == 0 || calls[len(calls)-1] != false {
+		t.Errorf("onSetCursorVisible calls = %v, want the last call to be false", calls)
+	}
+}
+
+func TestView_CursorDoesNotHide_WhenNotFullScreen(t *testing.T) {
+	original := cursorHideDelay
+	cursorHideDelay = 10 * time.Millisecond
+	defer func() { cursorHideDelay = original }()
+
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	var calls []bool
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithCursorVisibility(win, worker, engine, testPage(), func(visible bool) { calls = append(calls, visible) })
+	win.SetContent(v.CanvasObject())
+
+	select {
+	case fn := <-pending:
+		fn()
+		t.Fatalf("onSetCursorVisible was called = %v while never fullscreen, want no call", calls)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestView_CursorDoesNotHide_WhileBarsVisible(t *testing.T) {
+	original := cursorHideDelay
+	cursorHideDelay = 10 * time.Millisecond
+	defer func() { cursorHideDelay = original }()
+
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	var calls []bool
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithCursorVisibility(win, worker, engine, testPage(), func(visible bool) { calls = append(calls, visible) })
+	win.SetContent(v.CanvasObject())
+
+	win.Canvas().OnTypedKey()(&fyne.KeyEvent{Name: fyne.KeyF})
+	v.showBars()
+
+	select {
+	case fn := <-pending:
+		fn()
+		t.Fatalf("onSetCursorVisible was called = %v while bars visible, want no call", calls)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestView_CursorMouseActivity_RevealsCursor(t *testing.T) {
+	original := cursorHideDelay
+	cursorHideDelay = 10 * time.Millisecond
+	defer func() { cursorHideDelay = original }()
+
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	var calls []bool
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithCursorVisibility(win, worker, engine, testPage(), func(visible bool) { calls = append(calls, visible) })
+	win.SetContent(v.CanvasObject())
+
+	win.Canvas().OnTypedKey()(&fyne.KeyEvent{Name: fyne.KeyF})
+	drainOne(t, pending)
+	if len(calls) == 0 || calls[len(calls)-1] != false {
+		t.Fatalf("setup: onSetCursorVisible calls = %v, want the cursor already hidden", calls)
+	}
+
+	v.pageArea.MouseMoved(nil)
+
+	if calls[len(calls)-1] != true {
+		t.Errorf("onSetCursorVisible calls = %v, want the last call to be true after mouse activity", calls)
+	}
+}
+
+func TestView_CursorForcedVisible_OnExitFullScreen(t *testing.T) {
+	original := cursorHideDelay
+	cursorHideDelay = 10 * time.Millisecond
+	defer func() { cursorHideDelay = original }()
+
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	var calls []bool
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithCursorVisibility(win, worker, engine, testPage(), func(visible bool) { calls = append(calls, visible) })
+	win.SetContent(v.CanvasObject())
+
+	handler := win.Canvas().OnTypedKey()
+	handler(&fyne.KeyEvent{Name: fyne.KeyF})
+	drainOne(t, pending)
+	if len(calls) == 0 || calls[len(calls)-1] != false {
+		t.Fatalf("setup: onSetCursorVisible calls = %v, want the cursor already hidden", calls)
+	}
+
+	handler(&fyne.KeyEvent{Name: fyne.KeyEscape})
+
+	if calls[len(calls)-1] != true {
+		t.Errorf("onSetCursorVisible calls = %v, want the last call to be true after exiting fullscreen", calls)
+	}
+}
+
+func TestView_CursorForcedVisible_OnBack(t *testing.T) {
+	original := cursorHideDelay
+	cursorHideDelay = 10 * time.Millisecond
+	defer func() { cursorHideDelay = original }()
+
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(1), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	var calls []bool
+	var backCalled bool
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	pending := make(chan func(), 8)
+	opts := Options{
+		FirstPage:          testPage(),
+		OnBack:             func() { backCalled = true },
+		BackgroundBlack:    true,
+		PageMode:           PageDisplaySingle,
+		OnToggleFullScreen: testToggleFullScreen(win),
+		OnSetCursorVisible: func(visible bool) { calls = append(calls, visible) },
+	}
+	v := newView(win, worker, engine, opts, func(fn func()) { pending <- fn })
+	win.SetContent(v.CanvasObject())
+
+	win.Canvas().OnTypedKey()(&fyne.KeyEvent{Name: fyne.KeyF})
+	drainOne(t, pending)
+	if len(calls) == 0 || calls[len(calls)-1] != false {
+		t.Fatalf("setup: onSetCursorVisible calls = %v, want the cursor already hidden", calls)
+	}
+
+	v.back()
+
+	if calls[len(calls)-1] != true {
+		t.Errorf("onSetCursorVisible calls = %v, want the last call to be true immediately on back()", calls)
+	}
+	drainOne(t, pending) // let the async CloseComic round trip finish so onBack fires and worker.Close doesn't race it
+	if !backCalled {
+		t.Error("onBack was not called")
 	}
 }
 

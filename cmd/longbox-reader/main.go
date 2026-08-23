@@ -504,6 +504,7 @@ func (a *application) openComicInReader(c yacreader.Comic, landOnLastPageIfRead 
 				OnSkipPrevious:             func() { a.onSkipComic(false) },
 				OnSkipNext:                 func() { a.onSkipComic(true) },
 				OnToggleFullScreen:         a.toggleFullScreen,
+				OnSetCursorVisible:         setSystemCursorVisible,
 			})
 			a.win.SetContent(view.CanvasObject())
 			a.win.SetTitle(windowTitleForComic(c))
