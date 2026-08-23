@@ -1136,17 +1136,20 @@ func TestProgressFraction(t *testing.T) {
 
 func TestFolderCountText(t *testing.T) {
 	cases := []struct {
-		total int
-		want  string
+		total, read int
+		want        string
 	}{
-		{0, "0 comics"},
-		{1, "1 comic"},
-		{2, "2 comics"},
-		{387, "387 comics"},
+		{0, 0, "0 comics"},
+		{1, 0, "1 comic"},
+		{2, 0, "2 comics"},
+		{387, 0, "387 comics"},
+		{387, 142, "387 comics (142 read)"},
+		{1, 1, "1 comic (1 read)"},
+		{5, 5, "5 comics (5 read)"},
 	}
 	for _, c := range cases {
-		if got := folderCountText(c.total); got != c.want {
-			t.Errorf("folderCountText(%d) = %q, want %q", c.total, got, c.want)
+		if got := folderCountText(c.total, c.read); got != c.want {
+			t.Errorf("folderCountText(%d, %d) = %q, want %q", c.total, c.read, got, c.want)
 		}
 	}
 }
@@ -1199,7 +1202,9 @@ func TestView_UpdateItem_SetsProgressBar(t *testing.T) {
 // TestView_UpdateItem_SetsFolderProgressBar also covers the folder
 // tile's second-line comic count (folderCountText), reusing the same
 // B/C/D/Zero fixture: C's count (5) includes its nested child D's
-// comics, same as its progress fraction does.
+// comics, same as its progress fraction does, and its read count (3)
+// sums the same way. Zero has nothing read, so its count omits the
+// read parenthetical entirely.
 func TestView_UpdateItem_SetsFolderProgressBar(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{
@@ -1232,7 +1237,7 @@ func TestView_UpdateItem_SetsFolderProgressBar(t *testing.T) {
 
 	wantVisible := map[string]bool{"B": true, "C": true, "Zero": false}
 	wantFrac := map[string]float64{"B": 0.5, "C": 0.6}
-	wantCount := map[string]string{"B": "10 comics", "C": "5 comics", "Zero": "4 comics"}
+	wantCount := map[string]string{"B": "10 comics (5 read)", "C": "5 comics (3 read)", "Zero": "4 comics"}
 	for i, item := range v.cachedItems {
 		if item.folder == nil {
 			continue
