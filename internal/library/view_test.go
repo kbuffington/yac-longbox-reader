@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
@@ -3497,5 +3498,92 @@ func TestView_UpdateItem_StaleCoverResult_DoesNotOverwriteRecycledTile(t *testin
 
 	if tl.image.Image != bImg {
 		t.Errorf("tl.image.Image changed after A's stale decode result arrived (was B's %v, now %v) -- coverHash guard should have dropped it", bImg, tl.image.Image)
+	}
+}
+
+func TestShouldRescrollSelection(t *testing.T) {
+	cases := []struct {
+		name             string
+		oldCols, newCols int
+		selected         int
+		want             bool
+	}{
+		{"first layout (oldCols unset)", 0, 4, 2, false},
+		{"unchanged column count", 4, 4, 2, false},
+		{"changed column count, nothing selected", 4, 6, -1, false},
+		{"changed column count, item selected", 4, 6, 2, true},
+		{"changed column count, first item selected", 6, 4, 0, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := shouldRescrollSelection(c.oldCols, c.newCols, c.selected); got != c.want {
+				t.Errorf("shouldRescrollSelection(%d, %d, %d) = %v, want %v", c.oldCols, c.newCols, c.selected, got, c.want)
+			}
+		})
+	}
+}
+
+// TestWindowResizeObserverLayout_FillsChildAndFiresCallback confirms the
+// layout replicates a plain Stack (child moved to origin, resized to
+// fill) and reports each Layout call via onResize.
+func TestWindowResizeObserverLayout_FillsChildAndFiresCallback(t *testing.T) {
+	var calls int
+	l := windowResizeObserverLayout{onResize: func() { calls++ }}
+	child := canvas.NewRectangle(color.Black)
+
+	l.Layout([]fyne.CanvasObject{child}, fyne.NewSize(300, 200))
+
+	if child.Position() != (fyne.Position{}) {
+		t.Errorf("child.Position() = %v, want (0,0)", child.Position())
+	}
+	if child.Size() != (fyne.NewSize(300, 200)) {
+		t.Errorf("child.Size() = %v, want 300x200", child.Size())
+	}
+	if calls != 1 {
+		t.Errorf("onResize called %d times, want 1", calls)
+	}
+}
+
+// TestView_ResizeChangingColumnCount_RescrollsSelectedItemIntoView is the
+// regression test for the reported bug: scrolled near the bottom of a
+// narrow grid, then maximizing/fullscreening (which widens the window and
+// reflows the grid to fewer rows) left the selected item off-screen
+// because the scroll position never followed it.
+func TestView_ResizeChangingColumnCount_RescrollsSelectedItemIntoView(t *testing.T) {
+	_ = test.NewApp()
+	comics := make([]yacreader.Comic, 60)
+	for i := range comics {
+		comics[i] = yacreader.Comic{ID: int64(i + 1), FolderID: 1, Hash: fmt.Sprintf("h%d", i), FileName: fmt.Sprintf("%02d.cbz", i)}
+	}
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics:  map[int64][]yacreader.Comic{1: comics},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	win.Resize(fyne.NewSize(300, 400))
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	narrowCols := v.grid.ColumnCount()
+	v.selectIndex(len(comics) - 1)
+	narrowOffset := v.grid.GetScrollOffset()
+	if narrowOffset <= 0 {
+		t.Fatalf("GetScrollOffset() = %v after selecting the last item at narrow width, want > 0", narrowOffset)
+	}
+
+	win.Resize(fyne.NewSize(1600, 400))
+
+	wideCols := v.grid.ColumnCount()
+	if wideCols == narrowCols {
+		t.Fatalf("ColumnCount() = %d unchanged after widening from %d, want different -- adjust the test sizes above", wideCols, narrowCols)
+	}
+	gotOffset := v.grid.GetScrollOffset()
+	if gotOffset == narrowOffset {
+		t.Errorf("GetScrollOffset() = %v unchanged after the resize reflowed the grid, want it re-scrolled toward the selected item's new (earlier) row", gotOffset)
 	}
 }

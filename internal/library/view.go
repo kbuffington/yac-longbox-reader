@@ -341,6 +341,10 @@ type View struct {
 	selected          int
 	folderChildMemory map[int64]int64
 
+	// lastColumnCount is the grid's column count as of the last window
+	// resize -- see onWindowResized.
+	lastColumnCount int
+
 	breadcrumbRow *fyne.Container
 	grid          *widget.GridWrap
 	gridContainer *fyne.Container
@@ -523,7 +527,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	)
 	v.outerTheme = container.NewThemeOverride(innerContent, v.baseTheme())
 	v.bgRect = canvas.NewRectangle(v.backgroundFillColor())
-	v.container = container.NewStack(v.bgRect, v.outerTheme)
+	v.container = container.New(windowResizeObserverLayout{onResize: v.onWindowResized}, v.bgRect, v.outerTheme)
 
 	win.Canvas().SetOnTypedKey(v.typedKey)
 
@@ -802,6 +806,54 @@ func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
 	}
 	t.setSelected(id == v.selected)
 	t.Refresh()
+}
+
+// windowResizeObserverLayout fills its single child to the available
+// size, like a plain Stack, and calls onResize once per Layout call.
+// Used as v.container's own layout so every window resize (manual
+// drag, OS maximize, or fullscreen enter/exit) can be observed --
+// fyne.Window has no public resize callback of its own.
+type windowResizeObserverLayout struct {
+	onResize func()
+}
+
+func (l windowResizeObserverLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
+	var min fyne.Size
+	for _, o := range objects {
+		min = min.Max(o.MinSize())
+	}
+	return min
+}
+
+func (l windowResizeObserverLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+	for _, o := range objects {
+		o.Move(fyne.NewPos(0, 0))
+		o.Resize(size)
+	}
+	if l.onResize != nil {
+		l.onResize()
+	}
+}
+
+// shouldRescrollSelection reports whether a column-count change from
+// oldCols to newCols should re-scroll the selection into view: only
+// when the count actually changed, this isn't the very first layout
+// (oldCols == 0), and something is selected.
+func shouldRescrollSelection(oldCols, newCols, selected int) bool {
+	return oldCols != 0 && newCols != oldCols && selected >= 0
+}
+
+// onWindowResized re-scrolls the selected item into view if the
+// window's resize changed the grid's column count -- see
+// shouldRescrollSelection. Uses ScrollTo, not Select: Select no-ops
+// when its argument is already the selected index, which is always the
+// case here since the selection itself isn't changing.
+func (v *View) onWindowResized() {
+	cols := v.grid.ColumnCount()
+	if shouldRescrollSelection(v.lastColumnCount, cols, v.selected) {
+		v.grid.ScrollTo(v.selected)
+	}
+	v.lastColumnCount = cols
 }
 
 // selectIndex sets the selection cursor to idx, clamped into
