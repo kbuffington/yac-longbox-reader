@@ -183,6 +183,38 @@ func TestCropToContent_Nil_ReturnsNil(t *testing.T) {
 	}
 }
 
+// TestCropToContent_Crop_ProducesTightlyPackedStride reproduces a real
+// rendering bug found against an actual comic page: cropToContent used
+// to return a bare SubImage view, which shares the original (wider)
+// image's Stride while only narrowing Rect -- correct per the
+// image.Image contract, but Fyne's GL texture upload path for
+// *image.RGBA (the concrete type PNG/JPEG decoding into RGB produces,
+// and the path this app hits because it sets ImageScaleFastest -- see
+// newReaderPageImage) passes Pix straight to TexImage2D using Rect's
+// width as the row length and ignores Stride entirely. Once Stride no
+// longer matches Rect.Dx()*4 -- any crop that narrows width, i.e. most
+// of them, since real scans rarely have a symmetric left/right-only
+// margin -- every texture row after the first gets read starting at the
+// wrong offset, producing a diagonal tearing artifact on screen.
+func TestCropToContent_Crop_ProducesTightlyPackedStride(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 40, 40))
+	draw.Draw(img, img.Bounds(), &image.Uniform{testWhite}, image.Point{}, draw.Src)
+	draw.Draw(img, image.Rect(10, 12, 30, 28), &image.Uniform{testBlack}, image.Point{}, draw.Src)
+
+	got := cropToContent(img, false)
+
+	rgba, ok := got.(*image.RGBA)
+	if !ok {
+		t.Fatalf("cropToContent() concrete type = %T, want *image.RGBA", got)
+	}
+	if rgba.Bounds().Dx() == img.Bounds().Dx() {
+		t.Fatal("test setup error: crop did not narrow the width, so this test wouldn't catch the bug")
+	}
+	if wantStride := rgba.Bounds().Dx() * 4; rgba.Stride != wantStride {
+		t.Errorf("cropToContent() Stride = %d, want %d (tightly packed) -- a mismatched Stride reads as diagonal tearing when Fyne uploads it as a GL texture with ImageScaleFastest", rgba.Stride, wantStride)
+	}
+}
+
 // testBorderlineGrayPixel is a color distance of 18 from white on every
 // channel -- inside Standard's tolerance (24) so Standard still treats
 // it as background, but outside Sensitive's tolerance (12) so Sensitive

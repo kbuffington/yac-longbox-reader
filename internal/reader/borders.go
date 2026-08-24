@@ -6,7 +6,10 @@
 // for the full design.
 package reader
 
-import "image"
+import (
+	"image"
+	"image/draw"
+)
 
 // borderPadding is the fixed number of pixels of margin left around a
 // page's detected content box after cropping -- not user-configurable
@@ -49,7 +52,13 @@ var sensitiveBorderParams = borderDetectionParams{colorTolerance: 12, rowFractio
 // preset (see borderDetectionParams) over the default Standard preset.
 // nil-safe. Returns img unchanged (not a copy) if no border is detected
 // on any edge, if the detected box is degenerate (e.g. a blank/solid
-// page), or if img's concrete type doesn't support SubImage.
+// page), or if img's concrete type doesn't support SubImage. When a crop
+// does happen, the result is always a freshly allocated, tightly packed
+// *image.RGBA (Stride == Rect.Dx()*4) -- not a zero-copy SubImage view,
+// despite that being cheaper: SubImage shares the original, wider
+// image's Stride while only narrowing Rect, which is correct per the
+// image.Image contract but broke Fyne's GL texture upload for
+// *image.RGBA.
 func cropToContent(img image.Image, sensitive bool) image.Image {
 	if img == nil {
 		return nil
@@ -89,7 +98,16 @@ func cropToContent(img image.Image, sensitive bool) image.Image {
 	if !ok {
 		return img
 	}
-	return sub.SubImage(padded)
+	cropped := sub.SubImage(padded)
+
+	// NewRGBA preserves whatever Rectangle it's given as-is (including its
+	// Min offset), so the result's Bounds() still matches padded's real
+	// position within the original page -- only Stride changes, becoming
+	// tightly packed (4*padded.Dx()) instead of inherited from the wider
+	// original.
+	tight := image.NewRGBA(padded)
+	draw.Draw(tight, tight.Bounds(), cropped, padded.Min, draw.Src)
+	return tight
 }
 
 // rgb is a plain 8-bit-per-channel color used for background-matching
