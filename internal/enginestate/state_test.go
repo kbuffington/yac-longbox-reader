@@ -1,6 +1,7 @@
 package enginestate
 
 import (
+	"archive/zip"
 	"database/sql"
 	"fmt"
 	"os"
@@ -600,6 +601,126 @@ func TestOpenComic_AlreadyOpen_ReturnsError(t *testing.T) {
 	}
 	if _, err := s.OpenComic(comics[0]); err == nil {
 		t.Error("second OpenComic() error = nil, want non-nil (a comic is already open)")
+	}
+}
+
+// TestOpenComic_FailedPageDecode_DoesNotLeaveSessionStuck reproduces a
+// real bug: OpenComic set State.session as soon as comic.Open succeeded,
+// before checking whether the follow-up CurrentPageImage() call (which
+// decodes the actual first page) also succeeded. A comic whose archive
+// opens fine -- it has at least one file with a recognized image
+// extension -- but whose first page isn't valid image data (e.g.
+// mislabeled or corrupted) fails at that later decode step. OpenComic
+// correctly reported the error, but had already left State.session
+// pointing at a Session for a comic the Reader never actually displayed
+// -- so every subsequent OpenComic call, for any comic, permanently hit
+// the "already open" guard, since nothing had closed the never-shown
+// session.
+func TestOpenComic_FailedPageDecode_DoesNotLeaveSessionStuck(t *testing.T) {
+	root := t.TempDir()
+	libraryDir := filepath.Join(root, ".yacreaderlibrary")
+	if err := os.MkdirAll(libraryDir, 0o755); err != nil {
+		t.Fatalf("create library dir: %v", err)
+	}
+	dbPath := filepath.Join(libraryDir, "library.ydb")
+	setupDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open() error = %v", err)
+	}
+	defer setupDB.Close()
+	if _, err := setupDB.Exec(`
+		CREATE TABLE comic_info (
+			id INTEGER PRIMARY KEY,
+			title TEXT,
+			numPages INTEGER,
+			hash TEXT UNIQUE NOT NULL,
+			currentPage INTEGER DEFAULT 1,
+			read BOOLEAN DEFAULT 0,
+			hasBeenOpened BOOLEAN DEFAULT 0,
+			lastTimeOpened INTEGER DEFAULT 0
+		);
+		CREATE TABLE folder (
+			id INTEGER PRIMARY KEY,
+			parentId INTEGER NOT NULL,
+			name TEXT NOT NULL,
+			path TEXT NOT NULL
+		);
+		CREATE TABLE comic (
+			id INTEGER PRIMARY KEY,
+			parentId INTEGER NOT NULL,
+			comicInfoId INTEGER NOT NULL,
+			fileName TEXT NOT NULL,
+			path TEXT
+		);
+		INSERT INTO folder (id, parentId, name, path) VALUES (1, 1, 'root', '/');
+		INSERT INTO folder (id, parentId, name, path) VALUES (2, 1, 'Saga', '/Saga');
+		INSERT INTO folder (id, parentId, name, path) VALUES (3, 1, 'Bad', '/Bad');
+		INSERT INTO comic_info (id, title, numPages, hash, currentPage, read) VALUES (1, 'Saga 01', 44, 'saga-01-hash', 1, 0);
+		INSERT INTO comic (id, parentId, comicInfoId, fileName, path) VALUES (1, 2, 1, 'Saga 01.cbz', '/Saga/Saga 01.cbz');
+		INSERT INTO comic_info (id, title, numPages, hash, currentPage, read) VALUES (2, 'Bad 01', 1, 'bad-01-hash', 1, 0);
+		INSERT INTO comic (id, parentId, comicInfoId, fileName, path) VALUES (2, 3, 2, 'Bad 01.cbz', '/Bad/Bad 01.cbz');
+	`); err != nil {
+		t.Fatalf("create schema: %v", err)
+	}
+
+	sagaDir := filepath.Join(root, "Saga")
+	if err := os.MkdirAll(sagaDir, 0o755); err != nil {
+		t.Fatalf("create Saga dir: %v", err)
+	}
+	data, err := os.ReadFile("../../engine/archive/testdata/sample.cbz")
+	if err != nil {
+		t.Fatalf("read sample.cbz fixture: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(sagaDir, "Saga 01.cbz"), data, 0o644); err != nil {
+		t.Fatalf("write sample.cbz fixture: %v", err)
+	}
+
+	badDir := filepath.Join(root, "Bad")
+	if err := os.MkdirAll(badDir, 0o755); err != nil {
+		t.Fatalf("create Bad dir: %v", err)
+	}
+	// A page1.jpg entry that isn't actually JPEG data: the archive layer
+	// only filters by extension (see engine/archive's isImageName), so
+	// this opens fine and lists one page, but decoding that page fails.
+	badFile, err := os.Create(filepath.Join(badDir, "Bad 01.cbz"))
+	if err != nil {
+		t.Fatalf("create Bad 01.cbz: %v", err)
+	}
+	zw := zip.NewWriter(badFile)
+	entry, err := zw.Create("page1.jpg")
+	if err != nil {
+		t.Fatalf("create zip entry: %v", err)
+	}
+	if _, err := entry.Write([]byte("not actually a jpeg")); err != nil {
+		t.Fatalf("write zip entry: %v", err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("close zip writer: %v", err)
+	}
+	if err := badFile.Close(); err != nil {
+		t.Fatalf("close Bad 01.cbz: %v", err)
+	}
+
+	s, err := Open(libraryDir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	badComics, err := s.ComicsInFolder(3)
+	if err != nil || len(badComics) != 1 {
+		t.Fatalf("ComicsInFolder(bad) = %+v, %v", badComics, err)
+	}
+	if _, err := s.OpenComic(badComics[0]); err == nil {
+		t.Fatal("OpenComic(bad) error = nil, want non-nil (page 0 is not decodable image data)")
+	}
+
+	goodComics, err := s.ComicsInFolder(2)
+	if err != nil || len(goodComics) != 1 {
+		t.Fatalf("ComicsInFolder(good) = %+v, %v", goodComics, err)
+	}
+	if _, err := s.OpenComic(goodComics[0]); err != nil {
+		t.Fatalf("OpenComic(good) after a failed OpenComic() error = %v, want nil -- the failed open must not leave the session stuck", err)
 	}
 }
 

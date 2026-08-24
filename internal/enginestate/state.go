@@ -188,8 +188,20 @@ func (s *State) OpenComic(c yacreader.Comic) (image.Image, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Only commit sess to s.session once its first page has actually
+	// decoded -- comic.Open succeeding only means the archive opened and
+	// listed at least one page (see its own doc comment), not that page
+	// 0 is valid image data. Setting s.session before this check let a
+	// comic with an undecodable first page permanently trip the "already
+	// open" guard above on every later OpenComic call, since the Reader
+	// never displayed it and so never called CloseComic to clear it.
+	img, err := sess.CurrentPageImage()
+	if err != nil {
+		sess.Close()
+		return nil, err
+	}
 	s.session = sess
-	return sess.CurrentPageImage()
+	return img, nil
 }
 
 // NextPage/PrevPage/SetCurrentPage/PageCount/CurrentPage/PeekPage/MarkRead
