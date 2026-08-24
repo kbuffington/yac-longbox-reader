@@ -18,6 +18,21 @@ func TestIsImageName(t *testing.T) {
 		{"readme.txt", false},
 		{"thumbs.db", false},
 		{"page1", false},
+		// macOS's Finder/Archive Utility "Compress" adds a __MACOSX/
+		// directory mirroring the real content, one AppleDouble
+		// resource-fork shadow file per real file. These end in a
+		// recognized image extension but aren't valid image data.
+		{"__MACOSX/._page1.png", false},
+		{"__MACOSX/sub/._page1.png", false},
+		// The same AppleDouble "._"-prefixed shadow file convention also
+		// shows up outside a __MACOSX wrapper (e.g. a Mac writing
+		// directly into a shared folder that later gets zipped as-is).
+		{"._page1.png", false},
+		{"folder/._page1.png", false},
+		// Real filenames that merely start with an underscore must not
+		// be caught by the __MACOSX/AppleDouble checks above.
+		{"_page1.png", true},
+		{"__page1.png", true},
 	}
 	for _, c := range cases {
 		if got := isImageName(c.name); got != c.want {
