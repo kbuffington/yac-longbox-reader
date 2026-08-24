@@ -2289,7 +2289,13 @@ func TestView_SetPageDisplayMode_ReflowsCurrentDisplayImmediately(t *testing.T) 
 // TestView_NextPage_AtLastPage_IsNoOp confirms Next at the comic's last
 // page no longer round-trips to the Engine for an out-of-range error
 // (which used to surface as an error dialog) -- it's a silent no-op.
-func TestView_NextPage_AtLastPage_IsNoOp(t *testing.T) {
+// TestView_NextPage_AtLastPage_ShowsBars confirms nextPage() no longer
+// silently does nothing once there's no next page left to turn to: it
+// shows the bars instead (same as tapping the center zone or pressing
+// Enter -- see showBars), giving visible feedback that the book has no
+// further page, and surfacing the skip-to-next-comic control. The page
+// itself still doesn't change -- there's nothing to advance to.
+func TestView_NextPage_AtLastPage_ShowsBars(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{pages: testPages(3), current: 2}
 	worker := engineworker.New()
@@ -2299,6 +2305,10 @@ func TestView_NextPage_AtLastPage_IsNoOp(t *testing.T) {
 	v, _ := newTestView(win, worker, engine, testPage(), func() {})
 	win.SetContent(v.CanvasObject())
 
+	if v.topBar.Visible() || v.progressBar.Visible() {
+		t.Fatal("setup: bars visible before nextPage() at the last page, want hidden")
+	}
+
 	v.nextPage()
 
 	if v.busy {
@@ -2306,6 +2316,47 @@ func TestView_NextPage_AtLastPage_IsNoOp(t *testing.T) {
 	}
 	if engine.current != 2 {
 		t.Errorf("engine.current = %d after nextPage() at the last page, want unchanged 2", engine.current)
+	}
+	if !v.topBar.Visible() {
+		t.Error("topBar.Visible() = false after nextPage() at the last page, want true")
+	}
+	if !v.progressBar.Visible() {
+		t.Error("progressBar.Visible() = false after nextPage() at the last page, want true")
+	}
+}
+
+// TestView_NextPageAuto_AtLastPage_ShowsBars is
+// TestView_NextPage_AtLastPage_ShowsBars's auto-detect-spreads
+// counterpart: nextPageAuto has its own separate "nothing further to
+// advance to" check (newAnchor >= total), so it needs its own coverage.
+func TestView_NextPageAuto_AtLastPage_ShowsBars(t *testing.T) {
+	_ = test.NewApp()
+	pages := []image.Image{testTallPage(), testTallPage(), testTallPage(), testTallPage()}
+	engine := &fakeEngine{pages: pages, current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithAutoDetect(win, worker, engine, pages[0], PageDisplayTwoPage, true)
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending) // initial spread (0,1)
+
+	v.nextPage() // -> spread (2,3), the final pair
+	drainOne(t, pending)
+	if v.topBar.Visible() || v.progressBar.Visible() {
+		t.Fatal("setup: bars visible after reaching the final pair, want still hidden")
+	}
+
+	v.nextPage() // already at the true last page -- nothing further to advance to
+
+	if v.busy {
+		t.Error("busy = true after nextPage() at the last page, want false (no worker call was submitted)")
+	}
+	if !v.topBar.Visible() {
+		t.Error("topBar.Visible() = false after nextPage() at the last page, want true")
+	}
+	if !v.progressBar.Visible() {
+		t.Error("progressBar.Visible() = false after nextPage() at the last page, want true")
 	}
 }
 

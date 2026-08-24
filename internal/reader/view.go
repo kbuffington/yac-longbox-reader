@@ -942,16 +942,28 @@ func (v *View) syncCurrentPageForSpread(target, left, right int, hasRight bool, 
 // pairing never needs anything more than the current page number to
 // know its neighbors. Two-page mode with auto-detect on can't do that
 // (see view_autodetect.go's package doc), so it steps from
-// spreadAnchors/curSpread directly instead.
+// spreadAnchors/curSpread directly instead. Trying to advance past the
+// book's true last page shows the bars (same as tapping the center zone
+// or pressing Enter -- see showBars) rather than doing nothing, so
+// there's some visible response to confirm there's really no next page
+// -- and so the top bar's skip-to-next-comic control is right there.
 func (v *View) nextPage() {
 	if v.pageMode == PageDisplaySingle || !v.autoDetectSpreads {
+		if v.busy {
+			return
+		}
 		total := v.state.PageCount()
 		left, right, hasRight := spreadFor(v.pageMode, total, v.state.CurrentPage())
 		rightmost := left
 		if hasRight {
 			rightmost = right
 		}
-		v.turnToSpreadPlain(rightmost + 1)
+		target := rightmost + 1
+		if target >= total {
+			v.showBars()
+			return
+		}
+		v.turnToSpreadPlain(target)
 		return
 	}
 	v.nextPageAuto()

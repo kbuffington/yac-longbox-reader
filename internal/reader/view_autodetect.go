@@ -76,6 +76,9 @@ func (v *View) nextPageAuto() {
 		newAnchor = v.curSpread.left + 1
 	}
 	if newAnchor >= total {
+		// Nothing further to advance to -- show the bars instead of doing
+		// nothing (see nextPage's matching plain-mode case in view.go).
+		v.showBars()
 		return
 	}
 	v.resolveFromAndShow(newAnchor, true)
