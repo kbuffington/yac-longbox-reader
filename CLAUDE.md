@@ -8,6 +8,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Full design context lives in `docs/superpowers/specs/2026-08-02-longbox-reader-design.md` (the why) and `docs/superpowers/plans/2026-08-02-comic-engine.md` (the how, task-by-task, including several bugs found and fixed during implementation — read this before assuming something is a fresh problem).
 
+## Important Instructions
+
+- Be concise. Sacrifice grammar for the sake of concision when writing responses, code comments, pr descriptions, etc.
+
 ## Commands
 
 ```bash
