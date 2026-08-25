@@ -13,14 +13,15 @@ import (
 // button directly, the same way internal/settings.Dialog exposes its
 // fields.
 type readingSettingsDialog struct {
-	dialog                *dialogshell.Shell
-	toggle                *toggleSwitch
-	autoDetectCheck       *widget.Check
-	detectBordersCheck    *widget.Check
-	sensitivityToggle     *toggleSwitch
-	showProgressRingCheck *widget.Check
-	showPageNumberCheck   *widget.Check
-	closeBtn              *widget.Button
+	dialog                   *dialogshell.Shell
+	toggle                   *toggleSwitch
+	autoDetectCheck          *widget.Check
+	detectBordersCheck       *widget.Check
+	sensitivityToggle        *toggleSwitch
+	showProgressRingCheck    *widget.Check
+	showPageNumberCheck      *widget.Check
+	continueToNextIssueCheck *widget.Check
+	closeBtn                 *widget.Button
 }
 
 // showReadingSettings displays the modal Reading Settings dialog over
@@ -51,14 +52,16 @@ type readingSettingsDialog struct {
 // reports a change immediately, same apply-immediately pattern as the
 // rest of this dialog.
 //
+// continueToNextIssue seeds the "Auto-continue to next issue" checkbox.
+//
 // autoDetectCheck/detectBordersCheck/showProgressRingCheck/
-// showPageNumberCheck are seeded by setting Checked directly (not via
-// SetChecked, which fires OnChanged as a side effect whenever the value
-// differs from the widget's own zero-value default -- see
-// readingsettings_test.go's seeding-doesn't-fire-OnChanged tests) --
-// mirrors newToggleSwitch's identical reasoning for seeding Toggled via
-// its own struct literal instead of SetToggled.
-func showReadingSettings(win fyne.Window, backgroundBlack bool, onChanged func(black bool), autoDetectSpreads bool, onAutoDetectChanged func(auto bool), detectBorders bool, onDetectBordersChanged func(detect bool), borderSensitive bool, onBorderSensitivityChanged func(sensitive bool), showProgressRing bool, onShowProgressRingChanged func(show bool), showPageNumber bool, onShowPageNumberChanged func(show bool)) *readingSettingsDialog {
+// showPageNumberCheck/continueToNextIssueCheck are seeded by setting
+// Checked directly (not via SetChecked, which fires OnChanged as a side
+// effect whenever the value differs from the widget's own zero-value
+// default -- see readingsettings_test.go's seeding-doesn't-fire-OnChanged
+// tests) -- mirrors newToggleSwitch's identical reasoning for seeding
+// Toggled via its own struct literal instead of SetToggled.
+func showReadingSettings(win fyne.Window, backgroundBlack bool, onChanged func(black bool), autoDetectSpreads bool, onAutoDetectChanged func(auto bool), detectBorders bool, onDetectBordersChanged func(detect bool), borderSensitive bool, onBorderSensitivityChanged func(sensitive bool), showProgressRing bool, onShowProgressRingChanged func(show bool), showPageNumber bool, onShowPageNumberChanged func(show bool), continueToNextIssue bool, onContinueToNextIssueChanged func(continueToNext bool)) *readingSettingsDialog {
 	d := &readingSettingsDialog{}
 	// Toggled represents black directly -- no negation needed, matching
 	// the Library Settings dialog's "Background color" toggle (see
@@ -89,6 +92,9 @@ func showReadingSettings(win fyne.Window, backgroundBlack bool, onChanged func(b
 	d.showPageNumberCheck = widget.NewCheck("", onShowPageNumberChanged)
 	d.showPageNumberCheck.Checked = showPageNumber
 
+	d.continueToNextIssueCheck = widget.NewCheck("", onContinueToNextIssueChanged)
+	d.continueToNextIssueCheck.Checked = continueToNextIssue
+
 	// White then Black, not Black then White: toggleSwitchRenderer.Layout
 	// slides the indicator right when Toggled is true, and Toggled here
 	// represents black -- the right-hand label must be whichever state
@@ -103,6 +109,7 @@ func showReadingSettings(win fyne.Window, backgroundBlack bool, onChanged func(b
 		widget.NewFormItem("Border sensitivity", sensitivityRow),
 		widget.NewFormItem("Show circular progress bar", d.showProgressRingCheck),
 		widget.NewFormItem("Always show page number", d.showPageNumberCheck),
+		widget.NewFormItem("Auto-continue to next issue", d.continueToNextIssueCheck),
 	)
 
 	d.dialog = dialogshell.New("Reading Settings", content, win)

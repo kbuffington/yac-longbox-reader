@@ -478,33 +478,35 @@ func (a *application) openComicInReader(c yacreader.Comic, landOnLastPageIfRead 
 			}
 			a.currentComic = c
 			view := reader.New(a.win, a.worker, a.state, reader.Options{
-				Title:                      issueDisplayName(c),
-				CoverPath:                  a.state.CoverPath(c.Hash),
-				FirstPage:                  result.(image.Image),
-				Read:                       c.Read,
-				OnBack:                     a.backToLibrary,
-				BackgroundBlack:            a.cfg.ReaderBackgroundBlack,
-				OnBackgroundColorChanged:   a.onReaderBackgroundColorChanged,
-				PageMode:                   reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode),
-				OnPageDisplayModeChanged:   a.onReaderPageDisplayModeChanged,
-				AutoDetectSpreads:          a.cfg.ReaderSpreadAutoDetect,
-				OnSpreadAutoDetectChanged:  a.onReaderSpreadAutoDetectChanged,
-				DetectBorders:              a.cfg.ReaderDetectBorders,
-				OnDetectBordersChanged:     a.onReaderDetectBordersChanged,
-				BorderSensitive:            a.cfg.ReaderBorderDetectionSensitive,
-				OnBorderSensitivityChanged: a.onReaderBorderSensitivityChanged,
-				ShowProgressRing:           a.cfg.ReaderShowProgressRing,
-				OnShowProgressRingChanged:  a.onReaderShowProgressRingChanged,
-				ShowPageNumber:             a.cfg.ReaderShowPageNumber,
-				OnShowPageNumberChanged:    a.onReaderShowPageNumberChanged,
-				HasPreviousComic:           hasPrevious,
-				HasNextComic:               hasNext,
-				PreviousCoverPath:          prevCoverPath,
-				NextCoverPath:              nextCoverPath,
-				OnSkipPrevious:             func() { a.onSkipComic(false) },
-				OnSkipNext:                 func() { a.onSkipComic(true) },
-				OnToggleFullScreen:         a.toggleFullScreen,
-				OnSetCursorVisible:         setSystemCursorVisible,
+				Title:                        issueDisplayName(c),
+				CoverPath:                    a.state.CoverPath(c.Hash),
+				FirstPage:                    result.(image.Image),
+				Read:                         c.Read,
+				OnBack:                       a.backToLibrary,
+				BackgroundBlack:              a.cfg.ReaderBackgroundBlack,
+				OnBackgroundColorChanged:     a.onReaderBackgroundColorChanged,
+				PageMode:                     reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode),
+				OnPageDisplayModeChanged:     a.onReaderPageDisplayModeChanged,
+				AutoDetectSpreads:            a.cfg.ReaderSpreadAutoDetect,
+				OnSpreadAutoDetectChanged:    a.onReaderSpreadAutoDetectChanged,
+				DetectBorders:                a.cfg.ReaderDetectBorders,
+				OnDetectBordersChanged:       a.onReaderDetectBordersChanged,
+				BorderSensitive:              a.cfg.ReaderBorderDetectionSensitive,
+				OnBorderSensitivityChanged:   a.onReaderBorderSensitivityChanged,
+				ShowProgressRing:             a.cfg.ReaderShowProgressRing,
+				OnShowProgressRingChanged:    a.onReaderShowProgressRingChanged,
+				ShowPageNumber:               a.cfg.ReaderShowPageNumber,
+				OnShowPageNumberChanged:      a.onReaderShowPageNumberChanged,
+				ContinueToNextIssue:          a.cfg.ReaderContinueToNextIssue,
+				OnContinueToNextIssueChanged: a.onReaderContinueToNextIssueChanged,
+				HasPreviousComic:             hasPrevious,
+				HasNextComic:                 hasNext,
+				PreviousCoverPath:            prevCoverPath,
+				NextCoverPath:                nextCoverPath,
+				OnSkipPrevious:               func() { a.onSkipComic(false) },
+				OnSkipNext:                   func() { a.onSkipComic(true) },
+				OnToggleFullScreen:           a.toggleFullScreen,
+				OnSetCursorVisible:           setSystemCursorVisible,
 			})
 			a.win.SetContent(view.CanvasObject())
 			a.win.SetTitle(windowTitleForComic(c))
@@ -615,6 +617,13 @@ func (a *application) onReaderShowProgressRingChanged(show bool) {
 
 func (a *application) onReaderShowPageNumberChanged(show bool) {
 	a.cfg.ReaderShowPageNumber = show
+	if err := config.Save(a.configPath, a.cfg); err != nil {
+		dialog.ShowError(err, a.win)
+	}
+}
+
+func (a *application) onReaderContinueToNextIssueChanged(continueToNext bool) {
+	a.cfg.ReaderContinueToNextIssue = continueToNext
 	if err := config.Save(a.configPath, a.cfg); err != nil {
 		dialog.ShowError(err, a.win)
 	}
@@ -791,6 +800,7 @@ func main() {
 		a.cfg.ReaderSpreadAutoDetect = true
 		a.cfg.ReaderShowProgressRing = true
 		a.cfg.ReaderShowPageNumber = true
+		a.cfg.ReaderContinueToNextIssue = true
 		a.cfg.LibraryBlackBackground = true
 		a.cfg.ReaderBackgroundBlack = true
 		a.openSettings()

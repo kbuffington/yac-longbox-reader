@@ -153,6 +153,13 @@ type View struct {
 	showPageNumber          bool
 	onShowPageNumberChanged func(show bool)
 
+	// continueToNextIssue mirrors ReaderContinueToNextIssue -- see
+	// showBarsOrContinueToNextIssue.
+	continueToNextIssue          bool
+	onContinueToNextIssueChanged func(continueToNext bool)
+	hasNextComic                 bool
+	onSkipNext                   func()
+
 	// onToggleFullScreen is typedKey's F/Escape fullscreen handler -- see
 	// main.go's application.toggleFullScreen doc comment for why this
 	// routes through the caller rather than calling win.SetFullScreen
@@ -167,14 +174,15 @@ type View struct {
 
 	busy bool // true while a page-turn/close request is in flight
 
-	topBar        *topBar
-	progressBar   *progressBar
-	progressRing  *progressRing
-	coverPanel    *coverPanel
-	backButton    *backButton
-	barsLayer     *fyne.Container
-	barsHideTimer *time.Timer
-	barsAnimation *fyne.Animation
+	topBar            *topBar
+	progressBar       *progressBar
+	progressRing      *progressRing
+	coverPanel        *coverPanel
+	backButton        *backButton
+	continueIndicator *continueIndicator
+	barsLayer         *fyne.Container
+	barsHideTimer     *time.Timer
+	barsAnimation     *fyne.Animation
 	// barsSlideProgress is topBar/progressBar's current slide position,
 	// 0 (fully hidden) to 1 (fully shown).
 	barsSlideProgress float32
@@ -241,6 +249,10 @@ type Options struct {
 	ShowPageNumber          bool
 	OnShowPageNumberChanged func(show bool)
 
+	// ContinueToNextIssue seeds the "Auto-continue to next issue" checkbox.
+	ContinueToNextIssue          bool
+	OnContinueToNextIssueChanged func(continueToNext bool)
+
 	// HasPreviousComic/HasNextComic seed progressBar's skip-to-previous/
 	// skip-to-next-comic buttons' initial enabled state: whether another
 	// comic exists before/after this one in the folder it was opened
@@ -284,27 +296,31 @@ func New(win fyne.Window, worker *engineworker.Worker, state Engine, opts Option
 // configuration.
 func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Options, dispatch func(func())) *View {
 	v := &View{
-		worker:                     worker,
-		state:                      state,
-		win:                        win,
-		dispatch:                   dispatch,
-		onBack:                     opts.OnBack,
-		onBackgroundColorChanged:   opts.OnBackgroundColorChanged,
-		backgroundBlack:            opts.BackgroundBlack,
-		onPageDisplayModeChanged:   opts.OnPageDisplayModeChanged,
-		pageMode:                   opts.PageMode,
-		autoDetectSpreads:          opts.AutoDetectSpreads,
-		onSpreadAutoDetectChanged:  opts.OnSpreadAutoDetectChanged,
-		detectBorders:              opts.DetectBorders,
-		onDetectBordersChanged:     opts.OnDetectBordersChanged,
-		borderSensitive:            opts.BorderSensitive,
-		onBorderSensitivityChanged: opts.OnBorderSensitivityChanged,
-		showProgressRing:           opts.ShowProgressRing,
-		onShowProgressRingChanged:  opts.OnShowProgressRingChanged,
-		showPageNumber:             opts.ShowPageNumber,
-		onShowPageNumberChanged:    opts.OnShowPageNumberChanged,
-		onToggleFullScreen:         opts.OnToggleFullScreen,
-		onSetCursorVisible:         opts.OnSetCursorVisible,
+		worker:                       worker,
+		state:                        state,
+		win:                          win,
+		dispatch:                     dispatch,
+		onBack:                       opts.OnBack,
+		onBackgroundColorChanged:     opts.OnBackgroundColorChanged,
+		backgroundBlack:              opts.BackgroundBlack,
+		onPageDisplayModeChanged:     opts.OnPageDisplayModeChanged,
+		pageMode:                     opts.PageMode,
+		autoDetectSpreads:            opts.AutoDetectSpreads,
+		onSpreadAutoDetectChanged:    opts.OnSpreadAutoDetectChanged,
+		detectBorders:                opts.DetectBorders,
+		onDetectBordersChanged:       opts.OnDetectBordersChanged,
+		borderSensitive:              opts.BorderSensitive,
+		onBorderSensitivityChanged:   opts.OnBorderSensitivityChanged,
+		showProgressRing:             opts.ShowProgressRing,
+		onShowProgressRingChanged:    opts.OnShowProgressRingChanged,
+		showPageNumber:               opts.ShowPageNumber,
+		onShowPageNumberChanged:      opts.OnShowPageNumberChanged,
+		continueToNextIssue:          opts.ContinueToNextIssue,
+		onContinueToNextIssueChanged: opts.OnContinueToNextIssueChanged,
+		hasNextComic:                 opts.HasNextComic,
+		onSkipNext:                   opts.OnSkipNext,
+		onToggleFullScreen:           opts.OnToggleFullScreen,
+		onSetCursorVisible:           opts.OnSetCursorVisible,
 	}
 
 	v.topBar = newTopBar(v.pageMode, v.openReadingSettings, v.setPageDisplayMode)
@@ -329,6 +345,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	}
 	v.coverPanel = newCoverPanel(opts.Title, opts.CoverPath, win, v.dispatch)
 	v.backButton = newBackButton(!opts.BackgroundBlack, v.back)
+	v.continueIndicator = newContinueIndicator(continueIndicatorRight)
 
 	v.pageImageLeft = newReaderPageImage()
 	v.pageImageRight = newReaderPageImage()
@@ -363,7 +380,10 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	// so it's unaffected by showBars/hideBars -- see this func's own
 	// setShowProgressRing method and design's "always visible" decision.
 	ringLayer := container.New(bottomRightLayout{bottom: progressRingBottomInset, right: progressRingRightInset}, v.progressRing)
-	v.container = container.NewStack(v.pageArea, v.barsLayer, ringLayer, backLayer)
+	// continueIndicatorLayer: independent of barsLayer, like ringLayer --
+	// its visibility (syncContinueIndicator) isn't just show/hide-driven.
+	continueIndicatorLayer := container.New(edgeCenterLayout{side: continueIndicatorRight, margin: continueIndicatorEdgeMargin}, v.continueIndicator)
+	v.container = container.NewStack(v.pageArea, v.barsLayer, ringLayer, continueIndicatorLayer, backLayer)
 
 	win.Canvas().SetOnTypedKey(v.typedKey)
 
@@ -483,6 +503,7 @@ func (v *View) showSpread(left, right image.Image, hasRight, showMore bool) {
 	v.progressBar.SetCurrentPage(v.state.CurrentPage())
 	v.progressRing.SetProgress(float64(v.state.CurrentPage()+1) / float64(v.state.PageCount()))
 	v.progressRing.SetPage(v.state.CurrentPage())
+	v.syncContinueIndicator()
 }
 
 // showBars shows both the top bar and the progress bar (plus the page
@@ -513,6 +534,7 @@ func (v *View) showBars() {
 	v.forceShowCursor()
 	v.resetCursorHideTimer()
 	v.animateBars(1)
+	v.syncContinueIndicator()
 }
 
 // hideBars hides the cover panel and the dismiss overlay immediately then starts
@@ -526,6 +548,10 @@ func (v *View) showBars() {
 // establish the reader's initial hidden-menus state.
 func (v *View) hideBars() {
 	v.coverPanel.Hide()
+	// Hidden directly, not via syncContinueIndicator: topBar's own
+	// Hide() is deferred until the slide-out animation completes, so
+	// checking Visible() here would still read stale true.
+	v.continueIndicator.Hide()
 	v.progressBar.SetCoversVisible(false)
 	v.pageArea.SetOverlayVisible(false)
 	v.backButton.SetBarVisible(false)
@@ -714,7 +740,7 @@ func (v *View) pageAreaScrolled(deltaY float32) {
 // state and wired to apply changes immediately via
 // setBackgroundBlack/setSpreadAutoDetect/setDetectBorders/setBorderSensitivity.
 func (v *View) openReadingSettings() {
-	showReadingSettings(v.win, v.backgroundBlack, v.setBackgroundBlack, v.autoDetectSpreads, v.setSpreadAutoDetect, v.detectBorders, v.setDetectBorders, v.borderSensitive, v.setBorderSensitivity, v.showProgressRing, v.setShowProgressRing, v.showPageNumber, v.setShowPageNumber)
+	showReadingSettings(v.win, v.backgroundBlack, v.setBackgroundBlack, v.autoDetectSpreads, v.setSpreadAutoDetect, v.detectBorders, v.setDetectBorders, v.borderSensitive, v.setBorderSensitivity, v.showProgressRing, v.setShowProgressRing, v.showPageNumber, v.setShowPageNumber, v.continueToNextIssue, v.setContinueToNextIssue)
 }
 
 // setBackgroundBlack applies a Reading Settings background-color change
@@ -841,6 +867,41 @@ func (v *View) setShowPageNumber(show bool) {
 	}
 }
 
+func (v *View) setContinueToNextIssue(continueToNext bool) {
+	v.continueToNextIssue = continueToNext
+	if v.onContinueToNextIssueChanged != nil {
+		v.onContinueToNextIssueChanged(continueToNext)
+	}
+}
+
+// showBarsOrContinueToNextIssue is nextPage/nextPageAuto's shared
+// already-at-the-end handler: if the bars are already up and
+// Auto-continue is on and there's a next comic, skip to it (see
+// skipComic) -- hasNextComic matters, or skipComic would close this
+// (the folder's last) comic with nowhere to open next. Otherwise just
+// show the bars.
+func (v *View) showBarsOrContinueToNextIssue() {
+	if v.continueToNextIssue && v.hasNextComic && v.topBar.Visible() {
+		v.skipComic(v.onSkipNext)
+		return
+	}
+	v.showBars()
+}
+
+// syncContinueIndicator shows continueIndicator only at the book's true
+// last page (CurrentPage() already resolves to that once the final
+// spread is reached) with the bars up and Auto-continue on. Called from
+// showSpread and showBars, not hideBars -- see its comment.
+func (v *View) syncContinueIndicator() {
+	show := v.continueToNextIssue && v.hasNextComic && v.topBar.Visible() &&
+		v.state.CurrentPage() == v.state.PageCount()-1
+	if show {
+		v.continueIndicator.Show()
+	} else {
+		v.continueIndicator.Hide()
+	}
+}
+
 // showProgressRingWanted reports whether the progressRing widget should
 // be visible at all: true if either "Show circular
 // progress bar" or "Always show page number" is on. The ring circle and
@@ -942,11 +1003,9 @@ func (v *View) syncCurrentPageForSpread(target, left, right int, hasRight bool, 
 // pairing never needs anything more than the current page number to
 // know its neighbors. Two-page mode with auto-detect on can't do that
 // (see view_autodetect.go's package doc), so it steps from
-// spreadAnchors/curSpread directly instead. Trying to advance past the
-// book's true last page shows the bars (same as tapping the center zone
-// or pressing Enter -- see showBars) rather than doing nothing, so
-// there's some visible response to confirm there's really no next page
-// -- and so the top bar's skip-to-next-comic control is right there.
+// spreadAnchors/curSpread directly instead. Advancing past the book's
+// true last page shows the bars instead of doing nothing -- see
+// showBarsOrContinueToNextIssue.
 func (v *View) nextPage() {
 	if v.pageMode == PageDisplaySingle || !v.autoDetectSpreads {
 		if v.busy {
@@ -960,7 +1019,7 @@ func (v *View) nextPage() {
 		}
 		target := rightmost + 1
 		if target >= total {
-			v.showBars()
+			v.showBarsOrContinueToNextIssue()
 			return
 		}
 		v.turnToSpreadPlain(target)
