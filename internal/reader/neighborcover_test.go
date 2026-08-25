@@ -114,3 +114,25 @@ func TestNeighborCover_MinSize_MatchesFixedDimensions(t *testing.T) {
 		t.Errorf("MinSize() = %v, want %v", got, want)
 	}
 }
+
+func TestNeighborCover_Tapped_CallsOnTap(t *testing.T) {
+	c := newNeighborCoverWithDecode("irrelevant-path", func(string) (image.Image, error) {
+		select {}
+	}, syncDispatch)
+	called := false
+	c.onTap = func() { called = true }
+
+	c.Tapped(nil)
+
+	if !called {
+		t.Error("onTap not called after Tapped()")
+	}
+}
+
+func TestNeighborCover_Tapped_NilOnTap_DoesNotPanic(t *testing.T) {
+	c := newNeighborCoverWithDecode("irrelevant-path", func(string) (image.Image, error) {
+		select {}
+	}, syncDispatch)
+
+	c.Tapped(nil)
+}

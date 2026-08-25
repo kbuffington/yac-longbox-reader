@@ -134,7 +134,9 @@ func newProgressBar(opts progressBarOptions) *progressBar {
 	p.prevBtn = newSkipButton(theme.MediaSkipPreviousIcon(), opts.HasPrevious, opts.OnSkipPrevious)
 	p.nextBtn = newSkipButton(theme.MediaSkipNextIcon(), opts.HasNext, opts.OnSkipNext)
 	p.prevCover = newNeighborCover(opts.PrevCoverPath, opts.Dispatch)
+	p.prevCover.onTap = opts.OnSkipPrevious
 	p.nextCover = newNeighborCover(opts.NextCoverPath, opts.Dispatch)
+	p.nextCover.onTap = opts.OnSkipNext
 
 	// scrubber gets its own padding (independent of prevBtn/nextBtn) so
 	// that only *it* is inset from the bar's top/bottom edges -- the

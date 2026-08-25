@@ -1,9 +1,9 @@
 // neighborCover is progressBar's small fixed-size cover thumbnail for
-// the comic prevBtn/nextBtn would skip to -- purely informational, like
-// coverPanel (see coverpanel.go, which this shares its placeholder/
-// broken images and decode machinery with), with no tap handling of its
-// own. Always starts hidden regardless of whether there's a neighbor --
-// see SetBarsVisible, its only visibility control.
+// the comic prevBtn/nextBtn would skip to -- shares coverPanel's
+// placeholder/broken images and decode machinery (see coverpanel.go).
+// Tapping it acts like tapping the corresponding skip button, with no
+// hover feedback or other visible affordance marking it as tappable.
+// Always starts hidden -- see SetBarsVisible.
 package reader
 
 import (
@@ -31,6 +31,9 @@ type neighborCover struct {
 	// also true, so an edge comic with no neighbor to skip to stays
 	// hidden even while the bars themselves are shown.
 	hasNeighbor bool
+	// onTap is set directly by progressBar to the matching skip button's
+	// callback.
+	onTap func()
 }
 
 // newNeighborCover builds a neighborCover, decoding path in the
@@ -100,6 +103,12 @@ func (c *neighborCover) setCoverImage(img image.Image) {
 // see newNeighborCoverWithDecode).
 func (c *neighborCover) setCoverBroken() {
 	c.setCoverImage(coverPanelBroken)
+}
+
+func (c *neighborCover) Tapped(_ *fyne.PointEvent) {
+	if c.onTap != nil {
+		c.onTap()
+	}
 }
 
 func (c *neighborCover) CreateRenderer() fyne.WidgetRenderer {

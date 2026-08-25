@@ -176,6 +176,34 @@ func TestProgressBar_NextButtonTapped_InvokesOnSkipNext(t *testing.T) {
 	}
 }
 
+func TestProgressBar_PrevCoverTapped_InvokesOnSkipPrevious(t *testing.T) {
+	var called bool
+	opts := testProgressBarOptions()
+	opts.PrevCoverPath = "irrelevant-path"
+	opts.OnSkipPrevious = func() { called = true }
+	p := newProgressBar(opts)
+
+	p.prevCover.Tapped(&fyne.PointEvent{})
+
+	if !called {
+		t.Error("onSkipPrevious was not called")
+	}
+}
+
+func TestProgressBar_NextCoverTapped_InvokesOnSkipNext(t *testing.T) {
+	var called bool
+	opts := testProgressBarOptions()
+	opts.NextCoverPath = "irrelevant-path"
+	opts.OnSkipNext = func() { called = true }
+	p := newProgressBar(opts)
+
+	p.nextCover.Tapped(&fyne.PointEvent{})
+
+	if !called {
+		t.Error("onSkipNext was not called")
+	}
+}
+
 func TestProgressBar_EmptyPrevCoverPath_PrevCoverHidden(t *testing.T) {
 	opts := testProgressBarOptions()
 	opts.PrevCoverPath = ""
