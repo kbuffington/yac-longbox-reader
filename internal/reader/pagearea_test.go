@@ -201,6 +201,62 @@ func TestPageArea_Layout_RightVisible_LetterboxedImages_FlushAtSeam(t *testing.T
 	}
 }
 
+// TestPageArea_Layout_RightVisible_UnequalCrop_BalancesOuterPadding covers
+// unequally-cropped pages (see cropToContent): the seam shifts off
+// midpoint so outer padding stays equal, without resizing either page.
+func TestPageArea_Layout_RightVisible_UnequalCrop_BalancesOuterPadding(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	left.Image = image.NewRGBA(image.Rect(0, 0, 100, 1000)) // natural width 10 at height 100
+	right := canvas.NewImageFromResource(nil)
+	right.Image = image.NewRGBA(image.Rect(0, 0, 50, 1000)) // natural width 5 at height 100
+	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	w := test.NewTempWindow(t, p)
+	w.Resize(fyne.NewSize(300, 100))
+	p.Resize(fyne.NewSize(300, 100))
+
+	if got := left.Size(); got != fyne.NewSize(10, 100) {
+		t.Fatalf("left.Size() = %v, want (10, 100) (own natural width, not coerced to match right)", got)
+	}
+	if got := right.Size(); got != fyne.NewSize(5, 100) {
+		t.Fatalf("right.Size() = %v, want (5, 100) (own natural width, not coerced to match left)", got)
+	}
+
+	// (300 - 15) / 2 = 142.5 outer padding each side.
+	wantLeftX := float32(142.5)
+	if got := left.Position().X; got != wantLeftX {
+		t.Errorf("left.Position().X = %v, want %v (seam shifted so the pair is centered)", got, wantLeftX)
+	}
+
+	leftOuterPadding := left.Position().X
+	rightOuterPadding := float32(300) - (right.Position().X + right.Size().Width)
+	if leftOuterPadding != rightOuterPadding {
+		t.Errorf("outer padding: left = %v, right = %v, want equal", leftOuterPadding, rightOuterPadding)
+	}
+
+	if gap := right.Position().X - (left.Position().X + left.Size().Width); gap != 0 {
+		t.Errorf("gap between left and right pages = %v, want 0 (still flush at the seam)", gap)
+	}
+}
+
+// TestPageArea_Layout_RightVisible_SeamLine_FollowsShiftedBoundary
+// confirms the seam divider tracks the actual boundary, not the raw
+// geometric midpoint.
+func TestPageArea_Layout_RightVisible_SeamLine_FollowsShiftedBoundary(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	left.Image = image.NewRGBA(image.Rect(0, 0, 100, 1000))
+	right := canvas.NewImageFromResource(nil)
+	right.Image = image.NewRGBA(image.Rect(0, 0, 50, 1000))
+	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	w := test.NewTempWindow(t, p)
+	w.Resize(fyne.NewSize(300, 100))
+	p.Resize(fyne.NewSize(300, 100))
+
+	wantSeamX := left.Position().X + left.Size().Width
+	if got := p.seamLine.Position().X; got != wantSeamX {
+		t.Errorf("seamLine.Position().X = %v, want %v (at the shifted boundary, not the 150 midpoint)", got, wantSeamX)
+	}
+}
+
 // TestPageArea_SeamLine_HiddenAtConstruction confirms the seam divider
 // line doesn't flash visible before any layout has run -- same defensive
 // reasoning as dismissOverlay's own construction-time Hide().

@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"image"
 	"image/color"
 
 	"fyne.io/fyne/v2"
@@ -32,7 +33,7 @@ var pageAreaDismissOverlayColor = color.NRGBA{A: 0x66}
 
 // pageSpreadSeamColor is the thin divider line drawn at the seam between
 // a two-page spread's left and right pages
-var pageSpreadSeamColor = color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0x15}
+var pageSpreadSeamColor = color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0x22}
 
 // pageSpreadSeamLineWidth is the seam divider's thickness -- a 1pt
 // hairline, matching this package's other fixed-width outlines
@@ -110,15 +111,11 @@ func (p *pageArea) ShowMoreIndicator(show bool) {
 }
 
 // pageSpreadLayout lays out pageArea's two page-image slots plus the seam
-// divider line between them: when the second (right) object is visible,
-// left and right each get half the available width, flush against each
-// other with no gap -- an open book, not letterboxed halves -- and the
-// seam line is shown at the midpoint. When right is hidden (single-page
-// mode, or a two-page mode's dangling-single-page spread -- see
-// spread.go), left gets the full width, matching single-page display
-// exactly (including canvas.Image's own centering within it -- see
-// layoutFlushAgainstSeam's doc comment for why the two-page case can't
-// rely on that same default centering).
+// line between them. With right visible, both get their own natural
+// width at full height, touching at the seam (see layoutBalancedSpread);
+// the seam sits at exact midpoint only when both widths match. With
+// right hidden, left fills the whole area (single-page mode, or a
+// two-page mode's dangling last page).
 type pageSpreadLayout struct{}
 
 func (pageSpreadLayout) MinSize(_ []fyne.CanvasObject) fyne.Size {
@@ -149,41 +146,19 @@ func (pageSpreadLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 		left.Resize(size)
 		return
 	}
-	half := size.Width / 2
-	layoutFlushAgainstSeam(left, fyne.NewPos(0, 0), fyne.NewSize(half, size.Height), true)
-	layoutFlushAgainstSeam(right, fyne.NewPos(half, 0), fyne.NewSize(size.Width-half, size.Height), false)
+	seamX := layoutBalancedSpread(left, right, size.Width, size.Height)
 
 	seam.Show()
-	seam.Move(fyne.NewPos(half, 0))
+	seam.Move(fyne.NewPos(seamX, 0))
 	seam.Resize(fyne.NewSize(pageSpreadSeamLineWidth, size.Height))
 }
 
-// layoutFlushAgainstSeam positions img within box (at boxPos) so the two
-// pages of a spread touch with no gap at the seam between them, even
-// when a page's aspect ratio doesn't exactly match half the window's --
-// the common case, since canvas.Image's ImageFillContain sizing always
-// leaves letterbox space on the narrower dimension, and left to its own
-// default centering that space would split evenly on both sides of each
-// image, opening a visible gap right at the seam. Instead, img's own
-// bounding box is shrunk to exactly its contain-fit content size and
-// pushed against the seam-side edge of box (the right edge for the left
-// page, seamSide=true; the left edge for the right page, seamSide=false)
-// -- so any leftover letterbox space lands on the spread's outer edges
-// instead. img.Image being nil (nothing decoded yet) falls back to
-// filling all of box, matching this layout's own pre-fix behavior.
+// layoutFlushAgainstSeam contain-fits img into box and pushes it flush
+// against the seam side (right edge for the left page, seamSide=true;
+// left edge for the right page, seamSide=false), so any letterbox
+// leftover lands on the outer edge instead of splitting around img.
 func layoutFlushAgainstSeam(img *canvas.Image, boxPos fyne.Position, boxSize fyne.Size, seamSide bool) fyne.Size {
-	displaySize := boxSize
-	if img.Image != nil {
-		bounds := img.Image.Bounds()
-		imgW, imgH := float32(bounds.Dx()), float32(bounds.Dy())
-		if imgW > 0 && imgH > 0 {
-			if scaledWidth := imgW * (boxSize.Height / imgH); scaledWidth <= boxSize.Width {
-				displaySize = fyne.NewSize(scaledWidth, boxSize.Height) // height-constrained
-			} else {
-				displaySize = fyne.NewSize(boxSize.Width, imgH*(boxSize.Width/imgW)) // width-constrained
-			}
-		}
-	}
+	displaySize := containFitSize(img.Image, boxSize.Width, boxSize.Height)
 
 	x := boxPos.X
 	if seamSide {
@@ -193,6 +168,53 @@ func layoutFlushAgainstSeam(img *canvas.Image, boxPos fyne.Position, boxSize fyn
 	img.Move(fyne.NewPos(x, y))
 	img.Resize(displaySize)
 	return displaySize
+}
+
+// layoutBalancedSpread lays out left and right at their own natural
+// (full-height) widths -- neither scaled to match the other -- and
+// returns the seam x position, shifted off totalWidth's midpoint so the
+// leftover space splits evenly as outer padding on both sides. Keeps
+// border-cropped pages (see cropToContent) from looking lopsided without
+// coercing either page's width. Falls back to scaling both down together
+// (by the same factor) if their combined natural width can't fit.
+func layoutBalancedSpread(left, right *canvas.Image, totalWidth, boxHeight float32) float32 {
+	fallback := totalWidth / 2
+	leftWidth := naturalWidthAtHeight(left.Image, boxHeight, fallback)
+	rightWidth := naturalWidthAtHeight(right.Image, boxHeight, fallback)
+
+	height := boxHeight
+	if sum := leftWidth + rightWidth; sum > totalWidth && sum > 0 {
+		scale := totalWidth / sum
+		leftWidth *= scale
+		rightWidth *= scale
+		height *= scale
+	}
+
+	outerPadding := (totalWidth - leftWidth - rightWidth) / 2
+	y := (boxHeight - height) / 2
+	seamX := outerPadding + leftWidth
+
+	left.Move(fyne.NewPos(outerPadding, y))
+	left.Resize(fyne.NewSize(leftWidth, height))
+
+	right.Move(fyne.NewPos(seamX, y))
+	right.Resize(fyne.NewSize(rightWidth, height))
+
+	return seamX
+}
+
+// naturalWidthAtHeight returns img's width scaled to exactly boxHeight,
+// aspect preserved, uncapped. Returns fallback for a nil/degenerate img.
+func naturalWidthAtHeight(img image.Image, boxHeight, fallback float32) float32 {
+	if img == nil {
+		return fallback
+	}
+	b := img.Bounds()
+	imgW, imgH := float32(b.Dx()), float32(b.Dy())
+	if imgW <= 0 || imgH <= 0 {
+		return fallback
+	}
+	return imgW * (boxHeight / imgH)
 }
 
 // SetBackgroundColor updates the letterbox background color, applying
