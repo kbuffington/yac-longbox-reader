@@ -69,12 +69,11 @@ const progressRingCompressionCap = 0.96
 // itself (clockwise from 12 o'clock). Fyne renders circles counter-clockwise
 // so we took this approach instead.
 //
-// fraction is run through
-// progressRingDisplayFraction first, not drawn as-is: a fully round cap
-// at both ends means a long comic's last handful of pages would
-// otherwise read as "done" before it actually is, once the mathematical
-// endpoint gets close enough to the start for the caps' own radius to
-// visually bridge the remaining gap.
+// fraction is run through progressRingDisplayFraction first, not drawn
+// as-is: a fully round cap at both ends means a long comic's last handful
+// of pages would read as "done" before it actually is, once the
+// mathematical endpoint gets close enough to the start for the caps' own
+// radius to visually bridge the remaining gap.
 func ringSVG(fraction float64, ringColor string, opacity float64) []byte {
 	fraction = progressRingDisplayFraction(fraction)
 	center := float64(progressRingDiameter) / 2
