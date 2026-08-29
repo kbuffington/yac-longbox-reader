@@ -81,6 +81,70 @@ func TestRingSVG_FullFraction_EndpointClosesNearStart(t *testing.T) {
 	}
 }
 
+// TestProgressRingDisplayFraction_BelowCompressionStart_IsIdentity
+// confirms ordinary progress (including the boundary itself) draws at
+// its real fraction, unmodified.
+func TestProgressRingDisplayFraction_BelowCompressionStart_IsIdentity(t *testing.T) {
+	for _, f := range []float64{0, 0.5, progressRingCompressionStart} {
+		if got := progressRingDisplayFraction(f); got != f {
+			t.Errorf("progressRingDisplayFraction(%v) = %v, want %v (identity)", f, got, f)
+		}
+	}
+}
+
+// TestProgressRingDisplayFraction_NearFull_StaysBelowCap confirms real
+// progress arbitrarily close to (but short of) 1.0 still draws below
+// progressRingCompressionCap -- the ring always keeps a visible gap
+// until the comic is actually finished, however close "actually finished"
+// gets.
+func TestProgressRingDisplayFraction_NearFull_StaysBelowCap(t *testing.T) {
+	for _, f := range []float64{0.96, 0.99, 0.9999, 0.999999} {
+		got := progressRingDisplayFraction(f)
+		if got < progressRingCompressionStart || got >= progressRingCompressionCap {
+			t.Errorf("progressRingDisplayFraction(%v) = %v, want in [%v, %v)", f, got, progressRingCompressionStart, progressRingCompressionCap)
+		}
+	}
+}
+
+// TestProgressRingDisplayFraction_Full_ReturnsFull confirms actual
+// completion (unlike anything short of it) draws as a fully closed
+// ring, not just close to one.
+func TestProgressRingDisplayFraction_Full_ReturnsFull(t *testing.T) {
+	if got := progressRingDisplayFraction(1); got != 1 {
+		t.Errorf("progressRingDisplayFraction(1) = %v, want 1", got)
+	}
+}
+
+// TestProgressRingDisplayFraction_CompressionZone_IsMonotonicallyIncreasing
+// confirms the ring keeps visibly advancing (never stalls or reverses)
+// as real progress climbs through the compressed zone.
+func TestProgressRingDisplayFraction_CompressionZone_IsMonotonicallyIncreasing(t *testing.T) {
+	fractions := []float64{0.95, 0.96, 0.97, 0.98, 0.99, 0.999}
+	prev := progressRingDisplayFraction(fractions[0])
+	for _, f := range fractions[1:] {
+		got := progressRingDisplayFraction(f)
+		if got <= prev {
+			t.Errorf("progressRingDisplayFraction(%v) = %v, want > previous value %v", f, got, prev)
+		}
+		prev = got
+	}
+}
+
+// TestRingSVG_NearFullFraction_EndpointStaysShortOf12OClock is ringSVG's
+// integration-level check for the same gap-preserving behavior: unlike
+// TestRingSVG_FullFraction_EndpointClosesNearStart's true fraction=1.0,
+// a fraction merely close to 1.0 must not draw all the way back to the
+// 12 o'clock start.
+func TestRingSVG_NearFullFraction_EndpointStaysShortOf12OClock(t *testing.T) {
+	svg := string(ringSVG(0.999, "white", progressRingOpacity))
+
+	x, y := extractPathEndpoint(t, svg)
+	startX, startY := ringCenter, ringCenter-float64(progressRingRadius)
+	if math.Abs(x-startX) < 0.5 && math.Abs(y-startY) < 0.5 {
+		t.Errorf("endpoint = (%v, %v), want it visibly short of the 12 o'clock start (%v, %v)", x, y, startX, startY)
+	}
+}
+
 func TestRingSVG_ColorEmbeddedLiterally(t *testing.T) {
 	white := string(ringSVG(0.5, "white", progressRingOpacity))
 	black := string(ringSVG(0.5, "black", progressRingOpacity))

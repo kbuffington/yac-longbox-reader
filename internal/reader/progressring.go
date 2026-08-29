@@ -48,6 +48,13 @@ const progressRingPageTextSizeStandalone float32 = 13
 // resolve.
 const ringSegmentsPerFullCircle = 128
 
+// progressRingCompressionStart is the real fraction at which
+// progressRingDisplayFraction begins compressing the ring's visual
+// fill; progressRingCompressionCap is the display fraction it
+// approaches but never reaches short of actual completion.
+const progressRingCompressionStart = 0.93
+const progressRingCompressionCap = 0.96
+
 // ringSVG builds the SVG document (as bytes, ready for
 // fyne.NewStaticResource) for a ring that is fraction full (0 <
 // fraction <= 1), stroked in ringColor ("white" or "black" -- embedded
@@ -62,15 +69,14 @@ const ringSegmentsPerFullCircle = 128
 // itself (clockwise from 12 o'clock). Fyne renders circles counter-clockwise
 // so we took this approach instead.
 //
-// stroke-linecap="round" (plus stroke-linejoin="round" for the segment
-// joints) gives a rounded leading edge and the round caps at both ends of a
-// near-zero-length path overlap into what reads as a small dot rather
-// than a discernible arc -- exactly the requested "start as a sliver"
-// behavior, with no special-casing needed. fraction=1 needs no
-// special-casing either: a full revolution's last point coincides
-// exactly with its first, so the path reads as a closed ring with no
-// visible gap.
+// fraction is run through
+// progressRingDisplayFraction first, not drawn as-is: a fully round cap
+// at both ends means a long comic's last handful of pages would
+// otherwise read as "done" before it actually is, once the mathematical
+// endpoint gets close enough to the start for the caps' own radius to
+// visually bridge the remaining gap.
 func ringSVG(fraction float64, ringColor string, opacity float64) []byte {
+	fraction = progressRingDisplayFraction(fraction)
 	center := float64(progressRingDiameter) / 2
 	radius := float64(progressRingRadius)
 
@@ -98,6 +104,25 @@ func ringSVG(fraction float64, ringColor string, opacity float64) []byte {
 		progressRingDiameter, progressRingDiameter, progressRingDiameter, progressRingDiameter,
 		d.String(), ringColor, opacity, progressRingThickness,
 	))
+}
+
+// progressRingDisplayFraction maps a real progress fraction to what the
+// ring actually draws. Below progressRingCompressionStart it's the
+// identity. From there up to (but not including) 1.0, the remaining
+// real progress is compressed into the much narrower
+// [progressRingCompressionStart, progressRingCompressionCap) visual
+// range, so the ring always keeps a visible gap at its round end cap
+// until the comic is genuinely finished. Exactly at fraction == 1, the
+// ring jumps straight to a full closed circle.
+func progressRingDisplayFraction(fraction float64) float64 {
+	if fraction >= 1 {
+		return 1
+	}
+	if fraction <= progressRingCompressionStart {
+		return fraction
+	}
+	t := (fraction - progressRingCompressionStart) / (1 - progressRingCompressionStart)
+	return progressRingCompressionStart + t*(progressRingCompressionCap-progressRingCompressionStart)
 }
 
 // progressRing is the Reader's always-visible page-progress indicator: a
