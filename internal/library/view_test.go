@@ -2753,15 +2753,15 @@ func TestView_SelectNextUnreadInFolder_SubfolderMemoryDoesNotStealSelection(t *t
 			h2 = c
 		}
 	}
+	// drainOne, not drainUntil keyed on engine.comics: v.comics is empty
+	// here (we're at root, so clearProgress's own patch of v.comics
+	// finds nothing to touch), and polling engine.comics directly from
+	// this goroutine would race the worker goroutine's in-flight write
+	// to it. Nothing else is pending at root (no comic tiles, so no
+	// cover-decode dispatches to compete with), so draining exactly one
+	// dispatch is both sufficient and safe.
 	v.clearProgress(h2)
-	drainUntil(t, pending, func() bool {
-		for _, c := range engine.comics[2] {
-			if c.Hash == "h2" {
-				return !c.Read
-			}
-		}
-		return false
-	})
+	drainOne(t, pending)
 
 	v.openFolder(saga)
 	drainUntil(t, pending, hasComic("h1"))
