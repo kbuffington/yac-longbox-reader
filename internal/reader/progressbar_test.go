@@ -24,6 +24,28 @@ func testProgressBarOptions() progressBarOptions {
 	}
 }
 
+// newProgressBarForTest builds a progressBar via newProgressBar, first
+// draining the cover-decode dispatch(es) opts' non-empty Prev/
+// NextCoverPath triggers (see newNeighborCoverWithDecode) -- syncDispatch
+// runs those on their own decode goroutine, not the caller's, so anything
+// the test does afterward that also touches the same canvas.Image
+// (Show/Hide/Resize -- Resize calls Refresh whenever the size actually
+// changes, same as Show/Hide) would otherwise race it. opts.Dispatch is
+// overwritten; set PrevCoverPath/NextCoverPath as normal.
+func newProgressBarForTest(t *testing.T, opts progressBarOptions) *progressBar {
+	t.Helper()
+	pending := make(chan func(), 2)
+	opts.Dispatch = func(fn func()) { pending <- fn }
+	p := newProgressBar(opts)
+	if opts.PrevCoverPath != "" {
+		drainOne(t, pending)
+	}
+	if opts.NextCoverPath != "" {
+		drainOne(t, pending)
+	}
+	return p
+}
+
 func TestOverlayBarColors_RedirectsForegroundToWhite(t *testing.T) {
 	base := theme.DefaultTheme()
 	pc := overlayBarColors{base}
@@ -255,7 +277,7 @@ func TestProgressBar_SetCoversVisibleTrue_ShowsCoversWithNeighbors(t *testing.T)
 	opts := testProgressBarOptions()
 	opts.PrevCoverPath = "irrelevant-path"
 	opts.NextCoverPath = "irrelevant-path"
-	p := newProgressBar(opts)
+	p := newProgressBarForTest(t, opts)
 
 	p.SetCoversVisible(true)
 
@@ -287,7 +309,7 @@ func TestProgressBar_SetCoversVisibleFalse_HidesCovers(t *testing.T) {
 	opts := testProgressBarOptions()
 	opts.PrevCoverPath = "irrelevant-path"
 	opts.NextCoverPath = "irrelevant-path"
-	p := newProgressBar(opts)
+	p := newProgressBarForTest(t, opts)
 	p.SetCoversVisible(true)
 
 	p.SetCoversVisible(false)
@@ -309,7 +331,7 @@ func TestProgressBarLayout_Covers_FixedSizeRegardlessOfBarHeight(t *testing.T) {
 	opts := testProgressBarOptions()
 	opts.PrevCoverPath = "irrelevant-path"
 	opts.NextCoverPath = "irrelevant-path"
-	p := newProgressBar(opts)
+	p := newProgressBarForTest(t, opts)
 	p.Resize(fyne.NewSize(1000, 60))
 
 	want := fyne.NewSize(neighborCoverWidth, neighborCoverHeight)
@@ -331,7 +353,7 @@ func TestProgressBarLayout_Covers_OverflowAboveBarTopEdge(t *testing.T) {
 	opts := testProgressBarOptions()
 	opts.PrevCoverPath = "irrelevant-path"
 	opts.NextCoverPath = "irrelevant-path"
-	p := newProgressBar(opts)
+	p := newProgressBarForTest(t, opts)
 	p.Resize(fyne.NewSize(1000, 60))
 
 	if got := p.prevCover.Position().Y; got >= 0 {
@@ -350,7 +372,7 @@ func TestProgressBarLayout_Covers_BottomEdgeInsetFromBarBottom(t *testing.T) {
 	opts := testProgressBarOptions()
 	opts.PrevCoverPath = "irrelevant-path"
 	opts.NextCoverPath = "irrelevant-path"
-	p := newProgressBar(opts)
+	p := newProgressBarForTest(t, opts)
 	p.Resize(fyne.NewSize(1000, 60))
 
 	wantBottomY := float32(60) - neighborCoverBottomPadding
@@ -369,7 +391,7 @@ func TestProgressBarLayout_Covers_SideEdgesInsetFromBarEdges(t *testing.T) {
 	opts := testProgressBarOptions()
 	opts.PrevCoverPath = "irrelevant-path"
 	opts.NextCoverPath = "irrelevant-path"
-	p := newProgressBar(opts)
+	p := newProgressBarForTest(t, opts)
 	p.Resize(fyne.NewSize(1000, 60))
 
 	if got := p.prevCover.Position().X; got != neighborCoverSidePadding {
@@ -390,7 +412,7 @@ func TestProgressBarLayout_Bar_InsetToAvoidCoverOverlap(t *testing.T) {
 	opts := testProgressBarOptions()
 	opts.PrevCoverPath = "irrelevant-path"
 	opts.NextCoverPath = "irrelevant-path"
-	p := newProgressBar(opts)
+	p := newProgressBarForTest(t, opts)
 	p.Resize(fyne.NewSize(1000, 60))
 
 	if got := p.bar.Position().X; got != progressBarCoverReserve {
@@ -428,7 +450,7 @@ func TestProgressBarLayout_Bar_ReservesOnlyThePrevSide(t *testing.T) {
 	opts := testProgressBarOptions()
 	opts.PrevCoverPath = "irrelevant-path"
 	opts.NextCoverPath = ""
-	p := newProgressBar(opts)
+	p := newProgressBarForTest(t, opts)
 	p.Resize(fyne.NewSize(1000, 60))
 
 	if got := p.bar.Position().X; got != progressBarCoverReserve {
@@ -446,7 +468,7 @@ func TestProgressBarLayout_Bar_ReservesOnlyTheNextSide(t *testing.T) {
 	opts := testProgressBarOptions()
 	opts.PrevCoverPath = ""
 	opts.NextCoverPath = "irrelevant-path"
-	p := newProgressBar(opts)
+	p := newProgressBarForTest(t, opts)
 	p.Resize(fyne.NewSize(1000, 60))
 
 	if got := p.bar.Position().X; got != 0 {
