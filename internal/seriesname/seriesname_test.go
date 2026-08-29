@@ -12,10 +12,13 @@ func TestStripCommonPrefixes(t *testing.T) {
 		want  []string
 	}{
 		{
-			name: "shared prefix wins plurality, non-matching and no-token names untouched",
+			name: "shared prefix wins plurality (>50%, >=5 matches), non-matching and no-token names untouched",
 			input: []string{
 				"Spider-Man 001 (digital)",
 				"Spider-Man 002 (digital)",
+				"Spider-Man 003 (digital)",
+				"Spider-Man 004 (digital)",
+				"Spider-Man 005 (digital)",
 				"Spiderman One More Day 001",
 				"Batman (1942) 001",
 				"Free Comic Book Day Special",
@@ -23,35 +26,38 @@ func TestStripCommonPrefixes(t *testing.T) {
 			want: []string{
 				"001 (digital)",
 				"002 (digital)",
+				"003 (digital)",
+				"004 (digital)",
+				"005 (digital)",
 				"Spiderman One More Day 001",
 				"Batman (1942) 001",
 				"Free Comic Book Day Special",
 			},
 		},
 		{
-			name:  "parenthetical year stays part of the stripped prefix",
-			input: []string{"Batman (1942) 001"},
-			want:  []string{"001"},
+			name:  "parenthetical year stays part of the stripped prefix (all-share exception)",
+			input: []string{"Batman (1942) 001", "Batman (1942) 002"},
+			want:  []string{"001", "002"},
 		},
 		{
-			name:  "last numeric token wins over an earlier year-like token",
-			input: []string{"X-Men 2019 001"},
-			want:  []string{"001"},
+			name:  "last numeric token wins over an earlier year-like token (all-share exception)",
+			input: []string{"X-Men 2019 001", "X-Men 2019 002"},
+			want:  []string{"001", "002"},
 		},
 		{
-			name:  "extension-suffixed issue number, no other tag",
-			input: []string{"Saga 01.cbz"},
-			want:  []string{"01.cbz"},
+			name:  "extension-suffixed issue number, no other tag (all-share exception)",
+			input: []string{"Saga 01.cbz", "Saga 02.cbz"},
+			want:  []string{"01.cbz", "02.cbz"},
 		},
 		{
-			name:  "extension-suffixed issue number with a release-tag suffix",
-			input: []string{"Saga 01 (digital).cbz"},
-			want:  []string{"01 (digital).cbz"},
+			name:  "extension-suffixed issue number with a release-tag suffix (all-share exception)",
+			input: []string{"Saga 01 (digital).cbz", "Saga 02 (digital).cbz"},
+			want:  []string{"01 (digital).cbz", "02 (digital).cbz"},
 		},
 		{
-			name:  "extension case-insensitivity",
-			input: []string{"Saga 01.CBZ"},
-			want:  []string{"01.CBZ"},
+			name:  "extension case-insensitivity (all-share exception)",
+			input: []string{"Saga 01.CBZ", "Saga 02.CBZ"},
+			want:  []string{"01.CBZ", "02.CBZ"},
 		},
 		{
 			name:  "case-insensitive prefix grouping",
@@ -64,9 +70,46 @@ func TestStripCommonPrefixes(t *testing.T) {
 			want:  []string{"X 001", "X 002", "Y 001", "Y 002"},
 		},
 		{
-			name:  "winning prefix occurring only once still strips",
+			name:  "single-comic folder never strips (no other issues to establish a majority)",
 			input: []string{"Spider-Man 001"},
-			want:  []string{"001"},
+			want:  []string{"Spider-Man 001"},
+		},
+		{
+			name: "majority prefix below the 5-match minimum doesn't strip even when over 50%",
+			input: []string{
+				"Saga 001",
+				"Saga 002",
+				"Saga 003",
+				"Wolverine 001",
+			},
+			want: []string{
+				"Saga 001",
+				"Saga 002",
+				"Saga 003",
+				"Wolverine 001",
+			},
+		},
+		{
+			name: "majority prefix at exactly 50% (not more than) doesn't strip",
+			input: []string{
+				"Saga 001", "Saga 002", "Saga 003", "Saga 004", "Saga 005",
+				"Alpha 001", "Beta 001", "Gamma 001", "Delta 001", "Epsilon 001",
+			},
+			want: []string{
+				"Saga 001", "Saga 002", "Saga 003", "Saga 004", "Saga 005",
+				"Alpha 001", "Beta 001", "Gamma 001", "Delta 001", "Epsilon 001",
+			},
+		},
+		{
+			name: "majority prefix just over 50% with >=5 matches strips",
+			input: []string{
+				"Saga 001", "Saga 002", "Saga 003", "Saga 004", "Saga 005",
+				"Alpha 001", "Beta 001", "Gamma 001", "Delta 001",
+			},
+			want: []string{
+				"001", "002", "003", "004", "005",
+				"Alpha 001", "Beta 001", "Gamma 001", "Delta 001",
+			},
 		},
 		{
 			name:  "hash-prefixed and decimal issue numbers",
@@ -82,12 +125,7 @@ func TestStripCommonPrefixes(t *testing.T) {
 			// Regression case for a real false positive: a folder of
 			// unrelated one-shots where only one comic happens to have a
 			// bare numeric token (here, a page count, not an issue
-			// number) at all. The old rule ("strip whenever one prefix
-			// is a strict plurality, even of 1") let that lone comic
-			// "win" a folder it doesn't actually share a prefix with
-			// anything in, since every comic with no numeric token was
-			// silently excluded from consideration rather than counting
-			// against it.
+			// number) at all.
 			name: "lone numeric-tagged comic among several without issue numbers doesn't strip",
 			input: []string{
 				"The Test - 1063 pages.cbz",

@@ -622,7 +622,13 @@ func TestStripKnownExtension(t *testing.T) {
 // together remove the series-name prefix and the extension.
 func TestBuildItems_HideFileExtensions_ComposesAfterHideDuplicateSeriesNames(t *testing.T) {
 	path := []*Node{{Folder: yacreader.Folder{ID: 1, Name: "root"}}}
-	comics := []yacreader.Comic{{Hash: "h1", FileName: "Saga 01.cbr"}} // no Title -- falls back to FileName
+	// no Title -- falls back to FileName; two comics sharing "Saga" so the
+	// all-share exception qualifies the prefix for stripping (see
+	// seriesname.StripCommonPrefixes).
+	comics := []yacreader.Comic{
+		{Hash: "h1", FileName: "Saga 01.cbr"},
+		{Hash: "h2", FileName: "Saga 02.cbr"},
+	}
 
 	neither := buildItems(path, comics, false, false, false)
 	if neither[0].displayLabel != "Saga 01.cbr" {

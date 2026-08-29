@@ -22,22 +22,23 @@ var (
 	numericRe = regexp.MustCompile(`(?i)^#?\d+(\.\d+)?(\.(cbz|cbr))?$`)
 )
 
+// minPrefixMatchesForMajority is StripCommonPrefixes's minimum match
+// count for its >50% majority rule -- without a floor, a tiny folder
+// (e.g. 2 of 3) could hit 50%+ on too little evidence.
+const minPrefixMatchesForMajority = 5
+
 // StripCommonPrefixes returns, for each name in names, the name with its
 // folder's most common series-name prefix removed -- or the name
 // unchanged if it doesn't share that prefix, has no identifiable issue
 // number at all, if no prefix in the set is strictly more common than
-// every other, or if the winning prefix is shared by only one comic in a
-// folder that contains more than one comic. That last rule matters
-// because comics with no identifiable issue number are otherwise
-// silently excluded from consideration entirely -- without it, one
-// comic whose title happens to end in a bare number  "wins" its folder by
-// default whenever nothing else in the folder happens to have any numeric
-// token to compete with it. A folder containing only one comic is exempt
-// from this stricter rule -- there's nothing else in it to compare
-// against, so a single match is as conclusive as it'll ever get. names is
-// expected to be one folder's worth of comic display names (title, or
-// file name when title is empty); order is irrelevant to the result, and
-// the returned slice is the same length and order as names.
+// every other, or if the winning prefix doesn't meet either qualifying
+// bar: more than half of names share it and at least
+// minPrefixMatchesForMajority do, or every name in a folder of more than
+// one shares it (no minimum count -- unanimous agreement across the
+// whole folder is conclusive regardless of size). names is expected to
+// be one folder's worth of comic display names (title, or file name when
+// title is empty); order is irrelevant to the result, and the returned
+// slice is the same length and order as names.
 func StripCommonPrefixes(names []string) []string {
 	prefixes := make([]string, len(names))
 	suffixes := make([]string, len(names))
@@ -75,7 +76,9 @@ func StripCommonPrefixes(names []string) []string {
 	if winnerCount == 0 || tie {
 		return result
 	}
-	if winnerCount < 2 && len(names) > 1 {
+	allShare := winnerCount == len(names) && len(names) > 1
+	majority := winnerCount >= minPrefixMatchesForMajority && winnerCount*2 > len(names)
+	if !allShare && !majority {
 		return result
 	}
 	for i := range names {
