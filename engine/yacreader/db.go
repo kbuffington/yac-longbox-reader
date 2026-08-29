@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -28,6 +30,22 @@ var ErrLibraryBusy = errors.New("library busy")
 // comic_info row -- e.g. the comic was removed from library.ydb (by a
 // rescan after the file was deleted) since this app last saw it.
 var ErrComicNotFound = errors.New("comic not found in library.ydb")
+
+// ErrLibraryLocked indicates library.ydb's containing folder currently
+// holds one of YACReaderLibrary's own maintenance.lock/repair.lock files,
+// meaning YACReaderLibrary is actively rescanning or repairing the
+// library. Writer refuses to write while either is present rather than
+// risk racing that rewrite. errors.Is-checkable; distinct from
+// ErrLibraryBusy, which is SQLite-level lock contention rather than an
+// explicit maintenance marker.
+var ErrLibraryLocked = errors.New("library locked for YACReaderLibrary maintenance")
+
+// maintenanceLockFileNames are the lock files YACReaderLibrary drops next
+// to library.ydb while mid-rescan/repair -- checked by Writer, never by
+// DB: a stale read during maintenance is far cheaper than blocking every
+// read in the app, and SQLite's own busy_timeout (ErrLibraryBusy) already
+// covers real read-side contention.
+var maintenanceLockFileNames = []string{"maintenance.lock", "repair.lock"}
 
 // busyTimeoutMillis is the SQLite busy_timeout, in milliseconds, applied to
 // every connection opened against library.ydb (see Open). It's shared
@@ -123,6 +141,7 @@ func wrapQueryErr(op string, err error) error {
 // write access stay visibly separate at the type level.
 type Writer struct {
 	sql *sql.DB
+	dir string
 }
 
 // OpenWriter opens the library.ydb file at path for writing back progress.
@@ -150,10 +169,23 @@ func OpenWriter(path string) (*Writer, error) {
 		sqlDB.Close()
 		return nil, fmt.Errorf("open library.ydb for writing %q: busy_timeout not applied (got %d, want %d)", path, busyTimeout, busyTimeoutMillis)
 	}
-	return &Writer{sql: sqlDB}, nil
+	return &Writer{sql: sqlDB, dir: filepath.Dir(path)}, nil
 }
 
 func (w *Writer) Close() error { return w.sql.Close() }
+
+// checkNotLocked returns ErrLibraryLocked, naming the specific lock file
+// found, if w's library folder currently holds a YACReaderLibrary
+// maintenance lock file. Every Writer write method calls this first.
+func (w *Writer) checkNotLocked() error {
+	for _, name := range maintenanceLockFileNames {
+		lockPath := filepath.Join(w.dir, name)
+		if _, err := os.Stat(lockPath); err == nil {
+			return fmt.Errorf("%s: %w", lockPath, ErrLibraryLocked)
+		}
+	}
+	return nil
+}
 
 // WriteProgress pushes currentPage/read back to hash's comic_info row,
 // converting currentPage from this Engine's 0-based convention to
@@ -164,6 +196,9 @@ func (w *Writer) Close() error { return w.sql.Close() }
 // contention (errors.Is(err, ErrLibraryBusy), via the same detection the
 // read path already uses).
 func (w *Writer) WriteProgress(hash string, currentPage int, read bool) error {
+	if err := w.checkNotLocked(); err != nil {
+		return fmt.Errorf("write progress for hash %q: %w", hash, err)
+	}
 	yacCurrentPage := currentPage + 1
 	result, err := w.sql.Exec(`
 		UPDATE comic_info
@@ -193,6 +228,9 @@ func (w *Writer) WriteProgress(hash string, currentPage int, read bool) error {
 // columns are ever touched, same as WriteProgress; same
 // ErrComicNotFound behavior too.
 func (w *Writer) ResetProgress(hash string) error {
+	if err := w.checkNotLocked(); err != nil {
+		return fmt.Errorf("reset progress for hash %q: %w", hash, err)
+	}
 	result, err := w.sql.Exec(`
 		UPDATE comic_info
 		SET currentPage = 1, read = 0, hasBeenOpened = 0, lastTimeOpened = ?
@@ -224,6 +262,9 @@ func (w *Writer) ResetProgress(hash string) error {
 // equivalent of ResetProgress. A no-op, not an error, if the subtree has
 // no comics.
 func (w *Writer) MarkFolderRead(folderPath string, read bool) error {
+	if err := w.checkNotLocked(); err != nil {
+		return fmt.Errorf("mark folder %q read=%v: %w", folderPath, read, err)
+	}
 	where := `id IN (
 		SELECT c.comicInfoId FROM comic c
 		JOIN folder f ON c.parentId = f.id

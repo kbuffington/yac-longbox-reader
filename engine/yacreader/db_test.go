@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -262,6 +263,113 @@ func TestOpenWriter_CanWrite(t *testing.T) {
 		`INSERT INTO folder (id, parentId, name, path) VALUES (99, 1, 'writable', '/writable')`,
 	); err != nil {
 		t.Fatalf("write through OpenWriter()'d connection failed: %v", err)
+	}
+}
+
+// TestWriteProgress_MaintenanceLockPresent_RefusesToWrite and its sibling
+// below confirm Writer refuses to write -- not even attempting the SQL,
+// per the unchanged row -- whenever YACReaderLibrary's own
+// maintenance.lock or repair.lock sits next to library.ydb, since either
+// means YACReaderLibrary is actively rescanning/repairing and a write
+// here could race that.
+func TestWriteProgress_MaintenanceLockPresent_RefusesToWrite(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "library.ydb")
+	setupLibraryFile(t, path)
+	insertComicInfo(t, path, "target-hash", 1, false, false)
+	if err := os.WriteFile(filepath.Join(dir, "maintenance.lock"), nil, 0o644); err != nil {
+		t.Fatalf("write maintenance.lock: %v", err)
+	}
+
+	w, err := OpenWriter(path)
+	if err != nil {
+		t.Fatalf("OpenWriter() error = %v", err)
+	}
+	defer w.Close()
+
+	err = w.WriteProgress("target-hash", 9, true)
+	if !errors.Is(err, ErrLibraryLocked) {
+		t.Fatalf("WriteProgress() error = %v, want errors.Is(err, ErrLibraryLocked) = true", err)
+	}
+
+	currentPage, read, _ := comicInfoRow(t, path, "target-hash")
+	if currentPage != 1 || read {
+		t.Errorf("comic_info row changed despite the lock: currentPage=%d read=%v, want unchanged (1, false)", currentPage, read)
+	}
+}
+
+func TestResetProgress_RepairLockPresent_RefusesToWrite(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "library.ydb")
+	setupLibraryFile(t, path)
+	insertComicInfo(t, path, "target-hash", 9, true, true)
+	if err := os.WriteFile(filepath.Join(dir, "repair.lock"), nil, 0o644); err != nil {
+		t.Fatalf("write repair.lock: %v", err)
+	}
+
+	w, err := OpenWriter(path)
+	if err != nil {
+		t.Fatalf("OpenWriter() error = %v", err)
+	}
+	defer w.Close()
+
+	err = w.ResetProgress("target-hash")
+	if !errors.Is(err, ErrLibraryLocked) {
+		t.Fatalf("ResetProgress() error = %v, want errors.Is(err, ErrLibraryLocked) = true", err)
+	}
+
+	currentPage, read, hasBeenOpened := comicInfoRow(t, path, "target-hash")
+	if currentPage != 9 || !read || !hasBeenOpened {
+		t.Errorf("comic_info row changed despite the lock: currentPage=%d read=%v hasBeenOpened=%v, want unchanged (9, true, true)", currentPage, read, hasBeenOpened)
+	}
+}
+
+func TestMarkFolderRead_LockPresent_RefusesToWrite(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "library.ydb")
+	setupLibraryFile(t, path)
+	seedFolderSubtree(t, path)
+	if err := os.WriteFile(filepath.Join(dir, "maintenance.lock"), nil, 0o644); err != nil {
+		t.Fatalf("write maintenance.lock: %v", err)
+	}
+
+	w, err := OpenWriter(path)
+	if err != nil {
+		t.Fatalf("OpenWriter() error = %v", err)
+	}
+	defer w.Close()
+
+	err = w.MarkFolderRead("/Saga", true)
+	if !errors.Is(err, ErrLibraryLocked) {
+		t.Fatalf("MarkFolderRead() error = %v, want errors.Is(err, ErrLibraryLocked) = true", err)
+	}
+
+	currentPage, read, _ := comicInfoRow(t, path, "saga-hash")
+	if currentPage != 1 || read {
+		t.Errorf("comic_info row changed despite the lock: currentPage=%d read=%v, want unchanged (1, false)", currentPage, read)
+	}
+}
+
+// TestOpen_LockFilePresent_ReadsStillSucceed confirms the lock-file check
+// is write-only: YACReaderLibrary mid-rescan still leaves library.ydb
+// readable, and reads have SQLite's own busy_timeout (ErrLibraryBusy) to
+// handle actual contention, so there's no reason to block them here too.
+func TestOpen_LockFilePresent_ReadsStillSucceed(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "library.ydb")
+	setupLibraryFile(t, path)
+	if err := os.WriteFile(filepath.Join(dir, "maintenance.lock"), nil, 0o644); err != nil {
+		t.Fatalf("write maintenance.lock: %v", err)
+	}
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open() error = %v, want nil (reads unaffected by the lock file)", err)
+	}
+	defer db.Close()
+
+	if _, err := db.FolderTree(); err != nil {
+		t.Errorf("FolderTree() error = %v, want nil (reads unaffected by the lock file)", err)
 	}
 }
 
