@@ -1,9 +1,10 @@
 package archive
 
-// naturalLess reports whether a should sort before b using natural
+// NaturalLess reports whether a should sort before b using natural
 // (human-friendly) ordering: embedded digit runs compare numerically
-// instead of lexicographically, so "page2.png" sorts before "page10.png".
-func naturalLess(a, b string) bool {
+// instead of lexicographically, so "page2.png" sorts before "page10.png"
+// (and "page02.png" sorts the same as "page2.png").
+func NaturalLess(a, b string) bool {
 	i, j := 0, 0
 	for i < len(a) && j < len(b) {
 		ca, cb := a[i], b[j]

@@ -27,7 +27,7 @@ func OpenZip(path string) (Archive, error) {
 		files = append(files, f)
 	}
 	sort.Slice(files, func(i, j int) bool {
-		return naturalLess(files[i].Name, files[j].Name)
+		return NaturalLess(files[i].Name, files[j].Name)
 	})
 	pages := make([]Page, len(files))
 	for i, f := range files {

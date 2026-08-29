@@ -15,6 +15,7 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
+	"longbox-reader/engine/archive"
 	"longbox-reader/engine/yacreader"
 	"longbox-reader/internal/engineworker"
 	"longbox-reader/internal/seriesname"
@@ -117,10 +118,12 @@ const gridPadding = 15
 const breadcrumbPadding = 10
 
 // buildItems returns the current folder's (path's last entry) child
-// folders followed by its comics, folders alphabetical by name, comics
-// either alphabetical by title (falling back to file name if title is
-// empty) or, if unreadFirst is set, unread comics first and alphabetical
-// within each group. hideDuplicateSeriesNames and hideFileExtensions only
+// folders followed by its comics, both natural-sorted (archive.NaturalLess,
+// same comparator archive uses for in-book page order -- embedded digit
+// runs compare numerically, so "Issue 2" sorts before "Issue 10") by name/
+// title (falling back to file name if title is empty), or, if unreadFirst
+// is set, unread comics first and natural-sorted within each group.
+// hideDuplicateSeriesNames and hideFileExtensions only
 // affect each comic item's displayLabel -- they never change sort order.
 // hideFileExtensions is applied after hideDuplicateSeriesNames, so the
 // two compose independently regardless of which are set (e.g. a
@@ -133,14 +136,14 @@ func buildItems(path []*Node, comics []yacreader.Comic, unreadFirst bool, hideDu
 	current := path[len(path)-1]
 
 	children := append([]*Node(nil), current.Children...)
-	sort.Slice(children, func(i, j int) bool { return children[i].Name < children[j].Name })
+	sort.Slice(children, func(i, j int) bool { return archive.NaturalLess(children[i].Name, children[j].Name) })
 
 	sorted := append([]yacreader.Comic(nil), comics...)
 	sort.Slice(sorted, func(i, j int) bool {
 		if unreadFirst && sorted[i].Read != sorted[j].Read {
 			return !sorted[i].Read
 		}
-		return comicSortKey(sorted[i]) < comicSortKey(sorted[j])
+		return archive.NaturalLess(comicSortKey(sorted[i]), comicSortKey(sorted[j]))
 	})
 
 	names := make([]string, len(sorted))

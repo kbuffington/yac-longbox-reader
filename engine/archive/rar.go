@@ -41,7 +41,7 @@ func OpenRar(path string) (Archive, error) {
 		entries = append(entries, rarPageEntry{name: hdr.Name, size: hdr.UnPackedSize})
 	}
 	sort.Slice(entries, func(i, j int) bool {
-		return naturalLess(entries[i].name, entries[j].name)
+		return NaturalLess(entries[i].name, entries[j].name)
 	})
 	return &rarArchive{path: path, entries: entries}, nil
 }

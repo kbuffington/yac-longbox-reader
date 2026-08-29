@@ -15,7 +15,7 @@ func TestNaturalLess(t *testing.T) {
 		{"page1.png", "page1.png", false},
 	}
 	for _, c := range cases {
-		got := naturalLess(c.a, c.b)
+		got := NaturalLess(c.a, c.b)
 		if got != c.want {
 			t.Errorf("naturalLess(%q, %q) = %v, want %v", c.a, c.b, got, c.want)
 		}

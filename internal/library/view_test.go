@@ -355,6 +355,53 @@ func TestBuildItems_FoldersFirstThenAlphabeticalComics(t *testing.T) {
 	}
 }
 
+// TestBuildItems_ComicsSortedNaturally confirms issue numbers sort
+// numerically (1, 2, 3, 10, 11) rather than lexically (1, 10, 11, 2, 3),
+// and that a zero-padded number ("Issue 02") sorts the same as its
+// unpadded equivalent.
+func TestBuildItems_ComicsSortedNaturally(t *testing.T) {
+	path := []*Node{{Folder: yacreader.Folder{ID: 1, Name: "root"}}}
+	comics := []yacreader.Comic{
+		{Hash: "h10", Title: "Issue 10"},
+		{Hash: "h1", Title: "Issue 1"},
+		{Hash: "h2", Title: "Issue 02"},
+		{Hash: "h11", Title: "Issue 11"},
+		{Hash: "h3", Title: "Issue 3"},
+	}
+	items := buildItems(path, comics, false, false, false)
+
+	want := []string{"h1", "h2", "h3", "h10", "h11"}
+	if len(items) != len(want) {
+		t.Fatalf("len(items) = %d, want %d", len(items), len(want))
+	}
+	for i, h := range want {
+		if items[i].comic == nil || items[i].comic.Hash != h {
+			t.Errorf("items[%d].comic.Hash = %v, want %s", i, items[i].comic, h)
+		}
+	}
+}
+
+// TestBuildItems_FoldersSortedNaturally is TestBuildItems_ComicsSortedNaturally's
+// folder counterpart.
+func TestBuildItems_FoldersSortedNaturally(t *testing.T) {
+	path := []*Node{{Folder: yacreader.Folder{ID: 1, Name: "root"}, Children: []*Node{
+		{Folder: yacreader.Folder{ID: 2, Name: "Volume 10"}},
+		{Folder: yacreader.Folder{ID: 3, Name: "Volume 2"}},
+		{Folder: yacreader.Folder{ID: 4, Name: "Volume 1"}},
+	}}}
+	items := buildItems(path, nil, false, false, false)
+
+	want := []string{"Volume 1", "Volume 2", "Volume 10"}
+	if len(items) != len(want) {
+		t.Fatalf("len(items) = %d, want %d", len(items), len(want))
+	}
+	for i, name := range want {
+		if items[i].folder == nil || items[i].folder.Name != name {
+			t.Errorf("items[%d].folder = %+v, want %s", i, items[i].folder, name)
+		}
+	}
+}
+
 func TestBuildItems_UnreadFirst(t *testing.T) {
 	path := []*Node{{Folder: yacreader.Folder{ID: 1, Name: "root"}}}
 	comics := []yacreader.Comic{
