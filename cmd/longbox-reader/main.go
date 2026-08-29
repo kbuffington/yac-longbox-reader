@@ -433,25 +433,29 @@ func (a *application) onSkipComic(forward bool) {
 }
 
 // openComicInReader opens c on the worker goroutine (archive I/O,
-// potentially slow) and only switches to the Reader view once that
-// succeeds -- a failure to open shows an error dialog and leaves
-// whatever was already showing in place, rather than switching to a
-// Reader with nothing to display. landOnLastPageIfRead, if true and c is
-// already marked read, jumps straight to c's true last page instead of
-// resuming wherever its progress happened to be last left (see
-// onOpenComic/onSkipComic, its two callers, for when each applies).
-// Also sets the OS window's title bar to the issue being read (see
+// potentially slow -- a few seconds for a very large issue) and swaps
+// to the real Reader view once that succeeds. Unlike a synchronous
+// open, the window switches to a LoadingView immediately, before the
+// archive open even starts, so a tap visibly registers right away
+// instead of leaving the Library grid looking unresponsive for that
+// whole wait -- a failure instead goes back to the Library (via
+// backToLibrary) with an error dialog, rather than leaving the loading
+// screen stranded. landOnLastPageIfRead, if true and c is already
+// marked read, jumps straight to c's true last page instead of resuming
+// wherever its progress happened to be last left (see onOpenComic/
+// onSkipComic, its two callers, for when each applies). Also sets the
+// OS window's title bar to the issue being read (see
 // windowTitleForComic) -- backToLibrary resets it back to appTitle
 // alone.
 func (a *application) openComicInReader(c yacreader.Comic, landOnLastPageIfRead bool) {
 	// a.libraryView is still showing the exact folder c came from (it
-	// isn't swapped out until the fyne.Do below), so its cachedItems
-	// already reflect the current listing order -- computed up front
-	// since it doesn't depend on the async archive-open result below.
-	// The two calls double as the skip buttons' own enabled-state
-	// signal (hasPrevious/hasNext): no separate bools-only lookup is
-	// needed once the actual neighboring comics are already in hand for
-	// their cover thumbnails.
+	// isn't swapped out until the loading screen right below, still
+	// synchronous), so its cachedItems already reflect the current
+	// listing order -- computed up front since it doesn't depend on the
+	// async archive-open result below. The two calls double as the skip
+	// buttons' own enabled-state signal (hasPrevious/hasNext): no
+	// separate bools-only lookup is needed once the actual neighboring
+	// comics are already in hand for their cover thumbnails.
 	prev, hasPrevious := a.libraryView.NeighboringComic(c.Hash, false)
 	next, hasNext := a.libraryView.NeighboringComic(c.Hash, true)
 	var prevCoverPath, nextCoverPath string
@@ -461,6 +465,13 @@ func (a *application) openComicInReader(c yacreader.Comic, landOnLastPageIfRead 
 	if hasNext {
 		nextCoverPath = a.state.CoverPath(next.Hash)
 	}
+	title := issueDisplayName(c)
+	coverPath := a.state.CoverPath(c.Hash)
+
+	loading := reader.NewLoading(title, coverPath, a.win, a.cfg.ReaderBackgroundBlack, fyne.Do)
+	a.win.SetContent(loading.CanvasObject())
+	applyTitleBarDarkMode(a.cfg.ReaderBackgroundBlack)
+
 	a.worker.Submit(func() (any, error) {
 		img, err := a.state.OpenComic(c)
 		if err != nil {
@@ -472,14 +483,16 @@ func (a *application) openComicInReader(c yacreader.Comic, landOnLastPageIfRead 
 		return img, nil
 	}, func(result any, err error) {
 		fyne.Do(func() {
+			loading.Stop()
 			if err != nil {
+				a.backToLibrary()
 				dialog.ShowError(err, a.win)
 				return
 			}
 			a.currentComic = c
 			view := reader.New(a.win, a.worker, a.state, reader.Options{
-				Title:                        issueDisplayName(c),
-				CoverPath:                    a.state.CoverPath(c.Hash),
+				Title:                        title,
+				CoverPath:                    coverPath,
 				FirstPage:                    result.(image.Image),
 				Read:                         c.Read,
 				OnBack:                       a.backToLibrary,
