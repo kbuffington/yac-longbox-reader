@@ -432,30 +432,21 @@ func (a *application) onSkipComic(forward bool) {
 	})
 }
 
-// openComicInReader opens c on the worker goroutine (archive I/O,
-// potentially slow -- a few seconds for a very large issue) and swaps
-// to the real Reader view once that succeeds. Unlike a synchronous
-// open, the window switches to a LoadingView immediately, before the
-// archive open even starts, so a tap visibly registers right away
-// instead of leaving the Library grid looking unresponsive for that
-// whole wait -- a failure instead goes back to the Library (via
-// backToLibrary) with an error dialog, rather than leaving the loading
-// screen stranded. landOnLastPageIfRead, if true and c is already
-// marked read, jumps straight to c's true last page instead of resuming
-// wherever its progress happened to be last left (see onOpenComic/
-// onSkipComic, its two callers, for when each applies). Also sets the
-// OS window's title bar to the issue being read (see
-// windowTitleForComic) -- backToLibrary resets it back to appTitle
-// alone.
+// openComicInReader shows a LoadingView immediately (a grid tap should
+// register right away, not leave the Library looking frozen during the
+// archive open -- can take a few seconds for a large issue), then opens
+// c on the worker goroutine and swaps to the real Reader view on
+// success, or back to the Library with an error dialog on failure.
+// landOnLastPageIfRead, if true and c is already marked read, jumps to
+// c's true last page instead of resuming its last position (see
+// onOpenComic/onSkipComic, its two callers). Sets the OS window's title
+// bar to the issue being read (windowTitleForComic) -- backToLibrary
+// resets it back to appTitle.
 func (a *application) openComicInReader(c yacreader.Comic, landOnLastPageIfRead bool) {
-	// a.libraryView is still showing the exact folder c came from (it
-	// isn't swapped out until the loading screen right below, still
-	// synchronous), so its cachedItems already reflect the current
-	// listing order -- computed up front since it doesn't depend on the
-	// async archive-open result below. The two calls double as the skip
-	// buttons' own enabled-state signal (hasPrevious/hasNext): no
-	// separate bools-only lookup is needed once the actual neighboring
-	// comics are already in hand for their cover thumbnails.
+	// a.libraryView still shows c's folder (not swapped out until the
+	// loading screen below), so cachedItems is current -- computed up
+	// front since it doesn't depend on the async open below. Also doubles
+	// as the skip buttons' enabled-state signal (hasPrevious/hasNext).
 	prev, hasPrevious := a.libraryView.NeighboringComic(c.Hash, false)
 	next, hasNext := a.libraryView.NeighboringComic(c.Hash, true)
 	var prevCoverPath, nextCoverPath string
