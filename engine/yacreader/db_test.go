@@ -1,10 +1,12 @@
 package yacreader
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sync"
@@ -14,6 +16,23 @@ import (
 	_ "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
+
+// captureLog redirects the standard logger's output to a buffer for the
+// duration of the calling test, restoring it on cleanup -- used to assert
+// Writer's write-blocked-by-lock console logging without depending on
+// log's default os.Stderr target.
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	prevOut, prevFlags := log.Writer(), log.Flags()
+	log.SetOutput(&buf)
+	log.SetFlags(0)
+	t.Cleanup(func() {
+		log.SetOutput(prevOut)
+		log.SetFlags(prevFlags)
+	})
+	return &buf
+}
 
 // setupLibraryFile creates a fresh library.ydb-shaped SQLite file at path,
 // loading the (trimmed) schema, and returns after closing the setup
@@ -347,6 +366,94 @@ func TestMarkFolderRead_LockPresent_RefusesToWrite(t *testing.T) {
 	currentPage, read, _ := comicInfoRow(t, path, "saga-hash")
 	if currentPage != 1 || read {
 		t.Errorf("comic_info row changed despite the lock: currentPage=%d read=%v, want unchanged (1, false)", currentPage, read)
+	}
+}
+
+// TestWriteProgress_MaintenanceLockPresent_LogsToConsole confirms a write
+// refused by a maintenance lock is also logged to the console -- the only
+// place a developer/user watching the app's console (see CLAUDE.md's
+// run-gui.ps1 -LogPath) can see it happening, since the caller otherwise
+// just sees the progress push silently stay pending.
+func TestWriteProgress_MaintenanceLockPresent_LogsToConsole(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "library.ydb")
+	setupLibraryFile(t, path)
+	insertComicInfo(t, path, "target-hash", 1, false, false)
+	if err := os.WriteFile(filepath.Join(dir, "maintenance.lock"), nil, 0o644); err != nil {
+		t.Fatalf("write maintenance.lock: %v", err)
+	}
+	w, err := OpenWriter(path)
+	if err != nil {
+		t.Fatalf("OpenWriter() error = %v", err)
+	}
+	defer w.Close()
+
+	buf := captureLog(t)
+	if err := w.WriteProgress("target-hash", 9, true); !errors.Is(err, ErrLibraryLocked) {
+		t.Fatalf("WriteProgress() error = %v, want errors.Is(err, ErrLibraryLocked) = true", err)
+	}
+	if buf.Len() == 0 {
+		t.Error("no console log emitted for a write blocked by a maintenance lock")
+	}
+}
+
+// TestWriteProgress_BusyContention_LogsToConsole is
+// TestWriteProgress_ReturnsErrLibraryBusyOnSustainedLockContention's
+// logging counterpart: SQLite-level lock contention on a write should
+// also be logged, not just YACReaderLibrary's own maintenance lock files.
+func TestWriteProgress_BusyContention_LogsToConsole(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "library.ydb")
+	setupLibraryFile(t, path)
+	insertComicInfo(t, path, "busy-hash", 1, false, false)
+
+	sqlDB, err := sql.Open("sqlite", fmt.Sprintf("file:%s?_pragma=busy_timeout(50)", path))
+	if err != nil {
+		t.Fatalf("sql.Open() (writer under test) error = %v", err)
+	}
+	defer sqlDB.Close()
+	w := &Writer{sql: sqlDB}
+
+	lockerDB, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("sql.Open() (lock holder) error = %v", err)
+	}
+	defer lockerDB.Close()
+	lockerDB.SetMaxOpenConns(1)
+	if _, err := lockerDB.Exec("PRAGMA locking_mode=EXCLUSIVE"); err != nil {
+		t.Fatalf("set locking_mode=EXCLUSIVE: %v", err)
+	}
+	if _, err := lockerDB.Exec("INSERT INTO folder (id, parentId, name, path) VALUES (999, 1, 'lockholder', '/lockholder')"); err != nil {
+		t.Fatalf("lock holder: trigger exclusive lock acquisition: %v", err)
+	}
+
+	buf := captureLog(t)
+	if err := w.WriteProgress("busy-hash", 5, true); !errors.Is(err, ErrLibraryBusy) {
+		t.Fatalf("WriteProgress() error = %v, want errors.Is(err, ErrLibraryBusy) = true", err)
+	}
+	if buf.Len() == 0 {
+		t.Error("no console log emitted for a write blocked by lock contention")
+	}
+}
+
+// TestWriteProgress_NoLock_DoesNotLog guards against over-logging: an
+// ordinary, unblocked write shouldn't print anything.
+func TestWriteProgress_NoLock_DoesNotLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "library.ydb")
+	setupLibraryFile(t, path)
+	insertComicInfo(t, path, "target-hash", 1, false, false)
+
+	w, err := OpenWriter(path)
+	if err != nil {
+		t.Fatalf("OpenWriter() error = %v", err)
+	}
+	defer w.Close()
+
+	buf := captureLog(t)
+	if err := w.WriteProgress("target-hash", 9, true); err != nil {
+		t.Fatalf("WriteProgress() error = %v", err)
+	}
+	if buf.Len() != 0 {
+		t.Errorf("console log emitted for an ordinary write with no lock: %q", buf.String())
 	}
 }
 

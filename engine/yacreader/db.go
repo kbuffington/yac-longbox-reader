@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -132,6 +133,19 @@ func wrapQueryErr(op string, err error) error {
 	return fmt.Errorf("%s: %w", op, err)
 }
 
+// wrapWriteErr is wrapQueryErr for the write path: same wrapping, plus a
+// console log line (see checkNotLocked) when the result is ErrLibraryBusy
+// -- the write path's own equivalent of the maintenance-lock log, so any
+// write blocked by a lock (SQLite contention or a YACReaderLibrary
+// maintenance file) is visible on the console either way, not just one.
+func wrapWriteErr(op string, err error) error {
+	wrapped := wrapQueryErr(op, err)
+	if errors.Is(wrapped, ErrLibraryBusy) {
+		log.Printf("yacreader: write blocked by library lock: %v", wrapped)
+	}
+	return wrapped
+}
+
 // Writer provides write access to library.ydb's progress-related
 // comic_info columns (currentPage, read, hasBeenOpened, lastTimeOpened)
 // only -- it never touches any other column or table. Scanning, indexing,
@@ -176,12 +190,16 @@ func (w *Writer) Close() error { return w.sql.Close() }
 
 // checkNotLocked returns ErrLibraryLocked, naming the specific lock file
 // found, if w's library folder currently holds a YACReaderLibrary
-// maintenance lock file. Every Writer write method calls this first.
+// maintenance lock file -- also logged to the console (see wrapWriteErr's
+// doc comment) since the caller otherwise just sees the write silently
+// stay pending. Every Writer write method calls this first.
 func (w *Writer) checkNotLocked() error {
 	for _, name := range maintenanceLockFileNames {
 		lockPath := filepath.Join(w.dir, name)
 		if _, err := os.Stat(lockPath); err == nil {
-			return fmt.Errorf("%s: %w", lockPath, ErrLibraryLocked)
+			err := fmt.Errorf("%s: %w", lockPath, ErrLibraryLocked)
+			log.Printf("yacreader: write blocked by library lock: %v", err)
+			return err
 		}
 	}
 	return nil
@@ -206,7 +224,7 @@ func (w *Writer) WriteProgress(hash string, currentPage int, read bool) error {
 		WHERE hash = ?`,
 		yacCurrentPage, read, time.Now().Unix(), hash)
 	if err != nil {
-		return wrapQueryErr(fmt.Sprintf("write progress for hash %q", hash), err)
+		return wrapWriteErr(fmt.Sprintf("write progress for hash %q", hash), err)
 	}
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
@@ -237,7 +255,7 @@ func (w *Writer) ResetProgress(hash string) error {
 		WHERE hash = ?`,
 		time.Now().Unix(), hash)
 	if err != nil {
-		return wrapQueryErr(fmt.Sprintf("reset progress for hash %q", hash), err)
+		return wrapWriteErr(fmt.Sprintf("reset progress for hash %q", hash), err)
 	}
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
@@ -284,7 +302,7 @@ func (w *Writer) MarkFolderRead(folderPath string, read bool) error {
 	}
 	_, err := w.sql.Exec(query, time.Now().Unix(), folderPath, subtreePathPrefix(folderPath))
 	if err != nil {
-		return wrapQueryErr(fmt.Sprintf("mark folder %q read=%v", folderPath, read), err)
+		return wrapWriteErr(fmt.Sprintf("mark folder %q read=%v", folderPath, read), err)
 	}
 	return nil
 }
