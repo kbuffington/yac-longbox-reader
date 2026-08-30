@@ -24,7 +24,13 @@ type fakeEngine struct {
 	setReadCalls       []setReadCall
 	clearProgressCalls []string // hashes, in call order
 	setFolderReadCalls []setFolderReadCall
-	coverPaths         map[string]string // hash -> cover file path; missing/empty -> broken-image placeholder
+	coverPaths         map[string]string    // hash -> cover file path; missing/empty -> broken-image placeholder
+	folderResume       map[string]fakeResume // folder path -> recorded pointer
+}
+
+type fakeResume struct {
+	isFolder bool
+	key      string
 }
 
 type setReadCall struct {
@@ -49,6 +55,13 @@ func (f *fakeEngine) FolderComicCounts() (map[int64]yacreader.ComicCounts, error
 	return f.comicCounts, nil
 }
 func (f *fakeEngine) CoverPath(hash string) string { return f.coverPaths[hash] }
+func (f *fakeEngine) FolderResumeChild(folderPath string) (isFolder bool, key string, ok bool, err error) {
+	r, ok := f.folderResume[folderPath]
+	if !ok {
+		return false, "", false, nil
+	}
+	return r.isFolder, r.key, true, nil
+}
 func (f *fakeEngine) SetRead(c yacreader.Comic, read bool) error {
 	f.setReadCalls = append(f.setReadCalls, setReadCall{hash: c.Hash, read: read})
 	f.updateStoredComic(c.Hash, func(stored *yacreader.Comic) {
@@ -2917,6 +2930,78 @@ func TestView_SelectNextUnreadInFolder_SubfolderMemoryDoesNotStealSelection(t *t
 	}
 	if got := v.cachedItems[v.selected].comic; got == nil || got.Hash != "h2" {
 		t.Errorf("selected comic = %+v, want h2", got)
+	}
+}
+
+// TestSelectNextUnread_ResumesIntoSubfolder_ThenBackToOwnComic reproduces
+// this feature's motivating scenario end-to-end at the View layer: A has
+// issues 1-3 and a subfolder B (5 issues); A-1 is already read (so cold-
+// start alone would pick A-2); a recorded resume pointer says "B" was the
+// most recently touched child, and B still has unread issues -- entering
+// A must select B, not A-2. Then the pointer is updated to say "A-2" was
+// the more recent touch (matching what a real CloseComic(A-2) would
+// record) -- entering A again must now select A-3.
+func TestSelectNextUnread_ResumesIntoSubfolder_ThenBackToOwnComic(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "A", Path: "/A"},
+			{ID: 3, ParentID: 2, Name: "B", Path: "/A/B"},
+		},
+		comics: map[int64][]yacreader.Comic{
+			2: {
+				{Hash: "a1", Title: "A 1", Read: true},
+				{Hash: "a2", Title: "A 2", Read: false},
+				{Hash: "a3", Title: "A 3", Read: false},
+			},
+			3: {
+				{Hash: "b1", Title: "B 1", Read: true},
+				{Hash: "b2", Title: "B 2", Read: true},
+				{Hash: "b3", Title: "B 3", Read: false},
+				{Hash: "b4", Title: "B 4", Read: false},
+				{Hash: "b5", Title: "B 5", Read: false},
+			},
+		},
+		comicCounts: map[int64]yacreader.ComicCounts{
+			2: {Total: 3, Read: 1},
+			3: {Total: 5, Read: 2},
+		},
+		folderResume: map[string]fakeResume{
+			"/A": {isFolder: true, key: "/A/B"},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending) // 1/2: folder tree load (root has no comics of its own)
+	drainOne(t, pending) // 2/2: comics load for root, populates cachedItems
+	v.SetSelectNextUnreadInFolder(true)
+
+	v.NavigateToPath("/A")
+	drainUntil(t, pending, func() bool { return len(v.comics) == 3 })
+
+	if v.selected < 0 || v.cachedItems[v.selected].folder == nil || v.cachedItems[v.selected].folder.ID != 3 {
+		t.Fatalf("selected = %+v, want folder B selected (resume pointer says B, B still has unread issues)", v.cachedItems[v.selected])
+	}
+
+	// Simulate CloseComic(A 2) having just run: A's pointer now says "a2".
+	// Forcing v.selected back to -1 and calling refreshComicsAndGrid
+	// directly re-exercises the exact "entering folder A" code path
+	// without needing to simulate leaving and re-entering through the
+	// breadcrumb/folder-tap handlers -- this is an in-package test, and
+	// v.selected/v.path are already relied on directly elsewhere in this
+	// file (see the comment above drainUntil's other call sites).
+	engine.folderResume["/A"] = fakeResume{isFolder: false, key: "a2"}
+	v.selected = -1
+	v.refreshComicsAndGrid(true, func() {})
+	drainUntil(t, pending, func() bool { return v.selected >= 0 })
+
+	if v.cachedItems[v.selected].comic == nil || v.cachedItems[v.selected].comic.Hash != "a3" {
+		t.Fatalf("selected = %+v, want a3 (A itself was more recently touched than B)", v.cachedItems[v.selected])
 	}
 }
 

@@ -85,6 +85,10 @@ type Engine interface {
 	SetRead(c yacreader.Comic, read bool) error
 	ClearProgress(c yacreader.Comic) error
 	SetFolderRead(folderID int64, read bool) error
+	// FolderResumeChild returns folderPath's saved "Select next unread in
+	// folder" resume pointer -- see resumeSelectionIndex and
+	// enginestate.State.FolderResumeChild.
+	FolderResumeChild(folderPath string) (isFolder bool, key string, ok bool, err error)
 }
 
 type gridItem struct {
@@ -1109,8 +1113,11 @@ func (v *View) openBreadcrumb(index int) {
 // worker result -- Worker.Submit's result is a single any, and both
 // values are needed together before the grid can be redrawn.
 type comicsAndCounts struct {
-	comics []yacreader.Comic
-	counts map[int64]yacreader.ComicCounts
+	comics         []yacreader.Comic
+	counts         map[int64]yacreader.ComicCounts
+	resumeOK       bool
+	resumeIsFolder bool
+	resumeKey      string
 }
 
 // enteringFolder distinguishes refreshComicsAndGrid calls that land on a
@@ -1127,7 +1134,18 @@ func (v *View) refreshComicsAndGrid(enteringFolder bool, then func()) {
 		if err != nil {
 			return nil, err
 		}
-		return comicsAndCounts{comics, counts}, nil
+		// FolderResumeChild returns (isFolder, key, ok, err) -- note the
+		// order: isFolder and ok are both bool, so a wrong destructuring
+		// order here would still compile as far as the call itself goes,
+		// but fail below when comicsAndCounts{..., resumeIsFolder,
+		// resumeKey} tries to use a string where a bool is expected (or
+		// vice versa). Bind resumeIsFolder/resumeKey/resumeOK in that
+		// exact order to match.
+		resumeIsFolder, resumeKey, resumeOK, err := v.state.FolderResumeChild(current.Path)
+		if err != nil {
+			return nil, err
+		}
+		return comicsAndCounts{comics, counts, resumeOK, resumeIsFolder, resumeKey}, nil
 	}, func(result any, err error) {
 		v.dispatch(func() {
 			if err != nil {
@@ -1145,7 +1163,7 @@ func (v *View) refreshComicsAndGrid(enteringFolder bool, then func()) {
 			// otherwise always re-select that subfolder instead of ever
 			// reaching a comic, defeating the whole point of the setting.
 			if v.selected < 0 && enteringFolder && v.selectNextUnread {
-				v.selectNextUnreadComic()
+				v.selectNextUnreadComic(r.resumeOK, r.resumeIsFolder, r.resumeKey)
 			}
 			if v.selected < 0 {
 				v.restoreRememberedChild(current.ID)
@@ -1158,18 +1176,17 @@ func (v *View) refreshComicsAndGrid(enteringFolder bool, then func()) {
 }
 
 // selectNextUnreadComic selects "Select next unread in folder"'s target
-// (see nextUnreadComicIndex), computed in natural order regardless of
+// -- see resumeSelectionIndex -- computed in natural order regardless of
 // whether unreadFirst is on -- "next issue after the last one read" is
-// about reading order, not display grouping -- then located by hash in
-// whatever order v.cachedItems is actually showing.
-func (v *View) selectNextUnreadComic() {
+// about reading order, not display grouping -- then located by identity
+// in whatever order v.cachedItems is actually showing.
+func (v *View) selectNextUnreadComic(resumeOK, resumeIsFolder bool, resumeKey string) {
 	natural := buildItems(v.path, v.comics, false, v.hideDuplicateSeriesNames, v.hideFileExtensions)
-	idx := nextUnreadComicIndex(natural)
+	idx := resumeSelectionIndex(natural, v.folderProgress, resumeOK, resumeIsFolder, resumeKey)
 	if idx < 0 {
 		return
 	}
-	target := natural[idx].comic
-	if i := v.comicIndex(target.Hash); i >= 0 {
+	if i, ok := v.findItemIndex(keyOf(natural[idx])); ok {
 		v.selectIndex(i)
 	}
 }
