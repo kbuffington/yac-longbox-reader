@@ -1037,7 +1037,14 @@ func (v *View) refreshComicsAndGrid(enteringFolder bool, then func()) {
 		if err != nil {
 			return nil, err
 		}
-		resumeOK, resumeIsFolder, resumeKey, err := v.state.FolderResumeChild(current.Path)
+		// FolderResumeChild returns (isFolder, key, ok, err) -- note the
+		// order: isFolder and ok are both bool, so a wrong destructuring
+		// order here would still compile as far as the call itself goes,
+		// but fail below when comicsAndCounts{..., resumeIsFolder,
+		// resumeKey} tries to use a string where a bool is expected (or
+		// vice versa). Bind resumeIsFolder/resumeKey/resumeOK in that
+		// exact order to match.
+		resumeIsFolder, resumeKey, resumeOK, err := v.state.FolderResumeChild(current.Path)
 		if err != nil {
 			return nil, err
 		}
