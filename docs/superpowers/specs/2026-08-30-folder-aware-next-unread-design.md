@@ -75,18 +75,20 @@ loop forever once it reaches the root. The recursive step must gate on the *anch
 newly-joined one, so root gets included exactly once and recursion then stops:
 
 ```sql
-WITH RECURSIVE ancestors(id, parentId, path) AS (
-    SELECT id, parentId, path FROM folder WHERE id = ?
+WITH RECURSIVE ancestors(id, parentId, name, path, firstChildHash) AS (
+    SELECT id, parentId, name, path, firstChildHash FROM folder WHERE id = ?
     UNION ALL
-    SELECT f.id, f.parentId, f.path
+    SELECT f.id, f.parentId, f.name, f.path, f.firstChildHash
     FROM folder f JOIN ancestors a ON f.id = a.parentId
     WHERE a.id != a.parentId
 )
-SELECT id, path FROM ancestors;
+SELECT id, parentId, name, path, firstChildHash FROM ancestors;
 ```
 
-Calling this with `folderID` already equal to the root's own ID returns just that one row (root has no
-further ancestors) — the case the Testing section below calls out.
+Selects the full column set (matching `FolderTree`'s own query) so each returned `Folder` is fully
+populated, not just the `ID`/`Path` fields `bumpFolderResume` itself needs. Calling this with `folderID`
+already equal to the root's own ID returns just that one row (root has no further ancestors) — the case
+the Testing section below calls out.
 
 `enginestate.State` gains two fields, both set alongside `s.session` in `OpenComic`: `sessionFolderID
 int64` (the `yacreader.Comic` passed in already carries `FolderID`) and `sessionHash string` (the same
@@ -110,16 +112,34 @@ is best-effort bookkeeping, not part of `CloseComic`'s success/failure contract.
 ## Read path
 
 Replaces `selectNextUnreadComic`'s body. Run when entering folder F with "Select next unread in folder" on
-(same call site as today, `refreshComicsAndGrid`, before `restoreRememberedChild`):
+(same call site as today, `refreshComicsAndGrid`, before `restoreRememberedChild`).
 
-1. **Look up F's resume pointer** via `State.FolderResumeChild(F.Path)` (wraps `Store.GetFolderResume`) —
-   a new method on both `enginestate.State` and the `Engine` interface `internal/library/view.go` already
-   defines (`FolderTree`/`ComicsInFolder`/`FolderComicCounts`/`CoverPath`/`SetRead`/`ClearProgress`/
-   `SetFolderRead`), whose `fakeEngine` test double will need the new method too.
+**Threading:** `State.FolderResumeChild` is a real SQLite read against `progress.db`, so it cannot be
+called from `refreshComicsAndGrid`'s `v.dispatch(...)` closure — that closure runs on the Fyne UI goroutine
+(`dispatch` is `fyne.Do`), and every other Engine/SQLite call in this package (`ComicsInFolder`,
+`FolderComicCounts`, `SetRead`, etc.) is deliberately confined to the background `do` closure passed to
+`worker.Submit`, never the dispatch callback (see `internal/engineworker/worker.go` and the prior
+"synchronous work froze the whole window" bug this pattern exists to avoid). The resume-pointer fetch
+therefore joins `comics`/`counts` as a third field on `refreshComicsAndGrid`'s existing `comicsAndCounts`
+result struct — fetched in the same background `do` closure — and only the pure in-memory selection logic
+below (steps 2-6, over already-fetched data) runs inside the dispatch callback.
+
+1. **Look up F's resume pointer**, fetched via `State.FolderResumeChild(F.Path)` (wraps
+   `Store.GetFolderResume`) inside `refreshComicsAndGrid`'s background closure — a new method on both
+   `enginestate.State` and the `Engine` interface `internal/library/view.go` already defines
+   (`FolderTree`/`ComicsInFolder`/`FolderComicCounts`/`CoverPath`/`SetRead`/`ClearProgress`/
+   `SetFolderRead`), whose `fakeEngine` test double will need the new method too. Signature TBD at plan
+   time (whether `ResumeKind` crosses into `internal/library` as-is or is translated into a shape more
+   local to this package, similar to `view.go`'s own `selectedItemKey{isFolder, folderID, hash}`).
 2. **Comic pointer** (`kind=comic`, hash `C`): locate `C` among F's *direct* comics in natural order; the
    target is the next unread comic after that position, reusing `nextUnreadComicIndex`'s existing
    position-based fallback (skip to the first unread comic anywhere in F's direct comics if the immediate
-   next slot doesn't exist or is already read). Found → select, done.
+   next slot doesn't exist or is already read). `nextUnreadComicIndex` itself needs a small signature
+   change to take this anchor position as a parameter (falling back to its current from-scratch scan only
+   when there's no anchor at all — the cold-start case in step 4/5 below), rather than always deriving the
+   anchor by scanning for the last `Read` comic. Also falls to step 4 if `C` no longer appears among F's
+   direct comics at all (moved/deleted since the pointer was recorded — the comic-pointer analogue of step
+   3's "folder path no longer exists" case). Found → select, done.
 3. **Folder pointer** (`kind=folder`, path `B`): if `B` still exists among F's children (as a `Node` with
    its own `ID`) and `folderProgress[B.ID].complete < folderProgress[B.ID].total` (still has unread content
    anywhere in its subtree — the same aggregate already computed for progress bars, keyed by folder ID,
@@ -134,9 +154,10 @@ Replaces `selectNextUnreadComic`'s body. Run when entering folder F with "Select
 6. **Nothing found anywhere**: no selection, exactly as today — `restoreRememberedChild` still runs as the
    last resort, unchanged.
 
-This stays pure logic over already-loaded data (`v.cachedItems`, `v.comics`, the in-memory folder tree, and
-`folderProgress`) plus one `State.FolderResumeChild` lookup — no new SQLite access from the View beyond
-that single call per folder-entry.
+Steps 2-6 are pure logic over already-loaded data (`v.cachedItems`, `v.comics`, the in-memory folder tree,
+and `folderProgress`) — the only SQLite access this feature adds to the View's folder-entry path is the
+single `State.FolderResumeChild` call in step 1, and (per the Threading note above) that call is bundled
+into the existing background fetch, not issued from the dispatch callback.
 
 ## Non-goals
 
@@ -160,7 +181,8 @@ that single call per folder-entry.
   landed correctly; a second close elsewhere overwrites a shared ancestor's row instead of leaving stale
   data.
 - `internal/library`: table-driven tests for the new read-path selection function (steps 2-6 above),
-  covering: comic-pointer happy path, comic-pointer exhausted-falls-back-to-cold-start, folder-pointer
+  covering: comic-pointer happy path, comic-pointer exhausted-falls-back-to-cold-start,
+  comic-pointer-hash-no-longer-exists-falls-back (symmetric with the folder case below), folder-pointer
   happy path, folder-pointer-now-exhausted-falls-back, folder-pointer-path-no-longer-exists-falls-back, no
   direct comics at all (step 5), and nothing recorded anywhere (step 6, matches today's no-op) — no
   SQLite/Fyne involved, same style as the existing `nextUnreadComicIndex` tests.
