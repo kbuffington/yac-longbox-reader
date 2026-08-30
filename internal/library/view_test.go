@@ -540,6 +540,152 @@ func TestNextUnreadComicIndex_NoComics_ReturnsNegativeOne(t *testing.T) {
 	}
 }
 
+// TestNextUnreadComicIndexAfter_AnchorInMiddle mirrors
+// TestNextUnreadComicIndex_UnreadGapBeforeLaterReadComics but drives the
+// anchor explicitly rather than deriving it by scanning for the last
+// Read comic -- the shape resumeSelectionIndex needs when the anchor
+// comes from a persisted resume pointer instead.
+func TestNextUnreadComicIndexAfter_AnchorInMiddle(t *testing.T) {
+	path := []*Node{{Folder: yacreader.Folder{ID: 1, Name: "root"}}}
+	comics := []yacreader.Comic{
+		{Hash: "h1", Title: "Issue 1", Read: true},
+		{Hash: "h2", Title: "Issue 2", Read: true},
+		{Hash: "h3", Title: "Issue 3", Read: false},
+	}
+	items := buildItems(path, comics, false, false, false)
+
+	got := nextUnreadComicIndexAfter(items, 1) // anchor = h2
+	if got < 0 || items[got].comic.Hash != "h3" {
+		t.Errorf("nextUnreadComicIndexAfter(items, 1) = %d, want the index of h3", got)
+	}
+}
+
+// TestNextUnreadComicIndexAfter_AnchorIsLastComic_ReturnsAnchor confirms
+// the "nothing unread left" case returns the anchor itself, matching
+// nextUnreadComicIndex's own existing EverythingRead behavior.
+func TestNextUnreadComicIndexAfter_AnchorIsLastComic_ReturnsAnchor(t *testing.T) {
+	path := []*Node{{Folder: yacreader.Folder{ID: 1, Name: "root"}}}
+	comics := []yacreader.Comic{
+		{Hash: "h1", Title: "Issue 1", Read: true},
+		{Hash: "h2", Title: "Issue 2", Read: true},
+	}
+	items := buildItems(path, comics, false, false, false)
+
+	got := nextUnreadComicIndexAfter(items, 1) // anchor = h2, the last comic
+	if got != 1 {
+		t.Errorf("nextUnreadComicIndexAfter(items, 1) = %d, want 1 (anchor itself, nothing left unread)", got)
+	}
+}
+
+func TestResumeSelectionIndex_ComicPointer_SelectsNextAfterIt(t *testing.T) {
+	path := []*Node{{Folder: yacreader.Folder{ID: 1, Path: "/A", Name: "A"}}}
+	comics := []yacreader.Comic{
+		{Hash: "a1", Title: "A 1", Read: true},
+		{Hash: "a2", Title: "A 2", Read: false},
+		{Hash: "a3", Title: "A 3", Read: false},
+	}
+	items := buildItems(path, comics, false, false, false)
+
+	got := resumeSelectionIndex(items, nil, true, false, "a1")
+	if got < 0 || items[got].comic.Hash != "a2" {
+		t.Errorf("resumeSelectionIndex() = %d, want the index of a2", got)
+	}
+}
+
+func TestResumeSelectionIndex_ComicPointer_HashGone_FallsBackToColdStart(t *testing.T) {
+	path := []*Node{{Folder: yacreader.Folder{ID: 1, Path: "/A", Name: "A"}}}
+	comics := []yacreader.Comic{
+		{Hash: "a1", Title: "A 1", Read: false},
+		{Hash: "a2", Title: "A 2", Read: false},
+	}
+	items := buildItems(path, comics, false, false, false)
+
+	// "deleted-hash" no longer appears among A's comics.
+	got := resumeSelectionIndex(items, nil, true, false, "deleted-hash")
+	if got < 0 || items[got].comic.Hash != "a1" {
+		t.Errorf("resumeSelectionIndex() = %d, want the index of a1 (cold-start fallback)", got)
+	}
+}
+
+func TestResumeSelectionIndex_FolderPointer_StillUnread_SelectsFolder(t *testing.T) {
+	path := []*Node{{Folder: yacreader.Folder{ID: 1, Path: "/A", Name: "A"}, Children: []*Node{
+		{Folder: yacreader.Folder{ID: 2, Path: "/A/B", Name: "B"}},
+	}}}
+	comics := []yacreader.Comic{
+		{Hash: "a1", Title: "A 1", Read: true},
+		{Hash: "a2", Title: "A 2", Read: false},
+	}
+	items := buildItems(path, comics, false, false, false)
+	fp := map[int64]folderProgress{2: {complete: 2, total: 5}} // B: 3 issues still unread
+
+	got := resumeSelectionIndex(items, fp, true, true, "/A/B")
+	if got < 0 || items[got].folder == nil || items[got].folder.ID != 2 {
+		t.Errorf("resumeSelectionIndex() = %d, want the index of folder B", got)
+	}
+}
+
+func TestResumeSelectionIndex_FolderPointer_NowExhausted_FallsBackToOwnComic(t *testing.T) {
+	path := []*Node{{Folder: yacreader.Folder{ID: 1, Path: "/A", Name: "A"}, Children: []*Node{
+		{Folder: yacreader.Folder{ID: 2, Path: "/A/B", Name: "B"}},
+	}}}
+	comics := []yacreader.Comic{
+		{Hash: "a1", Title: "A 1", Read: true},
+		{Hash: "a2", Title: "A 2", Read: false},
+	}
+	items := buildItems(path, comics, false, false, false)
+	fp := map[int64]folderProgress{2: {complete: 5, total: 5}} // B: fully read now
+
+	got := resumeSelectionIndex(items, fp, true, true, "/A/B")
+	if got < 0 || items[got].comic == nil || items[got].comic.Hash != "a2" {
+		t.Errorf("resumeSelectionIndex() = %d, want the index of a2 (A's own next unread, B exhausted)", got)
+	}
+}
+
+func TestResumeSelectionIndex_FolderPointer_PathGone_FallsBackToOwnComic(t *testing.T) {
+	path := []*Node{{Folder: yacreader.Folder{ID: 1, Path: "/A", Name: "A"}}} // no children at all now
+	comics := []yacreader.Comic{
+		{Hash: "a1", Title: "A 1", Read: true},
+		{Hash: "a2", Title: "A 2", Read: false},
+	}
+	items := buildItems(path, comics, false, false, false)
+
+	got := resumeSelectionIndex(items, nil, true, true, "/A/B") // B no longer exists
+	if got < 0 || items[got].comic == nil || items[got].comic.Hash != "a2" {
+		t.Errorf("resumeSelectionIndex() = %d, want the index of a2 (B gone, cold-start fallback)", got)
+	}
+}
+
+// TestResumeSelectionIndex_NoDirectComics_FallsBackToFirstUnreadSubfolder
+// is the new final tier: A has no direct comics at all, only subfolders
+// -- pick the first (natural order) that still has unread content.
+func TestResumeSelectionIndex_NoDirectComics_FallsBackToFirstUnreadSubfolder(t *testing.T) {
+	path := []*Node{{Folder: yacreader.Folder{ID: 1, Path: "/A", Name: "A"}, Children: []*Node{
+		{Folder: yacreader.Folder{ID: 2, Path: "/A/B", Name: "B"}},
+		{Folder: yacreader.Folder{ID: 3, Path: "/A/C", Name: "C"}},
+	}}}
+	items := buildItems(path, nil, false, false, false)
+	fp := map[int64]folderProgress{
+		2: {complete: 5, total: 5}, // B: fully read
+		3: {complete: 1, total: 4}, // C: still has unread issues
+	}
+
+	got := resumeSelectionIndex(items, fp, false, false, "")
+	if got < 0 || items[got].folder == nil || items[got].folder.ID != 3 {
+		t.Errorf("resumeSelectionIndex() = %d, want the index of folder C (first with unread content)", got)
+	}
+}
+
+func TestResumeSelectionIndex_NothingRecordedAnywhere_MatchesColdStart(t *testing.T) {
+	path := []*Node{{Folder: yacreader.Folder{ID: 1, Path: "/A", Name: "A"}}}
+	comics := []yacreader.Comic{{Hash: "a1", Title: "A 1", Read: false}}
+	items := buildItems(path, comics, false, false, false)
+
+	got := resumeSelectionIndex(items, nil, false, false, "")
+	if got < 0 || items[got].comic.Hash != "a1" {
+		t.Errorf("resumeSelectionIndex() = %d, want the index of a1 (cold start, no resume pointer at all)", got)
+	}
+}
+
 func TestBuildItems_HideDuplicateSeriesNames_StripsPrefixInDisplayLabelOnly(t *testing.T) {
 	path := []*Node{{Folder: yacreader.Folder{ID: 1, Name: "root"}}}
 	comics := []yacreader.Comic{

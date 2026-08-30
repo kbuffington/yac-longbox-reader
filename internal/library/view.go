@@ -205,7 +205,29 @@ func nextUnreadComicIndex(items []gridItem) int {
 	if lastRead < 0 {
 		return firstComic
 	}
-	if next := lastRead + 1; next < len(items) && items[next].comic != nil {
+	return nextUnreadComicIndexAfter(items, lastRead)
+}
+
+// nextUnreadComicIndexAfter returns the position to select given anchor
+// -- items[anchor+1] if it exists and is unread, otherwise the first
+// unread comic anywhere in items, otherwise anchor itself (nothing
+// unread left). Returns -1 if items has no comics at all. Shared by
+// nextUnreadComicIndex (anchor = the last Read comic, found by scanning)
+// and resumeSelectionIndex (anchor = a specific comic named by a
+// persisted resume pointer, not necessarily the positionally-last-Read
+// one).
+func nextUnreadComicIndexAfter(items []gridItem, anchor int) int {
+	hasComic := false
+	for _, item := range items {
+		if item.comic != nil {
+			hasComic = true
+			break
+		}
+	}
+	if !hasComic {
+		return -1
+	}
+	if next := anchor + 1; next < len(items) && items[next].comic != nil {
 		return next
 	}
 	for i, item := range items {
@@ -213,7 +235,64 @@ func nextUnreadComicIndex(items []gridItem) int {
 			return i
 		}
 	}
-	return lastRead
+	return anchor
+}
+
+// resumeSelectionIndex computes "Select next unread in folder"'s target
+// for the folder items/progressByFolder describe, given that folder's
+// persisted resume pointer (resumeOK/resumeIsFolder/resumeKey -- see
+// State.FolderResumeChild). items must be built with unreadFirst=false
+// (natural order): "resume where reading left off" is about reading
+// order, not display grouping. Returns -1 if nothing in the folder --
+// directly, or in any subfolder's subtree -- is unread.
+//
+// progressByFolder is keyed by folder ID and holds every folder's
+// recursive read-completion (see computeFolderProgress/View.folderProgress
+// in folderprogress.go) -- named distinctly from the package-level
+// folderProgress type so this parameter doesn't shadow it.
+//
+// Priority order (see docs/superpowers/specs/2026-08-30-folder-aware-next-unread-design.md):
+//  1. A comic resume pointer: the next unread comic after that position,
+//     if the comic still appears in items.
+//  2. A folder resume pointer: that subfolder itself, if it still exists
+//     and progressByFolder shows it isn't fully read yet.
+//  3. Cold-start / exhausted-pointer fallback: the first unread comic
+//     among items' direct comics (nextUnreadComicIndex), ignoring
+//     subfolders.
+//  4. Only reached when items has no direct comics at all: the first
+//     direct subfolder, natural order, that still has unread content
+//     anywhere in its subtree.
+func resumeSelectionIndex(items []gridItem, progressByFolder map[int64]folderProgress, resumeOK, resumeIsFolder bool, resumeKey string) int {
+	if resumeOK {
+		if resumeIsFolder {
+			for i, item := range items {
+				if item.folder != nil && item.folder.Path == resumeKey {
+					if p := progressByFolder[item.folder.ID]; p.complete < p.total {
+						return i
+					}
+					break
+				}
+			}
+		} else {
+			for i, item := range items {
+				if item.comic != nil && item.comic.Hash == resumeKey {
+					return nextUnreadComicIndexAfter(items, i)
+				}
+			}
+		}
+	}
+
+	if idx := nextUnreadComicIndex(items); idx >= 0 {
+		return idx
+	}
+	for i, item := range items {
+		if item.folder != nil {
+			if p := progressByFolder[item.folder.ID]; p.complete < p.total {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 func comicSortKey(c yacreader.Comic) string {
