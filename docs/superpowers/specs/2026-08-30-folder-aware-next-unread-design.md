@@ -68,12 +68,32 @@ func (db *DB) FolderAncestors(folderID int64) ([]Folder, error)
 ```
 
 Implemented as a single `WITH RECURSIVE` CTE over the `folder` table (id, parentId, path), rather than N
-round trips walking `ParentID` one level at a time.
+round trips walking `ParentID` one level at a time. This library's root folder is **self-referential**
+(`parentId == id`), an existing documented convention (`internal/library/tree.go`'s `BuildTree`), not a
+dedicated "is root" column — a naive recursive step that keeps joining `folder.id = prev.parentId` would
+loop forever once it reaches the root. The recursive step must gate on the *anchor* row instead of the
+newly-joined one, so root gets included exactly once and recursion then stops:
 
-`enginestate.State` gains a `sessionFolderID int64` field, set alongside `s.session` in `OpenComic` (the
-`yacreader.Comic` passed in already carries `FolderID`). `CloseComic`, after `s.session.Close()` succeeds
-(matching the "any close of an opened comic" trigger, not grid-based `SetRead`/`ClearProgress`, which stay
-exactly as they are today), calls a new internal helper:
+```sql
+WITH RECURSIVE ancestors(id, parentId, path) AS (
+    SELECT id, parentId, path FROM folder WHERE id = ?
+    UNION ALL
+    SELECT f.id, f.parentId, f.path
+    FROM folder f JOIN ancestors a ON f.id = a.parentId
+    WHERE a.id != a.parentId
+)
+SELECT id, path FROM ancestors;
+```
+
+Calling this with `folderID` already equal to the root's own ID returns just that one row (root has no
+further ancestors) — the case the Testing section below calls out.
+
+`enginestate.State` gains two fields, both set alongside `s.session` in `OpenComic`: `sessionFolderID
+int64` (the `yacreader.Comic` passed in already carries `FolderID`) and `sessionHash string` (the same
+`Comic.Hash` — needed because `comic.Session`'s own `hash` field is unexported with no accessor, and
+`State` doesn't otherwise retain it once `OpenComic` returns). `CloseComic`, after `s.session.Close()`
+returns (matching the "any close of an opened comic" trigger, not grid-based `SetRead`/`ClearProgress`,
+which stay exactly as they are today), calls a new internal helper:
 
 ```go
 func (s *State) bumpFolderResume(folderID int64, hash string) error
@@ -83,22 +103,28 @@ which calls `FolderAncestors(folderID)` and walks the returned chain outward: th
 becomes `{kind: comic, key: hash}`; each ancestor beyond that becomes `{kind: folder, key: <path of the
 child folder just walked from>}`, all the way to the library root. A shallow walk in practice (typical
 nesting is a handful of levels) — cheap regardless of library size, and done once per comic close, not per
-page turn.
+page turn. Its error is swallowed at the `CloseComic` call site (`_ = s.bumpFolderResume(...)`), the same
+way `Session.Close` already swallows `Checkpoint`'s own error (`engine/comic/session.go`) — resume tracking
+is best-effort bookkeeping, not part of `CloseComic`'s success/failure contract.
 
 ## Read path
 
 Replaces `selectNextUnreadComic`'s body. Run when entering folder F with "Select next unread in folder" on
 (same call site as today, `refreshComicsAndGrid`, before `restoreRememberedChild`):
 
-1. **Look up F's resume pointer** via `State.FolderResumeChild(F.Path)` (wraps `Store.GetFolderResume`).
+1. **Look up F's resume pointer** via `State.FolderResumeChild(F.Path)` (wraps `Store.GetFolderResume`) —
+   a new method on both `enginestate.State` and the `Engine` interface `internal/library/view.go` already
+   defines (`FolderTree`/`ComicsInFolder`/`FolderComicCounts`/`CoverPath`/`SetRead`/`ClearProgress`/
+   `SetFolderRead`), whose `fakeEngine` test double will need the new method too.
 2. **Comic pointer** (`kind=comic`, hash `C`): locate `C` among F's *direct* comics in natural order; the
    target is the next unread comic after that position, reusing `nextUnreadComicIndex`'s existing
    position-based fallback (skip to the first unread comic anywhere in F's direct comics if the immediate
    next slot doesn't exist or is already read). Found → select, done.
-3. **Folder pointer** (`kind=folder`, path `B`): if `B` still exists among F's children and
-   `folderProgress[B].complete < folderProgress[B].total` (still has unread content anywhere in its
-   subtree — the same aggregate already computed for progress bars, see `folderprogress.go`) → select `B`
-   itself, done. Entering `B` later re-runs this same algorithm one level down, so a deeper resume (B's own
+3. **Folder pointer** (`kind=folder`, path `B`): if `B` still exists among F's children (as a `Node` with
+   its own `ID`) and `folderProgress[B.ID].complete < folderProgress[B.ID].total` (still has unread content
+   anywhere in its subtree — the same aggregate already computed for progress bars, keyed by folder ID,
+   see `folderprogress.go`) → select `B` itself, done. Entering `B` later re-runs this same algorithm one
+   level down, so a deeper resume (B's own
    memory of *its* last-touched child) is honored automatically without F needing to know about it.
 4. **Exhausted or stale target** (step 2 found nothing, or step 3's folder is gone or fully read): fall
    back to today's cold-start rule — first unread comic among F's direct comics, natural order, ignoring
