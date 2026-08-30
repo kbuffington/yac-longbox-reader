@@ -2081,6 +2081,60 @@ func TestView_TapAnyZone_WhileShown_HidesBarsWithoutPageTurn(t *testing.T) {
 	}
 }
 
+// TestView_PageAreaTapped_ContinueToNextIssueOn_RightZoneTap_SkipsToNext
+// confirms a normal right-zone tap, not just the right-arrow key, also
+// continues once the bars are already up at the book's true last page.
+func TestView_PageAreaTapped_ContinueToNextIssueOn_RightZoneTap_SkipsToNext(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 2}
+	worker := engineworker.New()
+	defer worker.Close()
+	var skipped bool
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithContinueToNextIssue(win, worker, engine, testPage(), PageDisplaySingle, false, true, true, func() { skipped = true })
+	win.SetContent(v.CanvasObject())
+	v.nextPage() // reveals bars at the last page, same as a first right-arrow press
+	if !v.topBar.Visible() {
+		t.Fatal("setup: bars not visible after reaching the last page")
+	}
+
+	v.pageAreaTapped(tapZoneRight)
+	drainOne(t, pending) // skipComic closes the comic on the worker before calling onSkipNext
+
+	if !skipped {
+		t.Error("onSkipNext was not called on a right-zone tap with bars already shown at the last page")
+	}
+}
+
+// TestView_PageAreaTapped_ContinueToNextIssueOn_MidBook_JustDismisses
+// confirms the right-zone-continues behavior only fires at the book's
+// true last page -- mid-book, a tap while shown is still a plain dismiss.
+func TestView_PageAreaTapped_ContinueToNextIssueOn_MidBook_JustDismisses(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 1}
+	worker := engineworker.New()
+	defer worker.Close()
+	var skipped bool
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithContinueToNextIssue(win, worker, engine, testPage(), PageDisplaySingle, false, true, true, func() { skipped = true })
+	win.SetContent(v.CanvasObject())
+	v.showBars()
+
+	v.pageAreaTapped(tapZoneRight)
+
+	if v.topBar.Visible() {
+		t.Error("topBar.Visible() = true after a right-zone tap while shown mid-book, want dismissed")
+	}
+	if skipped {
+		t.Error("onSkipNext was called mid-book, want only at the true last page")
+	}
+	if engine.current != 1 {
+		t.Errorf("engine.current = %d after the tap, want unchanged 1 (dismiss only, no page turn)", engine.current)
+	}
+}
+
 // TestView_KeyEscape_MenusShownAndFullscreen_Precedence covers the
 // resolved precedence: menus shown takes priority over fullscreen, which
 // takes priority over back -- one Escape resolves one concern at a time.

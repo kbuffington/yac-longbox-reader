@@ -695,12 +695,19 @@ func (v *View) syncCursorForFullScreen() {
 
 // pageAreaTapped interprets a pageArea tap according to whether the
 // menus are currently shown: any zone dismisses them if shown (no page
-// turn on that click); otherwise left/right zones turn pages and the
-// center zone shows them, mirroring typedKey's KeyReturn/KeyEnter
-// binding. pageArea itself has no notion of menu visibility -- this is
-// the one place that state-dependent decision is made (see pagearea.go).
+// turn on that click) -- except a right-zone tap when
+// canContinueToNextIssue, which continues to the next comic like the
+// right-arrow key's second press would. Otherwise left/right zones turn
+// pages and the center zone shows them, mirroring typedKey's KeyReturn/
+// KeyEnter binding. pageArea itself has no notion of menu visibility --
+// this is the one place that state-dependent decision is made (see
+// pagearea.go).
 func (v *View) pageAreaTapped(zone tapZone) {
 	if v.topBar.Visible() {
+		if zone == tapZoneRight && v.canContinueToNextIssue() {
+			v.nextPage()
+			return
+		}
 		v.hideBars()
 		return
 	}
@@ -874,28 +881,33 @@ func (v *View) setContinueToNextIssue(continueToNext bool) {
 	}
 }
 
+// canContinueToNextIssue reports whether a forward action should skip
+// straight to the next comic right now: Auto-continue is on, there's a
+// next comic (or skipComic would close this, the folder's last comic,
+// with nowhere to open next), the bars are up, and the book's true last
+// page is what's showing. Shared by showBarsOrContinueToNextIssue,
+// syncContinueIndicator, and pageAreaTapped.
+func (v *View) canContinueToNextIssue() bool {
+	return v.continueToNextIssue && v.hasNextComic && v.topBar.Visible() &&
+		v.state.CurrentPage() == v.state.PageCount()-1
+}
+
 // showBarsOrContinueToNextIssue is nextPage/nextPageAuto's shared
-// already-at-the-end handler: if the bars are already up and
-// Auto-continue is on and there's a next comic, skip to it (see
-// skipComic) -- hasNextComic matters, or skipComic would close this
-// (the folder's last) comic with nowhere to open next. Otherwise just
-// show the bars.
+// already-at-the-end handler: skip to the next comic if eligible (see
+// canContinueToNextIssue), otherwise just show the bars.
 func (v *View) showBarsOrContinueToNextIssue() {
-	if v.continueToNextIssue && v.hasNextComic && v.topBar.Visible() {
+	if v.canContinueToNextIssue() {
 		v.skipComic(v.onSkipNext)
 		return
 	}
 	v.showBars()
 }
 
-// syncContinueIndicator shows continueIndicator only at the book's true
-// last page (CurrentPage() already resolves to that once the final
-// spread is reached) with the bars up and Auto-continue on. Called from
-// showSpread and showBars, not hideBars -- see its comment.
+// syncContinueIndicator shows continueIndicator exactly when
+// canContinueToNextIssue does. Called from showSpread and showBars, not
+// hideBars -- see its comment.
 func (v *View) syncContinueIndicator() {
-	show := v.continueToNextIssue && v.hasNextComic && v.topBar.Visible() &&
-		v.state.CurrentPage() == v.state.PageCount()-1
-	if show {
+	if v.canContinueToNextIssue() {
 		v.continueIndicator.Show()
 	} else {
 		v.continueIndicator.Hide()
