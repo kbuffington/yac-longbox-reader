@@ -121,6 +121,64 @@ func TestComicsInFolderSubtree_IncludesNestedDescendants(t *testing.T) {
 	}
 }
 
+func TestFolderAncestors_LeafReturnsWholeChainToRoot(t *testing.T) {
+	db := newTestDB(t)
+	defer db.Close()
+
+	if _, err := db.sql.Exec(`INSERT INTO folder (id, parentId, name, path) VALUES (4, 2, 'Deluxe', '/Saga/Deluxe')`); err != nil {
+		t.Fatalf("seed nested folder: %v", err)
+	}
+
+	ancestors, err := db.FolderAncestors(4)
+	if err != nil {
+		t.Fatalf("FolderAncestors() error = %v", err)
+	}
+	if len(ancestors) != 3 {
+		t.Fatalf("len(ancestors) = %d, want 3 (Deluxe, Saga, root)", len(ancestors))
+	}
+	if ancestors[0].ID != 4 || ancestors[0].Path != "/Saga/Deluxe" {
+		t.Errorf("ancestors[0] = %+v, want Deluxe itself first", ancestors[0])
+	}
+	if ancestors[1].ID != 2 || ancestors[1].Path != "/Saga" {
+		t.Errorf("ancestors[1] = %+v, want Saga", ancestors[1])
+	}
+	if ancestors[2].ID != 1 || ancestors[2].Path != "/" {
+		t.Errorf("ancestors[2] = %+v, want root", ancestors[2])
+	}
+}
+
+func TestFolderAncestors_OneLevel(t *testing.T) {
+	db := newTestDB(t)
+	defer db.Close()
+
+	ancestors, err := db.FolderAncestors(2) // Saga, direct child of root
+	if err != nil {
+		t.Fatalf("FolderAncestors() error = %v", err)
+	}
+	if len(ancestors) != 2 {
+		t.Fatalf("len(ancestors) = %d, want 2 (Saga, root)", len(ancestors))
+	}
+	if ancestors[0].ID != 2 || ancestors[1].ID != 1 {
+		t.Errorf("ancestors = %+v, want [Saga, root]", ancestors)
+	}
+}
+
+// TestFolderAncestors_RootReturnsJustItself confirms the recursive CTE
+// terminates immediately for the self-referential root row (parentId ==
+// id) instead of looping forever.
+func TestFolderAncestors_RootReturnsJustItself(t *testing.T) {
+	db := newTestDB(t)
+	defer db.Close()
+
+	ancestors, err := db.FolderAncestors(1)
+	if err != nil {
+		t.Fatalf("FolderAncestors() error = %v", err)
+	}
+	if len(ancestors) != 1 || ancestors[0].ID != 1 {
+		t.Errorf("FolderAncestors(root) = %+v, want just [root]", ancestors)
+	}
+}
+
 func TestComicsInFolderSubtree_Root_ReturnsEveryComic(t *testing.T) {
 	db := newTestDB(t)
 	defer db.Close()

@@ -84,6 +84,46 @@ func (db *DB) FolderTree() ([]Folder, error) {
 	return folders, nil
 }
 
+// FolderAncestors returns folderID's own Folder plus every ancestor's,
+// walking up to the library root, in that order (folderID's own row
+// first). The root folder is self-referential (parentId == id, see
+// internal/library/tree.go's BuildTree) rather than a dedicated "is
+// root" column -- the recursive step below gates on the *anchor* row's
+// own id/parentId, not the newly-joined row's, so root is included
+// exactly once and the recursion then stops instead of looping forever.
+func (db *DB) FolderAncestors(folderID int64) ([]Folder, error) {
+	rows, err := db.sql.Query(`
+		WITH RECURSIVE ancestors(id, parentId, name, path, firstChildHash) AS (
+			SELECT id, parentId, name, path, firstChildHash FROM folder WHERE id = ?
+			UNION ALL
+			SELECT f.id, f.parentId, f.name, f.path, f.firstChildHash
+			FROM folder f JOIN ancestors a ON f.id = a.parentId
+			WHERE a.id != a.parentId
+		)
+		SELECT id, parentId, name, path, firstChildHash FROM ancestors`, folderID)
+	if err != nil {
+		return nil, wrapQueryErr("query folder ancestors", err)
+	}
+	defer rows.Close()
+
+	var folders []Folder
+	for rows.Next() {
+		var f Folder
+		var firstChildHash sql.NullString
+		if err := rows.Scan(&f.ID, &f.ParentID, &f.Name, &f.Path, &firstChildHash); err != nil {
+			return nil, wrapQueryErr("scan folder ancestor", err)
+		}
+		if firstChildHash.Valid {
+			f.FirstChildHash = firstChildHash.String
+		}
+		folders = append(folders, f)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, wrapQueryErr("query folder ancestors", err)
+	}
+	return folders, nil
+}
+
 const comicSelectColumns = `c.id, c.parentId, c.fileName, c.path, ci.hash, ci.title,
 	       ci.numPages, ci.currentPage, ci.read, ci.hasBeenOpened`
 
