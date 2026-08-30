@@ -10,9 +10,13 @@ couple issues there, come back to A — loses track of B: re-entering A re-selec
 B, even though B still has unread issues and was the most recently active branch.
 
 This design makes folder entry recursively resume wherever reading activity was *most recently* active,
-persisted across app restarts: read A-1 (selects A-2) → go to B, read B-1/B-2 → re-enter A at any point →
-B is auto-selected (still unread, most recently touched) → read A-2 → re-enter A → A-3 is now selected
-(A itself was more recently touched than B).
+persisted across app restarts: read A-1 (selects A-2) → go to B (5 issues total), read B-1/B-2 → re-enter A
+at any point → B is auto-selected (B-3 through B-5 are still unread, and B was the most recently touched
+branch) → read A-2 → re-enter A → A-3 is now selected (A itself was more recently touched than B). Whether
+"read" here means opened-and-closed or fully completed doesn't change the outcome — the resume pointer is
+bumped by closing an opened comic either way (see the write-path touch trigger below); what matters for
+whether B stays selectable is only that B still has *some* unread issue left in its subtree, which B-3
+through B-5 guarantee regardless.
 
 ## Current behavior (unchanged parts)
 
