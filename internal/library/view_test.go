@@ -24,7 +24,7 @@ type fakeEngine struct {
 	setReadCalls       []setReadCall
 	clearProgressCalls []string // hashes, in call order
 	setFolderReadCalls []setFolderReadCall
-	coverPaths         map[string]string    // hash -> cover file path; missing/empty -> broken-image placeholder
+	coverPaths         map[string]string     // hash -> cover file path; missing/empty -> broken-image placeholder
 	folderResume       map[string]fakeResume // folder path -> recorded pointer
 }
 
