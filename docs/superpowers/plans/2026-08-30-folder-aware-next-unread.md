@@ -789,30 +789,35 @@ func nextUnreadComicIndexAfter(items []gridItem, anchor int) int {
 }
 
 // resumeSelectionIndex computes "Select next unread in folder"'s target
-// for the folder items/folderProgress describe, given that folder's
+// for the folder items/progressByFolder describe, given that folder's
 // persisted resume pointer (resumeOK/resumeIsFolder/resumeKey -- see
 // State.FolderResumeChild). items must be built with unreadFirst=false
 // (natural order): "resume where reading left off" is about reading
 // order, not display grouping. Returns -1 if nothing in the folder --
 // directly, or in any subfolder's subtree -- is unread.
 //
+// progressByFolder is keyed by folder ID and holds every folder's
+// recursive read-completion (see computeFolderProgress/View.folderProgress
+// in folderprogress.go) -- named distinctly from the package-level
+// folderProgress type so this parameter doesn't shadow it.
+//
 // Priority order (see docs/superpowers/specs/2026-08-30-folder-aware-next-unread-design.md):
 //  1. A comic resume pointer: the next unread comic after that position,
 //     if the comic still appears in items.
 //  2. A folder resume pointer: that subfolder itself, if it still exists
-//     and folderProgress shows it isn't fully read yet.
+//     and progressByFolder shows it isn't fully read yet.
 //  3. Cold-start / exhausted-pointer fallback: the first unread comic
 //     among items' direct comics (nextUnreadComicIndex), ignoring
 //     subfolders.
 //  4. Only reached when items has no direct comics at all: the first
 //     direct subfolder, natural order, that still has unread content
 //     anywhere in its subtree.
-func resumeSelectionIndex(items []gridItem, folderProgress map[int64]folderProgress, resumeOK, resumeIsFolder bool, resumeKey string) int {
+func resumeSelectionIndex(items []gridItem, progressByFolder map[int64]folderProgress, resumeOK, resumeIsFolder bool, resumeKey string) int {
 	if resumeOK {
 		if resumeIsFolder {
 			for i, item := range items {
 				if item.folder != nil && item.folder.Path == resumeKey {
-					if p := folderProgress[item.folder.ID]; p.complete < p.total {
+					if p := progressByFolder[item.folder.ID]; p.complete < p.total {
 						return i
 					}
 					break
@@ -832,7 +837,7 @@ func resumeSelectionIndex(items []gridItem, folderProgress map[int64]folderProgr
 	}
 	for i, item := range items {
 		if item.folder != nil {
-			if p := folderProgress[item.folder.ID]; p.complete < p.total {
+			if p := progressByFolder[item.folder.ID]; p.complete < p.total {
 				return i
 			}
 		}
@@ -896,7 +901,13 @@ func (f *fakeEngine) FolderResumeChild(folderPath string) (isFolder bool, key st
 Then append a View-level test reproducing this design's worked example end-to-end through
 `refreshComicsAndGrid` (the enginestate-level ancestor-walk bump is already proven by Task 3's tests; this
 test proves the View's *selection* reacts correctly to whatever got recorded, by seeding `folderResume`
-directly rather than round-tripping through a real comic open/close):
+directly rather than round-tripping through a real comic open/close). This closely follows the existing
+`TestView_SelectNextUnreadInFolder_ReflectsMarkUnreadAfterLeavingAndReturning`/
+`TestView_SelectNextUnreadInFolder_SubfolderMemoryDoesNotStealSelection` tests' own established shape
+(construct at the library root, `test.NewApp()` + `test.NewTempWindow` + `win.SetContent`, two initial
+`drainOne` calls for the root load, `SetSelectNextUnreadInFolder(true)` only after that, `drainUntil` —
+not `drainOne` — around any dispatch that isn't guaranteed to be the only one in flight, since
+`refreshGrid` also drives `GridWrap`'s own cover-decode dispatches on the same channel):
 
 ```go
 // TestSelectNextUnread_ResumesIntoSubfolder_ThenBackToOwnComic reproduces
@@ -908,6 +919,7 @@ directly rather than round-tripping through a real comic open/close):
 // the more recent touch (matching what a real CloseComic(A-2) would
 // record) -- entering A again must now select A-3.
 func TestSelectNextUnread_ResumesIntoSubfolder_ThenBackToOwnComic(t *testing.T) {
+	_ = test.NewApp()
 	engine := &fakeEngine{
 		folders: []yacreader.Folder{
 			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
@@ -936,32 +948,40 @@ func TestSelectNextUnread_ResumesIntoSubfolder_ThenBackToOwnComic(t *testing.T) 
 			"/A": {isFolder: true, key: "/A/B"},
 		},
 	}
+	worker := engineworker.New()
+	defer worker.Close()
 
-	v, pending := newTestView(test.NewWindow(nil), engineworker.New(), engine, nil, func(yacreader.Comic) {}, "/A", func(string) {}, false, false, false, "")
-	v.selectNextUnread = true
-	drainOne(t, pending) // FolderTree load
-	drainOne(t, pending) // refreshComicsAndGrid for /A
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending) // 1/2: folder tree load (root has no comics of its own)
+	drainOne(t, pending) // 2/2: comics load for root, populates cachedItems
+	v.SetSelectNextUnreadInFolder(true)
+
+	v.NavigateToPath("/A")
+	drainUntil(t, pending, func() bool { return len(v.comics) == 3 })
 
 	if v.selected < 0 || v.cachedItems[v.selected].folder == nil || v.cachedItems[v.selected].folder.ID != 3 {
 		t.Fatalf("selected = %+v, want folder B selected (resume pointer says B, B still has unread issues)", v.cachedItems[v.selected])
 	}
 
 	// Simulate CloseComic(A 2) having just run: A's pointer now says "a2".
+	// Forcing v.selected back to -1 and calling refreshComicsAndGrid
+	// directly re-exercises the exact "entering folder A" code path
+	// without needing to simulate leaving and re-entering through the
+	// breadcrumb/folder-tap handlers -- this is an in-package test, and
+	// v.selected/v.path are already relied on directly elsewhere in this
+	// file (see the comment above drainUntil's other call sites).
 	engine.folderResume["/A"] = fakeResume{isFolder: false, key: "a2"}
 	v.selected = -1
 	v.refreshComicsAndGrid(true, func() {})
-	drainOne(t, pending)
+	drainUntil(t, pending, func() bool { return v.selected >= 0 })
 
-	if v.selected < 0 || v.cachedItems[v.selected].comic == nil || v.cachedItems[v.selected].comic.Hash != "a3" {
+	if v.cachedItems[v.selected].comic == nil || v.cachedItems[v.selected].comic.Hash != "a3" {
 		t.Fatalf("selected = %+v, want a3 (A itself was more recently touched than B)", v.cachedItems[v.selected])
 	}
 }
 ```
-
-Check the exact `newTestView`/`drainOne` call shape and how many `pending` sends a fresh `New(...)` call
-produces against this file's other tests before finalizing this test (e.g.
-`TestSelectNextUnreadComic_*` if one already exists, or `TestOpenFolder_*`) -- match whatever the existing
-convention is instead of guessing at the drain count blind.
 
 - [ ] **Step 2: Run to verify it fails**
 
