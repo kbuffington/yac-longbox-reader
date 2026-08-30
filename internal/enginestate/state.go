@@ -22,11 +22,9 @@ type State struct {
 	writer     *yacreader.Writer
 	progress   *progress.Store
 	session    *comic.Session
-	// sessionFolderID/sessionHash are the currently open comic's folder ID
-	// and content hash, remembered from OpenComic since comic.Session's
-	// own hash field is unexported and Session doesn't track folder IDs at
-	// all -- CloseComic needs both to bump the folder_resume ancestor
-	// chain after the session closes.
+	// sessionFolderID/sessionHash: the open comic's folder+hash, saved
+	// from OpenComic since Session doesn't expose either -- CloseComic
+	// needs them to bump the folder_resume chain.
 	sessionFolderID int64
 	sessionHash     string
 }
@@ -230,11 +228,9 @@ func (s *State) PageCount() int                            { return s.session.Pa
 func (s *State) CurrentPage() int                          { return s.session.CurrentPage() }
 func (s *State) MarkRead() error                           { return s.session.MarkRead() }
 
-// CloseComic closes the currently open comic (a no-op if none is open),
-// pushing a final checkpoint to library.ydb per Session.Close, bumping
-// the folder_resume pointer up the closed comic's ancestor chain (see
-// bumpFolderResume), and clears the session so OpenComic can be called
-// again.
+// CloseComic closes the currently open comic (no-op if none open),
+// checkpoints to library.ydb, bumps folder_resume up the ancestor chain,
+// and clears the session.
 func (s *State) CloseComic() error {
 	if s.session == nil {
 		return nil
@@ -246,12 +242,9 @@ func (s *State) CloseComic() error {
 	return err
 }
 
-// bumpFolderResume overwrites the resume pointer for folderID and every
-// ancestor folder up to the library root, marking the branch through
-// hash's comic as the most-recently-touched child at every level. Its
-// own error is deliberately swallowed by CloseComic -- resume tracking is
-// best-effort bookkeeping, the same way Session.Close already swallows
-// Checkpoint's own error.
+// bumpFolderResume marks hash's comic as the most-recently-touched child
+// at folderID and every ancestor up to root. Error swallowed by
+// CloseComic -- best-effort, like Session.Close's own Checkpoint call.
 func (s *State) bumpFolderResume(folderID int64, hash string) error {
 	chain, err := s.db.FolderAncestors(folderID)
 	if err != nil {
@@ -267,9 +260,7 @@ func (s *State) bumpFolderResume(folderID int64, hash string) error {
 	return nil
 }
 
-// FolderResumeChild returns folderPath's saved resume pointer -- the
-// child (a subfolder's path, or a comic's hash) most recently associated
-// with reading activity anywhere under it, if any has been recorded.
+// FolderResumeChild returns folderPath's saved resume pointer, if any.
 func (s *State) FolderResumeChild(folderPath string) (isFolder bool, key string, ok bool, err error) {
 	kind, key, ok, err := s.progress.GetFolderResume(s.libraryDir, folderPath)
 	if err != nil || !ok {

@@ -84,13 +84,10 @@ func (db *DB) FolderTree() ([]Folder, error) {
 	return folders, nil
 }
 
-// FolderAncestors returns folderID's own Folder plus every ancestor's,
-// walking up to the library root, in that order (folderID's own row
-// first). The root folder is self-referential (parentId == id, see
-// internal/library/tree.go's BuildTree) rather than a dedicated "is
-// root" column -- the recursive step below gates on the *anchor* row's
-// own id/parentId, not the newly-joined row's, so root is included
-// exactly once and the recursion then stops instead of looping forever.
+// FolderAncestors returns folderID's own Folder plus every ancestor up
+// to the root (folderID first). Root is self-referential (parentId ==
+// id, see tree.go's BuildTree); the recursive step gates on the anchor
+// row so root is included once and recursion terminates.
 func (db *DB) FolderAncestors(folderID int64) ([]Folder, error) {
 	rows, err := db.sql.Query(`
 		WITH RECURSIVE ancestors(id, parentId, name, path, firstChildHash) AS (

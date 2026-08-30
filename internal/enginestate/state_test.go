@@ -796,10 +796,8 @@ func TestClose_ClosesOpenSessionToo(t *testing.T) {
 	}
 }
 
-// newTestLibraryWithNestedFolder is newTestLibrary plus a "Deluxe"
-// subfolder nested under Saga (id 3, path /Saga/Deluxe, parentId 2) with
-// its own comic -- for tests that need to walk more than one ancestor
-// level.
+// newTestLibraryWithNestedFolder adds a Deluxe subfolder under Saga (id
+// 3, /Saga/Deluxe) with its own comic, for multi-level ancestor tests.
 func newTestLibraryWithNestedFolder(t *testing.T) string {
 	t.Helper()
 	dir := newTestLibrary(t)
@@ -880,8 +878,7 @@ func TestCloseComic_ResumePointerOverwrittenBySecondClose(t *testing.T) {
 	if err := s.CloseComic(); err != nil {
 		t.Fatalf("CloseComic() error = %v", err)
 	}
-	// root's pointer now says "Saga" (Saga 01 is directly inside Saga),
-	// and Saga's own pointer says "Saga 01" (a comic, not Deluxe).
+	// root -> "Saga", Saga -> "Saga 01" (a comic, not Deluxe).
 
 	deluxeComics, _ := s.ComicsInFolder(3)
 	if _, err := s.OpenComic(deluxeComics[0]); err != nil {
@@ -891,8 +888,7 @@ func TestCloseComic_ResumePointerOverwrittenBySecondClose(t *testing.T) {
 		t.Fatalf("CloseComic() error = %v", err)
 	}
 
-	// Saga's own pointer must now say "Deluxe" (the more recent touch),
-	// overwriting the comic pointer the first close recorded.
+	// Saga's pointer must now say "Deluxe", overwriting the comic pointer.
 	kind, key, ok, err := s.progress.GetFolderResume(dir, "/Saga")
 	if err != nil || !ok || kind != progress.ResumeKindFolder || key != "/Saga/Deluxe" {
 		t.Errorf("Saga's resume pointer after second close = (%v, %v, %v, %v), want (folder, /Saga/Deluxe, true, nil)", kind, key, ok, err)

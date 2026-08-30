@@ -85,9 +85,7 @@ type Engine interface {
 	SetRead(c yacreader.Comic, read bool) error
 	ClearProgress(c yacreader.Comic) error
 	SetFolderRead(folderID int64, read bool) error
-	// FolderResumeChild returns folderPath's saved "Select next unread in
-	// folder" resume pointer -- see resumeSelectionIndex and
-	// enginestate.State.FolderResumeChild.
+	// FolderResumeChild: see resumeSelectionIndex.
 	FolderResumeChild(folderPath string) (isFolder bool, key string, ok bool, err error)
 }
 
@@ -212,14 +210,10 @@ func nextUnreadComicIndex(items []gridItem) int {
 	return nextUnreadComicIndexAfter(items, lastRead)
 }
 
-// nextUnreadComicIndexAfter returns the position to select given anchor
-// -- items[anchor+1] if it exists and is unread, otherwise the first
-// unread comic anywhere in items, otherwise anchor itself (nothing
-// unread left). Returns -1 if items has no comics at all. Shared by
-// nextUnreadComicIndex (anchor = the last Read comic, found by scanning)
-// and resumeSelectionIndex (anchor = a specific comic named by a
-// persisted resume pointer, not necessarily the positionally-last-Read
-// one).
+// nextUnreadComicIndexAfter returns items[anchor+1] if unread, else the
+// first unread comic anywhere, else anchor itself. -1 if no comics at
+// all. Shared by nextUnreadComicIndex (anchor = last Read, via scan) and
+// resumeSelectionIndex (anchor = a resume-pointer comic).
 func nextUnreadComicIndexAfter(items []gridItem, anchor int) int {
 	hasComic := false
 	for _, item := range items {
@@ -242,30 +236,17 @@ func nextUnreadComicIndexAfter(items []gridItem, anchor int) int {
 	return anchor
 }
 
-// resumeSelectionIndex computes "Select next unread in folder"'s target
-// for the folder items/progressByFolder describe, given that folder's
-// persisted resume pointer (resumeOK/resumeIsFolder/resumeKey -- see
-// State.FolderResumeChild). items must be built with unreadFirst=false
-// (natural order): "resume where reading left off" is about reading
-// order, not display grouping. Returns -1 if nothing in the folder --
-// directly, or in any subfolder's subtree -- is unread.
+// resumeSelectionIndex computes "Select next unread in folder"'s target,
+// given the folder's persisted resume pointer (resumeOK/resumeIsFolder/
+// resumeKey -- see State.FolderResumeChild). items must be natural order
+// (unreadFirst=false). progressByFolder is keyed by folder ID (renamed
+// from the package's folderProgress type to avoid shadowing it). -1 if
+// nothing unread anywhere in the folder's subtree.
 //
-// progressByFolder is keyed by folder ID and holds every folder's
-// recursive read-completion (see computeFolderProgress/View.folderProgress
-// in folderprogress.go) -- named distinctly from the package-level
-// folderProgress type so this parameter doesn't shadow it.
-//
-// Priority order (see docs/superpowers/specs/2026-08-30-folder-aware-next-unread-design.md):
-//  1. A comic resume pointer: the next unread comic after that position,
-//     if the comic still appears in items.
-//  2. A folder resume pointer: that subfolder itself, if it still exists
-//     and progressByFolder shows it isn't fully read yet.
-//  3. Cold-start / exhausted-pointer fallback: the first unread comic
-//     among items' direct comics (nextUnreadComicIndex), ignoring
-//     subfolders.
-//  4. Only reached when items has no direct comics at all: the first
-//     direct subfolder, natural order, that still has unread content
-//     anywhere in its subtree.
+// Priority: (1) a comic pointer -> next unread after it; (2) a folder
+// pointer -> that subfolder, if still unread; (3) fallback -> first
+// unread direct comic; (4) no direct comics at all -> first subfolder
+// still unread. See docs/superpowers/specs/2026-08-30-folder-aware-next-unread-design.md.
 func resumeSelectionIndex(items []gridItem, progressByFolder map[int64]folderProgress, resumeOK, resumeIsFolder bool, resumeKey string) int {
 	if resumeOK {
 		if resumeIsFolder {
@@ -1134,13 +1115,8 @@ func (v *View) refreshComicsAndGrid(enteringFolder bool, then func()) {
 		if err != nil {
 			return nil, err
 		}
-		// FolderResumeChild returns (isFolder, key, ok, err) -- note the
-		// order: isFolder and ok are both bool, so a wrong destructuring
-		// order here would still compile as far as the call itself goes,
-		// but fail below when comicsAndCounts{..., resumeIsFolder,
-		// resumeKey} tries to use a string where a bool is expected (or
-		// vice versa). Bind resumeIsFolder/resumeKey/resumeOK in that
-		// exact order to match.
+		// order is (isFolder, key, ok, err) -- isFolder/ok are both bool,
+		// so a swapped order compiles but binds the wrong value.
 		resumeIsFolder, resumeKey, resumeOK, err := v.state.FolderResumeChild(current.Path)
 		if err != nil {
 			return nil, err
@@ -1175,11 +1151,8 @@ func (v *View) refreshComicsAndGrid(enteringFolder bool, then func()) {
 	})
 }
 
-// selectNextUnreadComic selects "Select next unread in folder"'s target
-// -- see resumeSelectionIndex -- computed in natural order regardless of
-// whether unreadFirst is on -- "next issue after the last one read" is
-// about reading order, not display grouping -- then located by identity
-// in whatever order v.cachedItems is actually showing.
+// selectNextUnreadComic selects resumeSelectionIndex's target, computed
+// in natural order, then located by identity in v.cachedItems' order.
 func (v *View) selectNextUnreadComic(resumeOK, resumeIsFolder bool, resumeKey string) {
 	natural := buildItems(v.path, v.comics, false, v.hideDuplicateSeriesNames, v.hideFileExtensions)
 	idx := resumeSelectionIndex(natural, v.folderProgress, resumeOK, resumeIsFolder, resumeKey)

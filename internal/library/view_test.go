@@ -553,11 +553,8 @@ func TestNextUnreadComicIndex_NoComics_ReturnsNegativeOne(t *testing.T) {
 	}
 }
 
-// TestNextUnreadComicIndexAfter_AnchorInMiddle mirrors
-// TestNextUnreadComicIndex_UnreadGapBeforeLaterReadComics but drives the
-// anchor explicitly rather than deriving it by scanning for the last
-// Read comic -- the shape resumeSelectionIndex needs when the anchor
-// comes from a persisted resume pointer instead.
+// TestNextUnreadComicIndexAfter_AnchorInMiddle drives the anchor
+// explicitly instead of scanning for the last Read comic.
 func TestNextUnreadComicIndexAfter_AnchorInMiddle(t *testing.T) {
 	path := []*Node{{Folder: yacreader.Folder{ID: 1, Name: "root"}}}
 	comics := []yacreader.Comic{
@@ -573,9 +570,8 @@ func TestNextUnreadComicIndexAfter_AnchorInMiddle(t *testing.T) {
 	}
 }
 
-// TestNextUnreadComicIndexAfter_AnchorIsLastComic_ReturnsAnchor confirms
-// the "nothing unread left" case returns the anchor itself, matching
-// nextUnreadComicIndex's own existing EverythingRead behavior.
+// TestNextUnreadComicIndexAfter_AnchorIsLastComic_ReturnsAnchor: nothing
+// unread left -> returns the anchor itself.
 func TestNextUnreadComicIndexAfter_AnchorIsLastComic_ReturnsAnchor(t *testing.T) {
 	path := []*Node{{Folder: yacreader.Folder{ID: 1, Name: "root"}}}
 	comics := []yacreader.Comic{
@@ -668,9 +664,8 @@ func TestResumeSelectionIndex_FolderPointer_PathGone_FallsBackToOwnComic(t *test
 	}
 }
 
-// TestResumeSelectionIndex_NoDirectComics_FallsBackToFirstUnreadSubfolder
-// is the new final tier: A has no direct comics at all, only subfolders
-// -- pick the first (natural order) that still has unread content.
+// TestResumeSelectionIndex_NoDirectComics_FallsBackToFirstUnreadSubfolder:
+// A has only subfolders -- pick the first still-unread one.
 func TestResumeSelectionIndex_NoDirectComics_FallsBackToFirstUnreadSubfolder(t *testing.T) {
 	path := []*Node{{Folder: yacreader.Folder{ID: 1, Path: "/A", Name: "A"}, Children: []*Node{
 		{Folder: yacreader.Folder{ID: 2, Path: "/A/B", Name: "B"}},
@@ -2933,14 +2928,9 @@ func TestView_SelectNextUnreadInFolder_SubfolderMemoryDoesNotStealSelection(t *t
 	}
 }
 
-// TestSelectNextUnread_ResumesIntoSubfolder_ThenBackToOwnComic reproduces
-// this feature's motivating scenario end-to-end at the View layer: A has
-// issues 1-3 and a subfolder B (5 issues); A-1 is already read (so cold-
-// start alone would pick A-2); a recorded resume pointer says "B" was the
-// most recently touched child, and B still has unread issues -- entering
-// A must select B, not A-2. Then the pointer is updated to say "A-2" was
-// the more recent touch (matching what a real CloseComic(A-2) would
-// record) -- entering A again must now select A-3.
+// TestSelectNextUnread_ResumesIntoSubfolder_ThenBackToOwnComic: A (3
+// issues, A-1 read) has subfolder B (5 issues); resume pointer says B ->
+// entering A selects B. Pointer then says A-2 -> entering A selects A-3.
 func TestSelectNextUnread_ResumesIntoSubfolder_ThenBackToOwnComic(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{
@@ -2988,13 +2978,8 @@ func TestSelectNextUnread_ResumesIntoSubfolder_ThenBackToOwnComic(t *testing.T) 
 		t.Fatalf("selected = %+v, want folder B selected (resume pointer says B, B still has unread issues)", v.cachedItems[v.selected])
 	}
 
-	// Simulate CloseComic(A 2) having just run: A's pointer now says "a2".
-	// Forcing v.selected back to -1 and calling refreshComicsAndGrid
-	// directly re-exercises the exact "entering folder A" code path
-	// without needing to simulate leaving and re-entering through the
-	// breadcrumb/folder-tap handlers -- this is an in-package test, and
-	// v.selected/v.path are already relied on directly elsewhere in this
-	// file (see the comment above drainUntil's other call sites).
+	// Simulate CloseComic(A 2): A's pointer now says "a2". Force
+	// v.selected back to -1 to re-exercise entering-folder directly.
 	engine.folderResume["/A"] = fakeResume{isFolder: false, key: "a2"}
 	v.selected = -1
 	v.refreshComicsAndGrid(true, func() {})

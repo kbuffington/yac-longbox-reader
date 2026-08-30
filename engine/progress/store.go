@@ -127,9 +127,8 @@ func (s *Store) Get(hash string) (rec Record, ok bool, err error) {
 	return rec, true, nil
 }
 
-// ResumeKind distinguishes what a folder_resume row's child_key
-// identifies -- a specific comic (by hash) or a specific subfolder (by
-// path). See docs/superpowers/specs/2026-08-30-folder-aware-next-unread-design.md.
+// ResumeKind is what a folder_resume row's child_key identifies: a comic
+// hash or a subfolder path.
 type ResumeKind string
 
 const (
@@ -137,10 +136,8 @@ const (
 	ResumeKindFolder ResumeKind = "folder"
 )
 
-// SetFolderResume overwrites (libraryDir, folderPath)'s resume pointer to
-// point at the given child. Always overwrites unconditionally: the
-// stored row is, by construction, always the single most-recently-
-// touched child, so no timestamp comparison is ever needed at read time.
+// SetFolderResume overwrites the resume pointer, unconditionally --
+// always the last-touched child, so no timestamp compare is needed.
 func (s *Store) SetFolderResume(libraryDir, folderPath string, kind ResumeKind, key string) error {
 	_, err := s.sql.Exec(`
 		INSERT INTO folder_resume (library_dir, folder_path, child_kind, child_key)

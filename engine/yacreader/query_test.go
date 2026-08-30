@@ -163,9 +163,8 @@ func TestFolderAncestors_OneLevel(t *testing.T) {
 	}
 }
 
-// TestFolderAncestors_RootReturnsJustItself confirms the recursive CTE
-// terminates immediately for the self-referential root row (parentId ==
-// id) instead of looping forever.
+// TestFolderAncestors_RootReturnsJustItself confirms the CTE terminates
+// on the self-referential root row instead of looping forever.
 func TestFolderAncestors_RootReturnsJustItself(t *testing.T) {
 	db := newTestDB(t)
 	defer db.Close()
