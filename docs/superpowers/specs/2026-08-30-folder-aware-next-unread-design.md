@@ -1,0 +1,142 @@
+# Folder-Aware "Select Next Unread" — Design
+
+## Goal
+
+"Select next unread in folder" (todo item, `docs/superpowers/plans/2026-08-02-comic-engine.md` era) currently
+only considers a folder's *direct comics*: entering a folder selects the comic right after the last one
+read, ignoring subfolders entirely (`nextUnreadComicIndex`, `internal/library/view.go`). This means reading
+interleaved across nested folders — read a couple issues in folder A, detour into a subfolder B and read a
+couple issues there, come back to A — loses track of B: re-entering A re-selects A's own next comic, never
+B, even though B still has unread issues and was the most recently active branch.
+
+This design makes folder entry recursively resume wherever reading activity was *most recently* active,
+persisted across app restarts: read A-1 (selects A-2) → go to B, read B-1/B-2 → re-enter A at any point →
+B is auto-selected (still unread, most recently touched) → read A-2 → re-enter A → A-3 is now selected
+(A itself was more recently touched than B).
+
+## Current behavior (unchanged parts)
+
+`nextUnreadComicIndex` (direct comics only, position-based: next comic after the last `Read` one, with a
+fallback to the first unread comic anywhere in the list if that position is invalid) stays exactly as-is
+and continues to be used as one of the fallback tiers below. `folderChildMemory`/`restoreRememberedChild`
+(in-memory, per-session, "last folder manually descended into") is also unchanged — it remains the final
+fallback when nothing below produces a selection, exactly as it does today.
+
+## Data model
+
+A new table in `engine/progress`'s existing SQLite store (the app's own fast local write buffer — this is
+thematically the same kind of reading-progress bookkeeping already living there):
+
+```sql
+CREATE TABLE IF NOT EXISTS folder_resume (
+    library_dir TEXT NOT NULL,
+    folder_path TEXT NOT NULL,
+    child_kind  TEXT NOT NULL,   -- 'comic' or 'folder'
+    child_key   TEXT NOT NULL,   -- comic hash, or child folder's path
+    PRIMARY KEY (library_dir, folder_path)
+);
+```
+
+Folders are keyed by `(library_dir, folder_path)`, not by YACReaderLibrary's internal folder ID.
+`docs/superpowers/plans/2026-08-04-remember-last-folder.md` and the existing bookmarks feature
+(`BookmarkEntry{LibraryDir, Path}`) both already treat folder *path* as the only durable cross-rescan
+folder identity in this codebase — the same reason `engine/progress` itself keys comics by content hash,
+not YACReader's internal comic ID. `library_dir` disambiguates identically-pathed folders across different
+libraries, since `progress.db` is a single store shared by every configured library (see
+`cmd/longbox-reader/main.go`'s `progressPath`), not one file per library.
+
+No timestamp column: a folder's row is always overwritten on every touch, so the stored row already *is*
+the most-recently-touched child — nothing ever needs to compare timestamps against it.
+
+`Store` gains:
+
+```go
+func (s *Store) SetFolderResume(libraryDir, folderPath string, kind ResumeKind, key string) error
+func (s *Store) GetFolderResume(libraryDir, folderPath string) (kind ResumeKind, key string, ok bool, err error)
+```
+
+`ResumeKind` is a small string-backed enum (`ResumeComic`, `ResumeFolder`).
+
+## Write path
+
+`engine/yacreader` gains one query:
+
+```go
+// FolderAncestors returns folderID's own (id, path) plus every ancestor's,
+// walking up to the library root, in that order (leaf first).
+func (db *DB) FolderAncestors(folderID int64) ([]Folder, error)
+```
+
+Implemented as a single `WITH RECURSIVE` CTE over the `folder` table (id, parentId, path), rather than N
+round trips walking `ParentID` one level at a time.
+
+`enginestate.State` gains a `sessionFolderID int64` field, set alongside `s.session` in `OpenComic` (the
+`yacreader.Comic` passed in already carries `FolderID`). `CloseComic`, after `s.session.Close()` succeeds
+(matching the "any close of an opened comic" trigger, not grid-based `SetRead`/`ClearProgress`, which stay
+exactly as they are today), calls a new internal helper:
+
+```go
+func (s *State) bumpFolderResume(folderID int64, hash string) error
+```
+
+which calls `FolderAncestors(folderID)` and walks the returned chain outward: the comic's own folder's row
+becomes `{kind: comic, key: hash}`; each ancestor beyond that becomes `{kind: folder, key: <path of the
+child folder just walked from>}`, all the way to the library root. A shallow walk in practice (typical
+nesting is a handful of levels) — cheap regardless of library size, and done once per comic close, not per
+page turn.
+
+## Read path
+
+Replaces `selectNextUnreadComic`'s body. Run when entering folder F with "Select next unread in folder" on
+(same call site as today, `refreshComicsAndGrid`, before `restoreRememberedChild`):
+
+1. **Look up F's resume pointer** via `State.FolderResumeChild(F.Path)` (wraps `Store.GetFolderResume`).
+2. **Comic pointer** (`kind=comic`, hash `C`): locate `C` among F's *direct* comics in natural order; the
+   target is the next unread comic after that position, reusing `nextUnreadComicIndex`'s existing
+   position-based fallback (skip to the first unread comic anywhere in F's direct comics if the immediate
+   next slot doesn't exist or is already read). Found → select, done.
+3. **Folder pointer** (`kind=folder`, path `B`): if `B` still exists among F's children and
+   `folderProgress[B].complete < folderProgress[B].total` (still has unread content anywhere in its
+   subtree — the same aggregate already computed for progress bars, see `folderprogress.go`) → select `B`
+   itself, done. Entering `B` later re-runs this same algorithm one level down, so a deeper resume (B's own
+   memory of *its* last-touched child) is honored automatically without F needing to know about it.
+4. **Exhausted or stale target** (step 2 found nothing, or step 3's folder is gone or fully read): fall
+   back to today's cold-start rule — first unread comic among F's direct comics, natural order, ignoring
+   subfolders (`nextUnreadComicIndex` with no anchor, its existing zero-`Read`-comics behavior).
+5. **Still nothing** (e.g. F has no direct comics at all, only subfolders): new final fallback — the first
+   direct subfolder, natural order, with `folderProgress.complete < total`. Select it, done.
+6. **Nothing found anywhere**: no selection, exactly as today — `restoreRememberedChild` still runs as the
+   last resort, unchanged.
+
+This stays pure logic over already-loaded data (`v.cachedItems`, `v.comics`, the in-memory folder tree, and
+`folderProgress`) plus one `State.FolderResumeChild` lookup — no new SQLite access from the View beyond
+that single call per folder-entry.
+
+## Non-goals
+
+- Grid-based "Mark as read"/"Mark as unread"/"Mark folder as read" context-menu actions do not update the
+  resume pointer — only closing an opened comic does (per the touch-trigger decision above).
+- No change to the cold-start case when nothing has ever been touched in F at all and F *does* have direct
+  comics — that still ignores subfolders entirely (step 4/existing `nextUnreadComicIndex` zero-history
+  behavior), matching the existing "enter A fresh, get A-1" behavior.
+- No UI-visible indication of *why* a given item was auto-selected (no "resuming here" badge or similar).
+- No pruning of `folder_resume` rows for deleted/renamed folders — a stale row is simply never matched at
+  read time (the path lookup fails) and falls through the tiers above, same graceful-degradation spirit as
+  `remember-last-folder`'s own fallback-to-root behavior.
+
+## Testing
+
+- `engine/progress`: `SetFolderResume`/`GetFolderResume` round-trip, overwrite-on-second-call, `ok=false`
+  for an unset `(library_dir, folder_path)`, and no cross-`library_dir` collision for the same path.
+- `engine/yacreader`: `FolderAncestors` against a real nested-folder fixture (leaf, one level, several
+  levels, and the library root itself returning just itself).
+- `enginestate`: open a comic several levels deep, close it, assert every ancestor's `folder_resume` row
+  landed correctly; a second close elsewhere overwrites a shared ancestor's row instead of leaving stale
+  data.
+- `internal/library`: table-driven tests for the new read-path selection function (steps 2-6 above),
+  covering: comic-pointer happy path, comic-pointer exhausted-falls-back-to-cold-start, folder-pointer
+  happy path, folder-pointer-now-exhausted-falls-back, folder-pointer-path-no-longer-exists-falls-back, no
+  direct comics at all (step 5), and nothing recorded anywhere (step 6, matches today's no-op) — no
+  SQLite/Fyne involved, same style as the existing `nextUnreadComicIndex` tests.
+- One end-to-end-ish test reproducing the exact scenario from this design's Goal section: A-1 read → A-2
+  selected; open+close B-1, B-2; re-enter A → B selected; open+close A-2; re-enter A → A-3 selected.
