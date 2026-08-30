@@ -470,3 +470,58 @@ func TestMigrateAddPendingColumn_Idempotent(t *testing.T) {
 	}
 	defer s2.Close()
 }
+
+func TestFolderResume_RoundTrip(t *testing.T) {
+	s := newTestStore(t)
+
+	if _, _, ok, err := s.GetFolderResume("lib1", "/A"); err != nil || ok {
+		t.Fatalf("GetFolderResume() on unset row = ok=%v, err=%v, want ok=false, err=nil", ok, err)
+	}
+
+	if err := s.SetFolderResume("lib1", "/A", ResumeKindComic, "hash-a2"); err != nil {
+		t.Fatalf("SetFolderResume() error = %v", err)
+	}
+	kind, key, ok, err := s.GetFolderResume("lib1", "/A")
+	if err != nil || !ok {
+		t.Fatalf("GetFolderResume() = %v, %v, %v, %v", kind, key, ok, err)
+	}
+	if kind != ResumeKindComic || key != "hash-a2" {
+		t.Errorf("GetFolderResume() = (%q, %q), want (comic, hash-a2)", kind, key)
+	}
+}
+
+func TestFolderResume_OverwritesOnSecondCall(t *testing.T) {
+	s := newTestStore(t)
+
+	if err := s.SetFolderResume("lib1", "/A", ResumeKindComic, "hash-a2"); err != nil {
+		t.Fatalf("first SetFolderResume() error = %v", err)
+	}
+	if err := s.SetFolderResume("lib1", "/A", ResumeKindFolder, "/A/B"); err != nil {
+		t.Fatalf("second SetFolderResume() error = %v", err)
+	}
+
+	kind, key, ok, err := s.GetFolderResume("lib1", "/A")
+	if err != nil || !ok {
+		t.Fatalf("GetFolderResume() = %v, %v, %v, %v", kind, key, ok, err)
+	}
+	if kind != ResumeKindFolder || key != "/A/B" {
+		t.Errorf("GetFolderResume() after overwrite = (%q, %q), want (folder, /A/B) -- only the latest touch should be remembered", kind, key)
+	}
+}
+
+func TestFolderResume_NoCrossLibraryCollision(t *testing.T) {
+	s := newTestStore(t)
+
+	if err := s.SetFolderResume("lib1", "/A", ResumeKindComic, "hash-lib1-a2"); err != nil {
+		t.Fatalf("SetFolderResume(lib1) error = %v", err)
+	}
+	if err := s.SetFolderResume("lib2", "/A", ResumeKindComic, "hash-lib2-a2"); err != nil {
+		t.Fatalf("SetFolderResume(lib2) error = %v", err)
+	}
+
+	_, key1, _, _ := s.GetFolderResume("lib1", "/A")
+	_, key2, _, _ := s.GetFolderResume("lib2", "/A")
+	if key1 != "hash-lib1-a2" || key2 != "hash-lib2-a2" {
+		t.Errorf("cross-library collision: lib1 key=%q, lib2 key=%q -- two different libraries with the same folder path must not share a row", key1, key2)
+	}
+}

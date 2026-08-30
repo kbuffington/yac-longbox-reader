@@ -23,6 +23,15 @@ CREATE TABLE IF NOT EXISTS progress (
 	last_opened  INTEGER
 );`
 
+const folderResumeSchemaSQL = `
+CREATE TABLE IF NOT EXISTS folder_resume (
+	library_dir TEXT NOT NULL,
+	folder_path TEXT NOT NULL,
+	child_kind  TEXT NOT NULL,
+	child_key   TEXT NOT NULL,
+	PRIMARY KEY (library_dir, folder_path)
+);`
+
 // Open opens (creating if needed) the progress store at path, in WAL
 // mode so a hard crash mid-write can't corrupt it.
 func Open(path string) (*Store, error) {
@@ -46,6 +55,10 @@ func Open(path string) (*Store, error) {
 	if _, err := sqlDB.Exec(schemaSQL); err != nil {
 		sqlDB.Close()
 		return nil, fmt.Errorf("create schema: %w", err)
+	}
+	if _, err := sqlDB.Exec(folderResumeSchemaSQL); err != nil {
+		sqlDB.Close()
+		return nil, fmt.Errorf("create folder_resume schema: %w", err)
 	}
 	if err := migrateAddPendingColumn(sqlDB); err != nil {
 		sqlDB.Close()
@@ -112,6 +125,47 @@ func (s *Store) Get(hash string) (rec Record, ok bool, err error) {
 	}
 	rec.LastOpened = lastOpened.Int64
 	return rec, true, nil
+}
+
+// ResumeKind distinguishes what a folder_resume row's child_key
+// identifies -- a specific comic (by hash) or a specific subfolder (by
+// path). See docs/superpowers/specs/2026-08-30-folder-aware-next-unread-design.md.
+type ResumeKind string
+
+const (
+	ResumeKindComic  ResumeKind = "comic"
+	ResumeKindFolder ResumeKind = "folder"
+)
+
+// SetFolderResume overwrites (libraryDir, folderPath)'s resume pointer to
+// point at the given child. Always overwrites unconditionally: the
+// stored row is, by construction, always the single most-recently-
+// touched child, so no timestamp comparison is ever needed at read time.
+func (s *Store) SetFolderResume(libraryDir, folderPath string, kind ResumeKind, key string) error {
+	_, err := s.sql.Exec(`
+		INSERT INTO folder_resume (library_dir, folder_path, child_kind, child_key)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(library_dir, folder_path) DO UPDATE SET child_kind = excluded.child_kind, child_key = excluded.child_key`,
+		libraryDir, folderPath, string(kind), key)
+	if err != nil {
+		return fmt.Errorf("set folder resume for %q %q: %w", libraryDir, folderPath, err)
+	}
+	return nil
+}
+
+// GetFolderResume returns (libraryDir, folderPath)'s saved resume
+// pointer, or ok=false if none has been recorded yet.
+func (s *Store) GetFolderResume(libraryDir, folderPath string) (kind ResumeKind, key string, ok bool, err error) {
+	var rawKind string
+	row := s.sql.QueryRow(`SELECT child_kind, child_key FROM folder_resume WHERE library_dir = ? AND folder_path = ?`, libraryDir, folderPath)
+	err = row.Scan(&rawKind, &key)
+	if err == sql.ErrNoRows {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, fmt.Errorf("get folder resume for %q %q: %w", libraryDir, folderPath, err)
+	}
+	return ResumeKind(rawKind), key, true, nil
 }
 
 // ImportIfMissing seeds a record from YACReaderLibrary's existing state,
