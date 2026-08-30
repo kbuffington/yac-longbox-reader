@@ -22,6 +22,13 @@ type State struct {
 	writer     *yacreader.Writer
 	progress   *progress.Store
 	session    *comic.Session
+	// sessionFolderID/sessionHash are the currently open comic's folder ID
+	// and content hash, remembered from OpenComic since comic.Session's
+	// own hash field is unexported and Session doesn't track folder IDs at
+	// all -- CloseComic needs both to bump the folder_resume ancestor
+	// chain after the session closes.
+	sessionFolderID int64
+	sessionHash     string
 }
 
 // Open opens library.ydb (both a read connection and a write connection)
@@ -201,6 +208,8 @@ func (s *State) OpenComic(c yacreader.Comic) (image.Image, error) {
 		return nil, err
 	}
 	s.session = sess
+	s.sessionFolderID = c.FolderID
+	s.sessionHash = c.Hash
 	return img, nil
 }
 
@@ -222,13 +231,49 @@ func (s *State) CurrentPage() int                          { return s.session.Cu
 func (s *State) MarkRead() error                           { return s.session.MarkRead() }
 
 // CloseComic closes the currently open comic (a no-op if none is open),
-// pushing a final checkpoint to library.ydb per Session.Close, and clears
-// the session so OpenComic can be called again.
+// pushing a final checkpoint to library.ydb per Session.Close, bumping
+// the folder_resume pointer up the closed comic's ancestor chain (see
+// bumpFolderResume), and clears the session so OpenComic can be called
+// again.
 func (s *State) CloseComic() error {
 	if s.session == nil {
 		return nil
 	}
 	err := s.session.Close()
+	folderID, hash := s.sessionFolderID, s.sessionHash
 	s.session = nil
+	_ = s.bumpFolderResume(folderID, hash)
 	return err
+}
+
+// bumpFolderResume overwrites the resume pointer for folderID and every
+// ancestor folder up to the library root, marking the branch through
+// hash's comic as the most-recently-touched child at every level. Its
+// own error is deliberately swallowed by CloseComic -- resume tracking is
+// best-effort bookkeeping, the same way Session.Close already swallows
+// Checkpoint's own error.
+func (s *State) bumpFolderResume(folderID int64, hash string) error {
+	chain, err := s.db.FolderAncestors(folderID)
+	if err != nil {
+		return err
+	}
+	kind, key := progress.ResumeKindComic, hash
+	for _, f := range chain {
+		if err := s.progress.SetFolderResume(s.libraryDir, f.Path, kind, key); err != nil {
+			return err
+		}
+		kind, key = progress.ResumeKindFolder, f.Path
+	}
+	return nil
+}
+
+// FolderResumeChild returns folderPath's saved resume pointer -- the
+// child (a subfolder's path, or a comic's hash) most recently associated
+// with reading activity anywhere under it, if any has been recorded.
+func (s *State) FolderResumeChild(folderPath string) (isFolder bool, key string, ok bool, err error) {
+	kind, key, ok, err := s.progress.GetFolderResume(s.libraryDir, folderPath)
+	if err != nil || !ok {
+		return false, "", ok, err
+	}
+	return kind == progress.ResumeKindFolder, key, true, nil
 }

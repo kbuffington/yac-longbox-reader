@@ -10,6 +10,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"longbox-reader/engine/progress"
 	"longbox-reader/engine/yacreader"
 )
 
@@ -792,5 +793,134 @@ func TestClose_ClosesOpenSessionToo(t *testing.T) {
 	}
 	if updated[0].CurrentPage != 1 {
 		t.Errorf("comic currentPage in library.ydb = %d, want 1 (Close() should checkpoint an open comic too)", updated[0].CurrentPage)
+	}
+}
+
+// newTestLibraryWithNestedFolder is newTestLibrary plus a "Deluxe"
+// subfolder nested under Saga (id 3, path /Saga/Deluxe, parentId 2) with
+// its own comic -- for tests that need to walk more than one ancestor
+// level.
+func newTestLibraryWithNestedFolder(t *testing.T) string {
+	t.Helper()
+	dir := newTestLibrary(t)
+	dbPath := filepath.Join(dir, "library.ydb")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open() error = %v", err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`
+		INSERT INTO folder (id, parentId, name, path) VALUES (3, 2, 'Deluxe', '/Saga/Deluxe');
+		INSERT INTO comic_info (id, title, numPages, hash, currentPage, read) VALUES (2, 'Saga Deluxe 01', 30, 'saga-deluxe-01-hash', 1, 0);
+		INSERT INTO comic (id, parentId, comicInfoId, fileName, path) VALUES (2, 3, 2, 'Saga Deluxe 01.cbz', '/Saga/Deluxe/Saga Deluxe 01.cbz');
+	`); err != nil {
+		t.Fatalf("seed nested folder: %v", err)
+	}
+
+	deluxeDir := filepath.Join(filepath.Dir(dir), "Saga", "Deluxe")
+	if err := os.MkdirAll(deluxeDir, 0o755); err != nil {
+		t.Fatalf("create Deluxe dir: %v", err)
+	}
+	data, err := os.ReadFile("../../engine/archive/testdata/sample.cbz")
+	if err != nil {
+		t.Fatalf("read sample.cbz fixture: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(deluxeDir, "Saga Deluxe 01.cbz"), data, 0o644); err != nil {
+		t.Fatalf("write sample.cbz fixture: %v", err)
+	}
+	return dir
+}
+
+func TestCloseComic_BumpsFolderResumeUpTheAncestorChain(t *testing.T) {
+	dir := newTestLibraryWithNestedFolder(t)
+	progressPath := filepath.Join(t.TempDir(), "progress.db")
+	s, err := Open(dir, progressPath)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	comics, err := s.ComicsInFolder(3) // Deluxe
+	if err != nil || len(comics) != 1 {
+		t.Fatalf("ComicsInFolder(Deluxe) = %+v, %v", comics, err)
+	}
+	if _, err := s.OpenComic(comics[0]); err != nil {
+		t.Fatalf("OpenComic() error = %v", err)
+	}
+	if err := s.CloseComic(); err != nil {
+		t.Fatalf("CloseComic() error = %v", err)
+	}
+
+	kind, key, ok, err := s.progress.GetFolderResume(dir, "/Saga/Deluxe")
+	if err != nil || !ok || kind != progress.ResumeKindComic || key != "saga-deluxe-01-hash" {
+		t.Errorf("Deluxe's own resume pointer = (%v, %v, %v, %v), want (comic, saga-deluxe-01-hash, true, nil)", kind, key, ok, err)
+	}
+	kind, key, ok, err = s.progress.GetFolderResume(dir, "/Saga")
+	if err != nil || !ok || kind != progress.ResumeKindFolder || key != "/Saga/Deluxe" {
+		t.Errorf("Saga's resume pointer = (%v, %v, %v, %v), want (folder, /Saga/Deluxe, true, nil)", kind, key, ok, err)
+	}
+	kind, key, ok, err = s.progress.GetFolderResume(dir, "/")
+	if err != nil || !ok || kind != progress.ResumeKindFolder || key != "/Saga" {
+		t.Errorf("root's resume pointer = (%v, %v, %v, %v), want (folder, /Saga, true, nil)", kind, key, ok, err)
+	}
+}
+
+func TestCloseComic_ResumePointerOverwrittenBySecondClose(t *testing.T) {
+	dir := newTestLibraryWithNestedFolder(t)
+	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	sagaComics, _ := s.ComicsInFolder(2)
+	if _, err := s.OpenComic(sagaComics[0]); err != nil {
+		t.Fatalf("OpenComic(Saga 01) error = %v", err)
+	}
+	if err := s.CloseComic(); err != nil {
+		t.Fatalf("CloseComic() error = %v", err)
+	}
+	// root's pointer now says "Saga" (Saga 01 is directly inside Saga),
+	// and Saga's own pointer says "Saga 01" (a comic, not Deluxe).
+
+	deluxeComics, _ := s.ComicsInFolder(3)
+	if _, err := s.OpenComic(deluxeComics[0]); err != nil {
+		t.Fatalf("OpenComic(Deluxe 01) error = %v", err)
+	}
+	if err := s.CloseComic(); err != nil {
+		t.Fatalf("CloseComic() error = %v", err)
+	}
+
+	// Saga's own pointer must now say "Deluxe" (the more recent touch),
+	// overwriting the comic pointer the first close recorded.
+	kind, key, ok, err := s.progress.GetFolderResume(dir, "/Saga")
+	if err != nil || !ok || kind != progress.ResumeKindFolder || key != "/Saga/Deluxe" {
+		t.Errorf("Saga's resume pointer after second close = (%v, %v, %v, %v), want (folder, /Saga/Deluxe, true, nil)", kind, key, ok, err)
+	}
+}
+
+func TestFolderResumeChild_WrapsProgressStore(t *testing.T) {
+	dir := newTestLibraryWithNestedFolder(t)
+	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	if _, _, ok, err := s.FolderResumeChild("/Saga"); err != nil || ok {
+		t.Fatalf("FolderResumeChild() before any close = ok=%v, err=%v, want ok=false", ok, err)
+	}
+
+	deluxeComics, _ := s.ComicsInFolder(3)
+	if _, err := s.OpenComic(deluxeComics[0]); err != nil {
+		t.Fatalf("OpenComic() error = %v", err)
+	}
+	if err := s.CloseComic(); err != nil {
+		t.Fatalf("CloseComic() error = %v", err)
+	}
+
+	isFolder, key, ok, err := s.FolderResumeChild("/Saga")
+	if err != nil || !ok || !isFolder || key != "/Saga/Deluxe" {
+		t.Errorf("FolderResumeChild(/Saga) = (%v, %v, %v, %v), want (true, /Saga/Deluxe, true, nil)", isFolder, key, ok, err)
 	}
 }
