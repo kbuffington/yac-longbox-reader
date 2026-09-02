@@ -157,18 +157,42 @@ func TestResolveArbitrary_NormalPair_NeitherWide(t *testing.T) {
 	}
 }
 
-func TestResolveArbitrary_LeftWide_ShownAlone_RightNeverFetched(t *testing.T) {
+// TestResolveArbitrary_LeftWide_ShownAloneWithIndicator_RightNeverFetched:
+// left is wide and there's a right candidate (page 1) -- shown alone,
+// but with the indicator, since page 1 still exists one step away.
+func TestResolveArbitrary_LeftWide_ShownAloneWithIndicator_RightNeverFetched(t *testing.T) {
 	f := &fetchTracker{pages: map[int]image.Image{0: wideTestImage(), 1: tallTestImage()}}
 	res, err := resolveArbitrary(PageDisplayTwoPage, 4, 0, f.fetch, f.fetch)
 	if err != nil {
 		t.Fatalf("resolveArbitrary() error = %v", err)
 	}
-	if res.left != 0 || res.hasRight || res.showMore {
-		t.Errorf("resolveArbitrary() = %+v, want left=0 hasRight=false showMore=false", res)
+	if res.left != 0 || res.right != 1 || res.hasRight || !res.showMore {
+		t.Errorf("resolveArbitrary() = %+v, want left=0 right=1 hasRight=false showMore=true", res)
 	}
 	for _, c := range f.calls {
 		if c == 1 {
 			t.Error("page 1 (right) was fetched, want it skipped since left (page 0) is already wide")
+		}
+	}
+}
+
+// TestResolveArbitrary_TargetIsRightButLeftWide_ShowsIndicator is the
+// regression test for a related bug: target (22) is a pair's right
+// member, but the pair's left (21) turns out wide -- must still show
+// the indicator so the reader knows page 22 is one step away, instead of
+// silently looking like the book ends at 21.
+func TestResolveArbitrary_TargetIsRightButLeftWide_ShowsIndicator(t *testing.T) {
+	f := &fetchTracker{pages: map[int]image.Image{21: wideTestImage(), 22: tallTestImage()}}
+	res, err := resolveArbitrary(PageDisplayTwoPageCover, 23, 22, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveArbitrary() error = %v", err)
+	}
+	if res.left != 21 || res.right != 22 || res.hasRight || !res.showMore {
+		t.Errorf("resolveArbitrary() = %+v, want left=21 right=22 hasRight=false showMore=true", res)
+	}
+	for _, c := range f.calls {
+		if c == 22 {
+			t.Error("page 22 (right) was fetched, want it skipped since left (page 21) is already wide")
 		}
 	}
 }

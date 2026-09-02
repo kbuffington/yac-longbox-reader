@@ -97,10 +97,14 @@ type spreadResolution struct {
 // resolveArbitrary resolves the auto-detect-aware spread containing an
 // arbitrary raw page index target: spreadFor(mode, total, target)'s
 // naive candidate pair, then a local wide-check override (see
-// isWidePage) -- if left is wide, it's shown alone and right is never
-// fetched; if only right is wide, left is shown alone with the "more"
-// indicator (right is deferred, though it's already been fetched by the
-// wide-check itself); otherwise, the normal pair.
+// isWidePage) -- if left is wide, it's shown alone (right never
+// fetched), with the "more" indicator too whenever a right candidate
+// existed (target may have been aiming at right specifically, e.g. an
+// End/seek landing on a pair whose left turns out wide -- without the
+// indicator there'd be no sign that page is still one step away); if
+// only right is wide, left is shown alone with the indicator (right is
+// deferred, though it's already been fetched by the wide-check itself);
+// otherwise, the normal pair.
 //
 // Callers must only invoke this once mode is known to be
 // PageDisplayTwoPage or PageDisplayTwoPageCover and auto-detect is on --
@@ -112,8 +116,11 @@ func resolveArbitrary(mode PageDisplayMode, total, target int, fetchLeft, peekRi
 	if err != nil {
 		return spreadResolution{}, err
 	}
-	if isWidePage(leftImg) || !hasRight {
+	if !hasRight {
 		return spreadResolution{left: left, leftImg: leftImg}, nil
+	}
+	if isWidePage(leftImg) {
+		return spreadResolution{left: left, right: right, leftImg: leftImg, showMore: true}, nil
 	}
 
 	rightImg, err := peekRight(right)
