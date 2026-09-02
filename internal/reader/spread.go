@@ -94,23 +94,34 @@ type spreadResolution struct {
 	hasRight, showMore bool
 }
 
-// resolveArbitrary resolves the auto-detect-aware spread containing an
-// arbitrary raw page index target: spreadFor(mode, total, target)'s
-// naive candidate pair, then a local wide-check override (see
-// isWidePage) -- if left is wide, it's shown alone (right never
-// fetched), with the "more" indicator too whenever a right candidate
-// existed (target may have been aiming at right specifically, e.g. an
-// End/seek landing on a pair whose left turns out wide -- without the
-// indicator there'd be no sign that page is still one step away); if
-// only right is wide, left is shown alone with the indicator (right is
-// deferred, though it's already been fetched by the wide-check itself);
-// otherwise, the normal pair.
-//
-// Callers must only invoke this once mode is known to be
-// PageDisplayTwoPage or PageDisplayTwoPageCover and auto-detect is on --
-// see view.go's turnToSpread, which is what guarantees that.
+// resolveArbitrary resolves the spread containing an arbitrary jump
+// target, with a wide-page override (isWidePage). If target lands as a
+// pair's right member, target is fetched and checked first -- a jump
+// must land on the actual requested page, not its pairing partner, so
+// no forward indicator applies there. Otherwise (target is left, or no
+// right candidate): standard left-first resolution, indicator whichever
+// side is wide. Callers: only once mode is two-page and auto-detect is
+// on (see view.go's turnToSpread).
 func resolveArbitrary(mode PageDisplayMode, total, target int, fetchLeft, peekRight func(int) (image.Image, error)) (spreadResolution, error) {
 	left, right, hasRight := spreadFor(mode, total, target)
+
+	if target != left {
+		targetImg, err := fetchLeft(target)
+		if err != nil {
+			return spreadResolution{}, err
+		}
+		if isWidePage(targetImg) {
+			return spreadResolution{left: target, leftImg: targetImg}, nil
+		}
+		leftImg, err := peekRight(left)
+		if err != nil {
+			return spreadResolution{}, err
+		}
+		if isWidePage(leftImg) {
+			return spreadResolution{left: target, leftImg: targetImg}, nil
+		}
+		return spreadResolution{left: left, right: target, leftImg: leftImg, rightImg: targetImg, hasRight: true}, nil
+	}
 
 	leftImg, err := fetchLeft(left)
 	if err != nil {

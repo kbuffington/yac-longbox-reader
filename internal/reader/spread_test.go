@@ -176,24 +176,53 @@ func TestResolveArbitrary_LeftWide_ShownAloneWithIndicator_RightNeverFetched(t *
 	}
 }
 
-// TestResolveArbitrary_TargetIsRightButLeftWide_ShowsIndicator is the
-// regression test for a related bug: target (22) is a pair's right
-// member, but the pair's left (21) turns out wide -- must still show
-// the indicator so the reader knows page 22 is one step away, instead of
-// silently looking like the book ends at 21.
-func TestResolveArbitrary_TargetIsRightButLeftWide_ShowsIndicator(t *testing.T) {
+// TestResolveArbitrary_TargetIsRightAndWide_ShowsTargetDirectly is the
+// regression test for the reported bug: opening a comic already on its
+// last page (or hitting End), where that page is a wide two-page-width
+// scan landing as a pair's right member (23 pages, target=22, pair
+// (21,22)), must show target directly -- not page 21 with a "turn the
+// page" indicator.
+func TestResolveArbitrary_TargetIsRightAndWide_ShowsTargetDirectly(t *testing.T) {
+	f := &fetchTracker{pages: map[int]image.Image{21: tallTestImage(), 22: wideTestImage()}}
+	res, err := resolveArbitrary(PageDisplayTwoPageCover, 23, 22, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveArbitrary() error = %v", err)
+	}
+	if res.left != 22 || res.hasRight || res.showMore {
+		t.Errorf("resolveArbitrary() = %+v, want left=22 hasRight=false showMore=false", res)
+	}
+	for _, c := range f.calls {
+		if c == 21 {
+			t.Error("page 21 was fetched, want it skipped since target (page 22) is already wide")
+		}
+	}
+}
+
+// TestResolveArbitrary_TargetIsRightNotWideButLeftPartnerWide: target
+// itself isn't wide, but its would-be pairing partner (left) is -- can't
+// pair, so target still shows alone directly (no indicator: nothing to
+// point backward at).
+func TestResolveArbitrary_TargetIsRightNotWideButLeftPartnerWide(t *testing.T) {
 	f := &fetchTracker{pages: map[int]image.Image{21: wideTestImage(), 22: tallTestImage()}}
 	res, err := resolveArbitrary(PageDisplayTwoPageCover, 23, 22, f.fetch, f.fetch)
 	if err != nil {
 		t.Fatalf("resolveArbitrary() error = %v", err)
 	}
-	if res.left != 21 || res.right != 22 || res.hasRight || !res.showMore {
-		t.Errorf("resolveArbitrary() = %+v, want left=21 right=22 hasRight=false showMore=true", res)
+	if res.left != 22 || res.hasRight || res.showMore {
+		t.Errorf("resolveArbitrary() = %+v, want left=22 hasRight=false showMore=false", res)
 	}
-	for _, c := range f.calls {
-		if c == 22 {
-			t.Error("page 22 (right) was fetched, want it skipped since left (page 21) is already wide")
-		}
+}
+
+// TestResolveArbitrary_TargetIsRightNormalPair_BothShown: neither page
+// is wide -- the pair displays normally, target genuinely visible.
+func TestResolveArbitrary_TargetIsRightNormalPair_BothShown(t *testing.T) {
+	f := &fetchTracker{pages: map[int]image.Image{21: tallTestImage(), 22: tallTestImage()}}
+	res, err := resolveArbitrary(PageDisplayTwoPageCover, 23, 22, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveArbitrary() error = %v", err)
+	}
+	if res.left != 21 || res.right != 22 || !res.hasRight || res.showMore {
+		t.Errorf("resolveArbitrary() = %+v, want left=21 right=22 hasRight=true showMore=false", res)
 	}
 }
 
