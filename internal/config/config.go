@@ -49,11 +49,8 @@ type Bookmark struct {
 // view's "Hide duplicate series names on issues" setting -- see
 // internal/seriesname for the stripping algorithm it controls.
 // HideFileExtensions is the Library view's "Hide file extensions on
-// issues" setting; defaults to true (not Go's bool zero value) the first
-// time Settings is ever shown for a brand new install -- see main's
-// comment at that call site. ReaderBackgroundBlack is the Reader view's
-// Reading Settings "Background color" toggle: true = black, false =
-// white. brand-new-install seeds to true.
+// issues" setting; defaults to true. ReaderBackgroundBlack is the Reader
+// view's "Background color" toggle: true = black, false = white. Default true.
 // ReaderPageDisplayMode is the reading top bar's pages-per-screen dropdown
 // (see internal/reader's dropdown.go/topbar.go/spread.go): 0 (the zero
 // value) means single-page, 1 means two-page, 2 means two-page-with-cover.
@@ -61,35 +58,21 @@ type Bookmark struct {
 // importing internal/reader's type, to keep this a leaf package. See
 // docs/superpowers/specs/2026-08-06-reader-two-page-spread-design.md for more.
 // ReaderSpreadAutoDetect is the Reading Settings "Auto-detect double-page
-// spreads" checkbox (see internal/reader's spread.go/view_autodetect.go):
-// natural polarity, same shape as HideFileExtensions/ReaderBackgroundBlack
-// above -- cmd/longbox-reader's main() seeds this one to true only for a
-// brand new install, same call site as HideFileExtensions. An existing
-// user upgrading keeps Go's zero value false (the key is simply absent
-// from their config.json) until they turn it on themselves -- deliberate
-// opt-in, not a silent behavior change on upgrade (see
-// docs/superpowers/specs/2026-08-07-reader-auto-detect-double-page-spreads-design.md).
+// spreads" checkbox.
 // ReaderDetectBorders is the Reading Settings "Detect page borders"
-// checkbox (see internal/reader's borders.go/view.go): zero value false
-// = off, matching the requested default, so unlike
-// ReaderSpreadAutoDetect/HideFileExtensions this field needs no
-// brand-new-install seeding -- Go's own zero value already is the
-// wanted default, for both new installs and existing users upgrading
-// (see docs/superpowers/specs/2026-08-11-reader-detect-page-borders-design.md).
+// checkbox.
 // ReaderBorderDetectionSensitive is the Reading Settings "Border
 // sensitivity" Standard/Sensitive toggle (see internal/reader's
 // borders.go/readingsettings.go): zero value false = Standard, matching
-// ReaderDetectBorders' cropping behavior exactly as it shipped -- no
-// seeding needed, same reasoning as ReaderDetectBorders itself. true =
+// ReaderDetectBorders' cropping behavior. true =
 // Sensitive, a stricter color-tolerance/match-fraction preset that
 // requires much stronger evidence before cropping, trading some
 // under-cropping on ambiguous pages for much less risk of cropping into
 // real art. ReaderShowProgressRing is the Reading Settings "Show
 // circular progress bar" checkbox (see internal/reader's
 // progressring.go/readingsettings.go): an always-visible page-progress
-// ring in the bottom-right corner of the Reader screen.
-// Seeded true for brand-new installs (see cmd/longbox-reader/main.go's
-// new-install branch). ReaderShowPageNumber is the Reading Settings
+// ring in the bottom-right corner of the Reader screen. True for new
+// installs. ReaderShowPageNumber is the Reading Settings
 // "Always show page number" checkbox: the current page number centered
 // inside that same ring. Also seeded true for brand-new installs only --
 // existing configs upgrading without the field simply get Go's zero
@@ -97,9 +80,8 @@ type Bookmark struct {
 // "Background color" Black/White toggle for the Library view.
 // SelectNextUnreadInFolder is the Settings dialog's "Select next unread
 // in folder" checkbox: zero value false = off (the default), no seeding
-// needed. ReaderContinueToNextIssue is the "Auto-continue to next issue"
-// checkbox (see internal/reader's view.go). Seeded true for brand-new
-// installs only, same as ReaderShowProgressRing/ReaderShowPageNumber.
+// needed. ReaderContinueToNextIssue is the "Auto-continue between issues"
+// checkbox, governing both directions (see internal/reader's view.go).
 type Config struct {
 	Libraries                      []LibraryConfig `json:"libraries"`
 	ActiveLibraryIndex             int             `json:"activeLibraryIndex,omitempty"`

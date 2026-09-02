@@ -2135,6 +2135,60 @@ func TestView_PageAreaTapped_ContinueToNextIssueOn_MidBook_JustDismisses(t *test
 	}
 }
 
+// TestView_PageAreaTapped_ContinueToPreviousIssueOn_LeftZoneTap_SkipsToPrevious
+// mirrors the right-zone case: a left-zone tap, not just the left-arrow
+// key, also continues once the bars are already up at page 0.
+func TestView_PageAreaTapped_ContinueToPreviousIssueOn_LeftZoneTap_SkipsToPrevious(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+	var skipped bool
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithContinueToPreviousIssue(win, worker, engine, testPage(), PageDisplaySingle, false, true, true, func() { skipped = true })
+	win.SetContent(v.CanvasObject())
+	v.prevPage() // reveals bars at page 0, same as a first left-arrow press
+	if !v.topBar.Visible() {
+		t.Fatal("setup: bars not visible after reaching page 0")
+	}
+
+	v.pageAreaTapped(tapZoneLeft)
+	drainOne(t, pending) // skipComic closes the comic on the worker before calling onSkipPrevious
+
+	if !skipped {
+		t.Error("onSkipPrevious was not called on a left-zone tap with bars already shown at page 0")
+	}
+}
+
+// TestView_PageAreaTapped_ContinueToPreviousIssueOn_MidBook_JustDismisses
+// confirms the left-zone-continues behavior only fires at page 0 --
+// mid-book, a tap while shown is still a plain dismiss.
+func TestView_PageAreaTapped_ContinueToPreviousIssueOn_MidBook_JustDismisses(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 1}
+	worker := engineworker.New()
+	defer worker.Close()
+	var skipped bool
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithContinueToPreviousIssue(win, worker, engine, testPage(), PageDisplaySingle, false, true, true, func() { skipped = true })
+	win.SetContent(v.CanvasObject())
+	v.showBars()
+
+	v.pageAreaTapped(tapZoneLeft)
+
+	if v.topBar.Visible() {
+		t.Error("topBar.Visible() = true after a left-zone tap while shown mid-book, want dismissed")
+	}
+	if skipped {
+		t.Error("onSkipPrevious was called mid-book, want only at page 0")
+	}
+	if engine.current != 1 {
+		t.Errorf("engine.current = %d after the tap, want unchanged 1 (dismiss only, no page turn)", engine.current)
+	}
+}
+
 // TestView_KeyEscape_MenusShownAndFullscreen_Precedence covers the
 // resolved precedence: menus shown takes priority over fullscreen, which
 // takes priority over back -- one Escape resolves one concern at a time.
@@ -2684,6 +2738,341 @@ func TestView_ContinueIndicator_BarsAlreadyShownAtEnd_StillShows(t *testing.T) {
 
 	if !v.continueIndicator.Visible() {
 		t.Error("continueIndicator.Visible() = false after reaching the last page with bars already shown, want true")
+	}
+}
+
+// newTestViewWithContinueToPreviousIssue mirrors
+// newTestViewWithContinueToNextIssue for the backward direction --
+// continueBetweenIssues is the same Options.ContinueToNextIssue field
+// (one setting governs both directions).
+func newTestViewWithContinueToPreviousIssue(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, pageMode PageDisplayMode, autoDetect bool, continueBetweenIssues, hasPrevious bool, onSkipPrevious func()) (*View, chan func()) {
+	pending := make(chan func(), 8)
+	opts := Options{
+		FirstPage:           firstPage,
+		OnBack:              func() {},
+		BackgroundBlack:     true,
+		PageMode:            pageMode,
+		AutoDetectSpreads:   autoDetect,
+		ContinueToNextIssue: continueBetweenIssues,
+		HasPreviousComic:    hasPrevious,
+		OnSkipPrevious:      onSkipPrevious,
+		OnToggleFullScreen:  testToggleFullScreen(win),
+	}
+	v := newView(win, worker, state, opts, func(fn func()) { pending <- fn })
+	return v, pending
+}
+
+func TestView_PrevPage_ContinueToPreviousIssueOff_NeverSkips(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+	var skipped bool
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithContinueToPreviousIssue(win, worker, engine, testPage(), PageDisplaySingle, false, false, true, func() { skipped = true })
+	win.SetContent(v.CanvasObject())
+
+	v.prevPage()
+	v.prevPage()
+
+	if skipped {
+		t.Error("onSkipPrevious was called with Auto-continue between issues off, want never called")
+	}
+}
+
+// TestView_PrevPage_ContinueToPreviousIssueOn_FirstPress_OnlyShowsBars:
+// the first press just shows bars; onSkipPrevious waits for a second
+// press.
+func TestView_PrevPage_ContinueToPreviousIssueOn_FirstPress_OnlyShowsBars(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+	var skipped bool
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithContinueToPreviousIssue(win, worker, engine, testPage(), PageDisplaySingle, false, true, true, func() { skipped = true })
+	win.SetContent(v.CanvasObject())
+	if v.topBar.Visible() {
+		t.Fatal("setup: bars visible before prevPage(), want hidden")
+	}
+
+	v.prevPage()
+
+	if !v.topBar.Visible() {
+		t.Error("topBar.Visible() = false after the first prevPage() at page 0, want true")
+	}
+	if skipped {
+		t.Error("onSkipPrevious was called on the first prevPage() at page 0, want only the second press to skip")
+	}
+}
+
+// TestView_PrevPage_ContinueToPreviousIssueOn_SecondPress_SkipsToPrevious
+// is the core of the feature.
+func TestView_PrevPage_ContinueToPreviousIssueOn_SecondPress_SkipsToPrevious(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+	var skipped bool
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithContinueToPreviousIssue(win, worker, engine, testPage(), PageDisplaySingle, false, true, true, func() { skipped = true })
+	win.SetContent(v.CanvasObject())
+	v.prevPage() // first press: shows bars only
+
+	v.prevPage()         // second press: should skip
+	drainOne(t, pending) // skipComic closes the comic on the worker before calling onSkipPrevious
+
+	if !skipped {
+		t.Error("onSkipPrevious was not called on the second prevPage() at page 0 with Auto-continue between issues on")
+	}
+}
+
+// TestView_PrevPage_ContinueToPreviousIssueOn_NoPreviousComic_DoesNotSkip:
+// the first issue in a folder is left alone.
+func TestView_PrevPage_ContinueToPreviousIssueOn_NoPreviousComic_DoesNotSkip(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+	var skipped bool
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithContinueToPreviousIssue(win, worker, engine, testPage(), PageDisplaySingle, false, true, false, func() { skipped = true })
+	win.SetContent(v.CanvasObject())
+	v.prevPage() // first press: shows bars only
+
+	v.prevPage() // second press: still nothing to skip to
+
+	if skipped {
+		t.Error("onSkipPrevious was called with no previous comic in the folder, want never called")
+	}
+}
+
+// TestView_PrevPageAuto_ContinueToPreviousIssueOn_SecondPress_SkipsToPrevious
+// is the auto-detect-spreads counterpart.
+func TestView_PrevPageAuto_ContinueToPreviousIssueOn_SecondPress_SkipsToPrevious(t *testing.T) {
+	_ = test.NewApp()
+	pages := []image.Image{testTallPage(), testTallPage(), testTallPage(), testTallPage()}
+	engine := &fakeEngine{pages: pages, current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+	var skipped bool
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithContinueToPreviousIssue(win, worker, engine, pages[0], PageDisplayTwoPage, true, true, true, func() { skipped = true })
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending) // initial spread (0,1)
+
+	// Navigate forward first so backward navigation pops spreadAnchors'
+	// history (resolveFrom, whose target always equals left) rather than
+	// falling to turnToSpreadAuto's fresh-jump fallback (resolveArbitrary,
+	// where target can legitimately differ from left) -- only the former
+	// is guaranteed to leave CurrentPage() at the pair's lower page.
+	v.nextPage() // -> spread (2,3), the final pair
+	drainOne(t, pending)
+
+	v.prevPage() // pop back to spread (0,1)
+	drainOne(t, pending)
+	v.prevPage() // first press at page 0: shows bars only
+	if skipped {
+		t.Fatal("setup: onSkipPrevious was called on the first press, want only the second press to skip")
+	}
+
+	v.prevPage()         // second press: should skip
+	drainOne(t, pending) // skipComic closes the comic on the worker before calling onSkipPrevious
+
+	if !skipped {
+		t.Error("onSkipPrevious was not called on the second prevPage() at page 0 with Auto-continue between issues on")
+	}
+}
+
+func TestView_PrevPageAuto_ContinueToPreviousIssueOff_NeverSkips(t *testing.T) {
+	_ = test.NewApp()
+	pages := []image.Image{testTallPage(), testTallPage(), testTallPage(), testTallPage()}
+	engine := &fakeEngine{pages: pages, current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+	var skipped bool
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithContinueToPreviousIssue(win, worker, engine, pages[0], PageDisplayTwoPage, true, false, true, func() { skipped = true })
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending) // initial spread (0,1)
+
+	v.nextPage() // -> spread (2,3), the final pair
+	drainOne(t, pending)
+	v.prevPage() // pop back to spread (0,1)
+	drainOne(t, pending)
+	v.prevPage()
+	v.prevPage()
+
+	if skipped {
+		t.Error("onSkipPrevious was called with Auto-continue between issues off, want never called")
+	}
+}
+
+func TestView_ContinuePrevIndicator_FirstPressAtStart_Shows(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithContinueToPreviousIssue(win, worker, engine, testPage(), PageDisplaySingle, false, true, true, func() {})
+	win.SetContent(v.CanvasObject())
+	if v.continuePrevIndicator.Visible() {
+		t.Fatal("setup: continuePrevIndicator.Visible() = true immediately after construction (an unread comic hides bars on open), want false")
+	}
+
+	v.prevPage() // first press at page 0: shows bars + the hint
+
+	if !v.continuePrevIndicator.Visible() {
+		t.Error("continuePrevIndicator.Visible() = false after the first prevPage() at page 0, want true")
+	}
+}
+
+// TestView_CanContinueToPreviousIssue_TopBarStaleVisible_NotFooledByAnimation
+// is the regression test for a real race found in GUI testing: animateBars
+// only calls topBar.Hide() once its slide-out animation visually completes
+// (barsSlideOutDuration, ~250ms on the real glfw driver -- Fyne's test
+// driver ticks animations synchronously to completion instead, so this
+// can't be reproduced by simply calling hideBars() in a test; topBar.Show()
+// simulates the real driver's mid-animation window directly). If
+// canContinueToPreviousIssue trusted topBar.Visible() during that window,
+// opening an unread comic in TwoPageCover+auto-detect mode -- which starts
+// at page 0, so this is the common case, not an edge case -- could
+// incorrectly show "Continue to previous issue" on a book nobody has
+// touched yet.
+func TestView_CanContinueToPreviousIssue_TopBarStaleVisible_NotFooledByAnimation(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithContinueToPreviousIssue(win, worker, engine, testPage(), PageDisplaySingle, false, true, true, func() {})
+	win.SetContent(v.CanvasObject())
+	v.topBar.Show() // simulate topBar.Visible() still stale-true mid-hide-animation
+
+	if v.canContinueToPreviousIssue() {
+		t.Error("canContinueToPreviousIssue() = true with topBar stale-visible mid-hide-animation, want false")
+	}
+}
+
+// TestView_CanContinueToNextIssue_TopBarStaleVisible_NotFooledByAnimation
+// mirrors the previous-issue case -- the same pre-existing race applies to
+// the next-issue indicator too, just triggered less often in practice
+// since a fresh open rarely lands exactly on the true last page.
+func TestView_CanContinueToNextIssue_TopBarStaleVisible_NotFooledByAnimation(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 2}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithContinueToNextIssue(win, worker, engine, testPage(), PageDisplaySingle, false, true, true, func() {})
+	win.SetContent(v.CanvasObject())
+	v.topBar.Show() // simulate topBar.Visible() still stale-true mid-hide-animation
+
+	if v.canContinueToNextIssue() {
+		t.Error("canContinueToNextIssue() = true with topBar stale-visible mid-hide-animation, want false")
+	}
+}
+
+func TestView_ContinuePrevIndicator_SettingOff_NeverShows(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithContinueToPreviousIssue(win, worker, engine, testPage(), PageDisplaySingle, false, false, true, func() {})
+	win.SetContent(v.CanvasObject())
+
+	v.prevPage()
+
+	if v.continuePrevIndicator.Visible() {
+		t.Error("continuePrevIndicator.Visible() = true with Auto-continue between issues off, want false")
+	}
+}
+
+func TestView_ContinuePrevIndicator_NoPreviousComic_NeverShows(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithContinueToPreviousIssue(win, worker, engine, testPage(), PageDisplaySingle, false, true, false, func() {})
+	win.SetContent(v.CanvasObject())
+
+	v.prevPage()
+
+	if v.continuePrevIndicator.Visible() {
+		t.Error("continuePrevIndicator.Visible() = true with no previous comic, want false")
+	}
+}
+
+func TestView_ContinuePrevIndicator_NotAtFirstPage_Hidden(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(5), current: 1}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithContinueToPreviousIssue(win, worker, engine, testPage(), PageDisplaySingle, false, true, true, func() {})
+	win.SetContent(v.CanvasObject())
+
+	v.showBars()
+
+	if v.continuePrevIndicator.Visible() {
+		t.Error("continuePrevIndicator.Visible() = true mid-book, want false (not at page 0)")
+	}
+}
+
+func TestView_ContinuePrevIndicator_HideBars_Hides(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithContinueToPreviousIssue(win, worker, engine, testPage(), PageDisplaySingle, false, true, true, func() {})
+	win.SetContent(v.CanvasObject())
+	v.prevPage() // shows bars + the hint
+	if !v.continuePrevIndicator.Visible() {
+		t.Fatal("setup: continuePrevIndicator not visible after reaching page 0")
+	}
+
+	v.hideBars()
+
+	if v.continuePrevIndicator.Visible() {
+		t.Error("continuePrevIndicator.Visible() = true after hideBars(), want false")
+	}
+}
+
+// TestView_ContinuePrevIndicator_BarsAlreadyShownAtStart_StillShows
+// covers bars already open before reaching page 0.
+func TestView_ContinuePrevIndicator_BarsAlreadyShownAtStart_StillShows(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 2}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithContinueToPreviousIssue(win, worker, engine, testPage(), PageDisplaySingle, false, true, true, func() {})
+	win.SetContent(v.CanvasObject())
+	v.showBars() // bars opened well before reaching page 0
+	v.prevPage() // -> page 1
+	drainOne(t, pending)
+	v.prevPage() // -> page 0, bars already shown
+	drainOne(t, pending)
+
+	if !v.continuePrevIndicator.Visible() {
+		t.Error("continuePrevIndicator.Visible() = false after reaching page 0 with bars already shown, want true")
 	}
 }
 

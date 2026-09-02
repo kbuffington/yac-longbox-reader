@@ -1,7 +1,9 @@
 // Package reader's continueIndicator is a small overlay hint, shown at
-// the book's true last page when "Auto-continue to next issue" is on
-// (see View.syncContinueIndicator), confirming one more forward press
-// will open the next comic.
+// the book's true first/last page when "Auto-continue between issues"
+// is on (see View.syncContinueIndicator), confirming one more press in
+// that direction will open the neighboring comic. View keeps one
+// instance per edge (continueIndicator on the right, continuePrevIndicator
+// on the left).
 package reader
 
 import (
@@ -15,9 +17,8 @@ import (
 	"fyne.io/fyne/v2/widget"
 )
 
-// continueIndicatorSide selects which edge to hug and which icon to
-// show. Only continueIndicatorRight is used today; Left is for a future
-// manga mode's reversed reading direction.
+// continueIndicatorSide selects which edge to hug, which icon to show,
+// and which label text to use (see navigateIconForSide/labelForSide).
 type continueIndicatorSide int
 
 const (
@@ -53,7 +54,7 @@ func newContinueIndicator(side continueIndicatorSide) *continueIndicator {
 	c := &continueIndicator{
 		side:  side,
 		bg:    canvas.NewRectangle(continueIndicatorBgColor),
-		label: widget.NewLabel("Continue to\nnext issue"),
+		label: widget.NewLabel(labelForSide(side)),
 		icon:  widget.NewIcon(navigateIconForSide(side)),
 	}
 	// Square on the edge side, rounded on the inward side -- a flush tab,
@@ -87,6 +88,13 @@ func navigateIconForSide(side continueIndicatorSide) fyne.Resource {
 		return theme.NavigateBackIcon()
 	}
 	return theme.NavigateNextIcon()
+}
+
+func labelForSide(side continueIndicatorSide) string {
+	if side == continueIndicatorLeft {
+		return "Continue to\nprevious issue"
+	}
+	return "Continue to\nnext issue"
 }
 
 func (c *continueIndicator) CreateRenderer() fyne.WidgetRenderer {

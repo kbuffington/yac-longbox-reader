@@ -105,6 +105,7 @@ func (v *View) prevPageAuto() {
 		return
 	}
 	if v.curSpread.left <= 0 {
+		v.showBarsOrContinueToPreviousIssue()
 		return
 	}
 	v.turnToSpreadAuto(v.curSpread.left - 1)

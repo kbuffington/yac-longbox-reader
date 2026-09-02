@@ -24,6 +24,15 @@ func TestNewContinueIndicator_LabelText_BreaksAfterTo(t *testing.T) {
 	}
 }
 
+func TestNewContinueIndicator_Left_LabelText_BreaksAfterTo(t *testing.T) {
+	c := newContinueIndicator(continueIndicatorLeft)
+
+	want := "Continue to\nprevious issue"
+	if c.label.Text != want {
+		t.Errorf("label.Text = %q, want %q", c.label.Text, want)
+	}
+}
+
 func TestNewContinueIndicator_Right_UsesNavigateNextIcon(t *testing.T) {
 	c := newContinueIndicator(continueIndicatorRight)
 

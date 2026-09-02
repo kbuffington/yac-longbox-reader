@@ -52,7 +52,9 @@ type readingSettingsDialog struct {
 // reports a change immediately, same apply-immediately pattern as the
 // rest of this dialog.
 //
-// continueToNextIssue seeds the "Auto-continue to next issue" checkbox.
+// continueToNextIssue seeds the "Auto-continue between issues" checkbox
+// (governs both directions -- see view.go's canContinueToNextIssue/
+// canContinueToPreviousIssue).
 //
 // autoDetectCheck/detectBordersCheck/showProgressRingCheck/
 // showPageNumberCheck/continueToNextIssueCheck are seeded by setting
@@ -109,7 +111,7 @@ func showReadingSettings(win fyne.Window, backgroundBlack bool, onChanged func(b
 		widget.NewFormItem("Border sensitivity", sensitivityRow),
 		widget.NewFormItem("Show circular progress bar", d.showProgressRingCheck),
 		widget.NewFormItem("Always show page number", d.showPageNumberCheck),
-		widget.NewFormItem("Auto-continue to next issue", d.continueToNextIssueCheck),
+		widget.NewFormItem("Auto-continue between issues", d.continueToNextIssueCheck),
 	)
 
 	d.dialog = dialogshell.New("Reading Settings", content, win)

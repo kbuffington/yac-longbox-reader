@@ -153,12 +153,15 @@ type View struct {
 	showPageNumber          bool
 	onShowPageNumberChanged func(show bool)
 
-	// continueToNextIssue mirrors ReaderContinueToNextIssue -- see
-	// showBarsOrContinueToNextIssue.
+	// continueToNextIssue mirrors ReaderContinueToNextIssue -- governs
+	// auto-continue in both directions (see showBarsOrContinueToNextIssue/
+	// showBarsOrContinueToPreviousIssue).
 	continueToNextIssue          bool
 	onContinueToNextIssueChanged func(continueToNext bool)
 	hasNextComic                 bool
 	onSkipNext                   func()
+	hasPreviousComic             bool
+	onSkipPrevious               func()
 
 	// onToggleFullScreen is typedKey's F/Escape fullscreen handler -- see
 	// main.go's application.toggleFullScreen doc comment for why this
@@ -174,15 +177,23 @@ type View struct {
 
 	busy bool // true while a page-turn/close request is in flight
 
-	topBar            *topBar
-	progressBar       *progressBar
-	progressRing      *progressRing
-	coverPanel        *coverPanel
-	backButton        *backButton
-	continueIndicator *continueIndicator
-	barsLayer         *fyne.Container
-	barsHideTimer     *time.Timer
-	barsAnimation     *fyne.Animation
+	// barsShown is set synchronously by showBars/hideBars -- unlike
+	// topBar.Visible(), which animateBars only flips once its slide-out
+	// animation visually completes (~250ms on the real driver), so
+	// canContinueToNextIssue/canContinueToPreviousIssue don't read a stale
+	// "still visible" mid-animation. See those two functions' own comments.
+	barsShown bool
+
+	topBar                *topBar
+	progressBar           *progressBar
+	progressRing          *progressRing
+	coverPanel            *coverPanel
+	backButton            *backButton
+	continueIndicator     *continueIndicator
+	continuePrevIndicator *continueIndicator
+	barsLayer             *fyne.Container
+	barsHideTimer         *time.Timer
+	barsAnimation         *fyne.Animation
 	// barsSlideProgress is topBar/progressBar's current slide position,
 	// 0 (fully hidden) to 1 (fully shown).
 	barsSlideProgress float32
@@ -319,6 +330,8 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 		onContinueToNextIssueChanged: opts.OnContinueToNextIssueChanged,
 		hasNextComic:                 opts.HasNextComic,
 		onSkipNext:                   opts.OnSkipNext,
+		hasPreviousComic:             opts.HasPreviousComic,
+		onSkipPrevious:               opts.OnSkipPrevious,
 		onToggleFullScreen:           opts.OnToggleFullScreen,
 		onSetCursorVisible:           opts.OnSetCursorVisible,
 	}
@@ -346,6 +359,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	v.coverPanel = newCoverPanel(opts.Title, opts.CoverPath, win, v.dispatch)
 	v.backButton = newBackButton(!opts.BackgroundBlack, v.back)
 	v.continueIndicator = newContinueIndicator(continueIndicatorRight)
+	v.continuePrevIndicator = newContinueIndicator(continueIndicatorLeft)
 
 	v.pageImageLeft = newReaderPageImage()
 	v.pageImageRight = newReaderPageImage()
@@ -383,7 +397,8 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	// continueIndicatorLayer: independent of barsLayer, like ringLayer --
 	// its visibility (syncContinueIndicator) isn't just show/hide-driven.
 	continueIndicatorLayer := container.New(edgeCenterLayout{side: continueIndicatorRight, margin: continueIndicatorEdgeMargin}, v.continueIndicator)
-	v.container = container.NewStack(v.pageArea, v.barsLayer, ringLayer, continueIndicatorLayer, backLayer)
+	continuePrevIndicatorLayer := container.New(edgeCenterLayout{side: continueIndicatorLeft, margin: continueIndicatorEdgeMargin}, v.continuePrevIndicator)
+	v.container = container.NewStack(v.pageArea, v.barsLayer, ringLayer, continueIndicatorLayer, continuePrevIndicatorLayer, backLayer)
 
 	win.Canvas().SetOnTypedKey(v.typedKey)
 
@@ -513,6 +528,7 @@ func (v *View) showSpread(left, right image.Image, hasRight, showMore bool) {
 // which Fyne already dispatches on the UI goroutine, so no v.dispatch
 // needed here.
 func (v *View) showBars() {
+	v.barsShown = true
 	v.topBar.Show()
 	v.progressBar.Show()
 	v.progressBar.SetCoversVisible(true)
@@ -547,11 +563,13 @@ func (v *View) showBars() {
 // reachable while autoHideBarsEnabled), and once from newView to
 // establish the reader's initial hidden-menus state.
 func (v *View) hideBars() {
+	v.barsShown = false
 	v.coverPanel.Hide()
 	// Hidden directly, not via syncContinueIndicator: topBar's own
 	// Hide() is deferred until the slide-out animation completes, so
 	// checking Visible() here would still read stale true.
 	v.continueIndicator.Hide()
+	v.continuePrevIndicator.Hide()
 	v.progressBar.SetCoversVisible(false)
 	v.pageArea.SetOverlayVisible(false)
 	v.backButton.SetBarVisible(false)
@@ -696,16 +714,21 @@ func (v *View) syncCursorForFullScreen() {
 // pageAreaTapped interprets a pageArea tap according to whether the
 // menus are currently shown: any zone dismisses them if shown (no page
 // turn on that click) -- except a right-zone tap when
-// canContinueToNextIssue, which continues to the next comic like the
-// right-arrow key's second press would. Otherwise left/right zones turn
-// pages and the center zone shows them, mirroring typedKey's KeyReturn/
-// KeyEnter binding. pageArea itself has no notion of menu visibility --
-// this is the one place that state-dependent decision is made (see
-// pagearea.go).
+// canContinueToNextIssue (or a left-zone tap when
+// canContinueToPreviousIssue), which continues to the next/previous
+// comic like that arrow key's second press would. Otherwise left/right
+// zones turn pages and the center zone shows them, mirroring typedKey's
+// KeyReturn/KeyEnter binding. pageArea itself has no notion of menu
+// visibility -- this is the one place that state-dependent decision is
+// made (see pagearea.go).
 func (v *View) pageAreaTapped(zone tapZone) {
 	if v.topBar.Visible() {
 		if zone == tapZoneRight && v.canContinueToNextIssue() {
 			v.nextPage()
+			return
+		}
+		if zone == tapZoneLeft && v.canContinueToPreviousIssue() {
+			v.prevPage()
 			return
 		}
 		v.hideBars()
@@ -886,10 +909,20 @@ func (v *View) setContinueToNextIssue(continueToNext bool) {
 // next comic (or skipComic would close this, the folder's last comic,
 // with nowhere to open next), the bars are up, and the book's true last
 // page is what's showing. Shared by showBarsOrContinueToNextIssue,
-// syncContinueIndicator, and pageAreaTapped.
+// syncContinueIndicator, and pageAreaTapped. Checks barsShown, not
+// topBar.Visible() -- animateBars only flips the latter once its
+// slide-out animation visually completes, so it can read stale-true for
+// up to barsSlideOutDuration after hideBars() runs.
 func (v *View) canContinueToNextIssue() bool {
-	return v.continueToNextIssue && v.hasNextComic && v.topBar.Visible() &&
+	return v.continueToNextIssue && v.hasNextComic && v.barsShown &&
 		v.state.CurrentPage() == v.state.PageCount()-1
+}
+
+// canContinueToPreviousIssue mirrors canContinueToNextIssue for the
+// backward direction: page 0 instead of the true last page.
+func (v *View) canContinueToPreviousIssue() bool {
+	return v.continueToNextIssue && v.hasPreviousComic && v.barsShown &&
+		v.state.CurrentPage() == 0
 }
 
 // showBarsOrContinueToNextIssue is nextPage/nextPageAuto's shared
@@ -903,14 +936,29 @@ func (v *View) showBarsOrContinueToNextIssue() {
 	v.showBars()
 }
 
-// syncContinueIndicator shows continueIndicator exactly when
-// canContinueToNextIssue does. Called from showSpread and showBars, not
-// hideBars -- see its comment.
+// showBarsOrContinueToPreviousIssue mirrors showBarsOrContinueToNextIssue
+// for prevPage/prevPageAuto's already-at-page-0 case.
+func (v *View) showBarsOrContinueToPreviousIssue() {
+	if v.canContinueToPreviousIssue() {
+		v.skipComic(v.onSkipPrevious)
+		return
+	}
+	v.showBars()
+}
+
+// syncContinueIndicator shows continueIndicator/continuePrevIndicator
+// exactly when canContinueToNextIssue/canContinueToPreviousIssue does.
+// Called from showSpread and showBars, not hideBars -- see its comment.
 func (v *View) syncContinueIndicator() {
 	if v.canContinueToNextIssue() {
 		v.continueIndicator.Show()
 	} else {
 		v.continueIndicator.Hide()
+	}
+	if v.canContinueToPreviousIssue() {
+		v.continuePrevIndicator.Show()
+	} else {
+		v.continuePrevIndicator.Hide()
 	}
 }
 
@@ -1042,8 +1090,15 @@ func (v *View) nextPage() {
 
 func (v *View) prevPage() {
 	if v.pageMode == PageDisplaySingle || !v.autoDetectSpreads {
+		if v.busy {
+			return
+		}
 		total := v.state.PageCount()
 		left, _, _ := spreadFor(v.pageMode, total, v.state.CurrentPage())
+		if left <= 0 {
+			v.showBarsOrContinueToPreviousIssue()
+			return
+		}
 		v.turnToSpreadPlain(left - 1)
 		return
 	}
