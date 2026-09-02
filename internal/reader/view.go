@@ -1000,7 +1000,7 @@ func (v *View) turnToSpreadPlain(target int) {
 // spreadFor for the plain path, or resolveArbitrary/resolveFrom's
 // spreadResolution for the auto-detect path).
 func (v *View) syncCurrentPageForSpread(target, left, right int, hasRight bool, total int) error {
-	desired := desiredCurrentPage(target, right, hasRight, total)
+	desired := desiredCurrentPage(target, left, right, hasRight, total)
 	if desired == left {
 		return nil
 	}

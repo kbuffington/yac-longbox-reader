@@ -377,9 +377,9 @@ func TestResolveFrom_ConsecutiveWidePages_EachShownAloneInTurn(t *testing.T) {
 // the newly-resolved spread's own left): no correction needed, matching
 // today's existing "persist left" behavior exactly.
 func TestDesiredCurrentPage_TargetEqualsLeft_OrdinaryForwardStep(t *testing.T) {
-	got := desiredCurrentPage(20, 21, true, 24)
+	got := desiredCurrentPage(20, 20, 21, true, 24)
 	if got != 20 {
-		t.Errorf("desiredCurrentPage(target=20, right=21, hasRight=true, total=24) = %d, want 20", got)
+		t.Errorf("desiredCurrentPage(target=20, left=20, right=21, hasRight=true, total=24) = %d, want 20", got)
 	}
 }
 
@@ -389,9 +389,9 @@ func TestDesiredCurrentPage_TargetEqualsLeft_OrdinaryForwardStep(t *testing.T) {
 // -- 0-based target=4, pair (3,4)) must keep that page as current, not
 // silently fall back to the pair's left member.
 func TestDesiredCurrentPage_TargetEqualsRight_SeekSticks(t *testing.T) {
-	got := desiredCurrentPage(4, 4, true, 24)
+	got := desiredCurrentPage(4, 3, 4, true, 24)
 	if got != 4 {
-		t.Errorf("desiredCurrentPage(target=4, right=4, hasRight=true, total=24) = %d, want 4 (the seek target)", got)
+		t.Errorf("desiredCurrentPage(target=4, left=3, right=4, hasRight=true, total=24) = %d, want 4 (the seek target)", got)
 	}
 }
 
@@ -402,9 +402,9 @@ func TestDesiredCurrentPage_TargetEqualsRight_SeekSticks(t *testing.T) {
 // page (22) as current, not 21 -- this is also the moment the comic
 // gets marked read, so both progress bars must reflect "fully read".
 func TestDesiredCurrentPage_FinalPair_OverridesLeftTarget(t *testing.T) {
-	got := desiredCurrentPage(21, 22, true, 23)
+	got := desiredCurrentPage(21, 21, 22, true, 23)
 	if got != 22 {
-		t.Errorf("desiredCurrentPage(target=21, right=22, hasRight=true, total=23) = %d, want 22 (the true last page overrides target)", got)
+		t.Errorf("desiredCurrentPage(target=21, left=21, right=22, hasRight=true, total=23) = %d, want 22 (the true last page overrides target)", got)
 	}
 }
 
@@ -413,18 +413,32 @@ func TestDesiredCurrentPage_FinalPair_OverridesLeftTarget(t *testing.T) {
 // exactly on the last page (e.g. the End key, which targets total-1
 // directly).
 func TestDesiredCurrentPage_FinalPair_TargetAlreadyRight(t *testing.T) {
-	got := desiredCurrentPage(22, 22, true, 23)
+	got := desiredCurrentPage(22, 21, 22, true, 23)
 	if got != 22 {
-		t.Errorf("desiredCurrentPage(target=22, right=22, hasRight=true, total=23) = %d, want 22", got)
+		t.Errorf("desiredCurrentPage(target=22, left=21, right=22, hasRight=true, total=23) = %d, want 22", got)
 	}
 }
 
 // TestDesiredCurrentPage_DanglingSingle_NoOverride covers a dangling
-// last page shown alone (hasRight=false): the override condition
-// requires hasRight, so this just returns target (==left) unchanged.
+// last page shown alone (hasRight=false, target==left): must return left
+// unchanged.
 func TestDesiredCurrentPage_DanglingSingle_NoOverride(t *testing.T) {
-	got := desiredCurrentPage(23, 0, false, 24)
+	got := desiredCurrentPage(23, 23, 0, false, 24)
 	if got != 23 {
-		t.Errorf("desiredCurrentPage(target=23, right=0, hasRight=false, total=24) = %d, want 23", got)
+		t.Errorf("desiredCurrentPage(target=23, left=23, right=0, hasRight=false, total=24) = %d, want 23", got)
+	}
+}
+
+// TestDesiredCurrentPage_DeferredWideTarget_SyncsToWhatsActuallyShown is
+// the regression test for a reported bug: hitting End on a 23-page book
+// whose last page (0-based 22) is a wide two-page-width scan. Under
+// two-page-cover mode, target=22's naive pair is (21,22); page 22 being
+// wide defers it (hasRight=false), so only page 21 actually displays --
+// but the old code returned target (22) anyway, making the progress
+// ring/page indicator show 23 while the screen showed 22.
+func TestDesiredCurrentPage_DeferredWideTarget_SyncsToWhatsActuallyShown(t *testing.T) {
+	got := desiredCurrentPage(22, 21, 22, false, 23)
+	if got != 21 {
+		t.Errorf("desiredCurrentPage(target=22, left=21, right=22, hasRight=false, total=23) = %d, want 21 (what's actually on screen)", got)
 	}
 }
