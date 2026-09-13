@@ -243,10 +243,12 @@ func nextUnreadComicIndexAfter(items []gridItem, anchor int) int {
 // from the package's folderProgress type to avoid shadowing it). -1 if
 // nothing unread anywhere in the folder's subtree.
 //
-// Priority: (1) a comic pointer -> next unread after it; (2) a folder
-// pointer -> that subfolder, if still unread; (3) fallback -> first
-// unread direct comic; (4) no direct comics at all -> first subfolder
-// still unread. See docs/superpowers/specs/2026-08-30-folder-aware-next-unread-design.md.
+// Priority: (1) a comic pointer -> that comic itself if still unread
+// (closing a comic bumps the pointer regardless of whether it was
+// finished), else the next unread after it; (2) a folder pointer -> that
+// subfolder, if still unread; (3) fallback -> first unread direct comic;
+// (4) no direct comics at all -> first subfolder still unread. See
+// docs/superpowers/specs/2026-08-30-folder-aware-next-unread-design.md.
 func resumeSelectionIndex(items []gridItem, progressByFolder map[int64]folderProgress, resumeOK, resumeIsFolder bool, resumeKey string) int {
 	if resumeOK {
 		if resumeIsFolder {
@@ -261,6 +263,9 @@ func resumeSelectionIndex(items []gridItem, progressByFolder map[int64]folderPro
 		} else {
 			for i, item := range items {
 				if item.comic != nil && item.comic.Hash == resumeKey {
+					if !item.comic.Read {
+						return i
+					}
 					return nextUnreadComicIndexAfter(items, i)
 				}
 			}
@@ -745,9 +750,12 @@ func (v *View) CanvasObject() fyne.CanvasObject {
 // reinstall, F (and any future Library key binding) would stay dead
 // after a Reader visit: reader.View.back() explicitly clears the
 // window's handler on the way out, and nothing else restores it.
+//
+// enteringFolder=true so "select next unread" re-runs here too, since
+// CloseComic already bumped this folder's resume pointer.
 func (v *View) Refresh() {
 	v.win.Canvas().SetOnTypedKey(v.typedKey)
-	v.refreshComicsAndGrid(false, func() {})
+	v.refreshComicsAndGrid(true, func() {})
 }
 
 // RefreshThen is Refresh plus a completion callback, called once
@@ -1101,9 +1109,11 @@ type comicsAndCounts struct {
 	resumeKey      string
 }
 
-// enteringFolder distinguishes refreshComicsAndGrid calls that land on a
-// (possibly new) folder from ones that just re-fetch the current one --
-// only the former apply "Select next unread in folder".
+// enteringFolder distinguishes refreshComicsAndGrid calls that should
+// (re-)apply "Select next unread in folder" -- entering a folder, or
+// returning to it from the Reader (View.Refresh) -- from in-place
+// re-fetches (e.g. after a context-menu mark-read) that must leave the
+// current selection alone.
 func (v *View) refreshComicsAndGrid(enteringFolder bool, then func()) {
 	current := v.path[len(v.path)-1]
 	v.worker.Submit(func() (any, error) {
@@ -1134,11 +1144,12 @@ func (v *View) refreshComicsAndGrid(enteringFolder bool, then func()) {
 				v.folderProgress = computeFolderProgress(v.root, r.counts)
 			}
 			v.refreshGrid()
-			// selectNextUnreadComic runs before restoreRememberedChild:
-			// a folder previously browsed into a subfolder from would
-			// otherwise always re-select that subfolder instead of ever
-			// reaching a comic, defeating the whole point of the setting.
-			if v.selected < 0 && enteringFolder && v.selectNextUnread {
+			// Runs before restoreRememberedChild, and unconditionally (no
+			// v.selected<0 guard): for other enteringFolder callers
+			// v.selected is already -1 here (different folder, identity-
+			// preserve found nothing), and for View.Refresh it overrides
+			// the just-closed comic's own preserved selection on purpose.
+			if enteringFolder && v.selectNextUnread {
 				v.selectNextUnreadComic(r.resumeOK, r.resumeIsFolder, r.resumeKey)
 			}
 			if v.selected < 0 {

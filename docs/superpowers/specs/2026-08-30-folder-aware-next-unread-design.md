@@ -135,15 +135,19 @@ below (steps 2-6, over already-fetched data) runs inside the dispatch callback.
    `SetFolderRead`), whose `fakeEngine` test double will need the new method too. Signature TBD at plan
    time (whether `ResumeKind` crosses into `internal/library` as-is or is translated into a shape more
    local to this package, similar to `view.go`'s own `selectedItemKey{isFolder, folderID, hash}`).
-2. **Comic pointer** (`kind=comic`, hash `C`): locate `C` among F's *direct* comics in natural order; the
-   target is the next unread comic after that position, reusing `nextUnreadComicIndex`'s existing
-   position-based fallback (skip to the first unread comic anywhere in F's direct comics if the immediate
-   next slot doesn't exist or is already read). `nextUnreadComicIndex` itself needs a small signature
-   change to take this anchor position as a parameter (falling back to its current from-scratch scan only
-   when there's no anchor at all — the cold-start case in step 4/5 below), rather than always deriving the
-   anchor by scanning for the last `Read` comic. Also falls to step 4 if `C` no longer appears among F's
-   direct comics at all (moved/deleted since the pointer was recorded — the comic-pointer analogue of step
-   3's "folder path no longer exists" case). Found → select, done.
+2. **Comic pointer** (`kind=comic`, hash `C`): locate `C` among F's *direct* comics in natural order. The
+   pointer is bumped on every close regardless of whether `C` was actually finished (see the write-path
+   touch trigger above), so if `C` itself is still unread, `C` *is* the target — select it directly,
+   matching `nextUnreadComicIndex`'s own "in-progress comic still selected" rule (only the comic *before*
+   the target needs to be fully `Read`). Only when `C` is already `Read` does the target become the next
+   unread comic after that position, reusing `nextUnreadComicIndex`'s existing position-based fallback
+   (skip to the first unread comic anywhere in F's direct comics if the immediate next slot doesn't exist
+   or is already read). `nextUnreadComicIndex` itself needs a small signature change to take this anchor
+   position as a parameter (falling back to its current from-scratch scan only when there's no anchor at
+   all — the cold-start case in step 4/5 below), rather than always deriving the anchor by scanning for the
+   last `Read` comic. Also falls to step 4 if `C` no longer appears among F's direct comics at all
+   (moved/deleted since the pointer was recorded — the comic-pointer analogue of step 3's "folder path no
+   longer exists" case). Found → select, done.
 3. **Folder pointer** (`kind=folder`, path `B`): if `B` still exists among F's children (as a `Node` with
    its own `ID`) and `folderProgress[B.ID].complete < folderProgress[B.ID].total` (still has unread content
    anywhere in its subtree — the same aggregate already computed for progress bars, keyed by folder ID,

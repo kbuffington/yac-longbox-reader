@@ -601,6 +601,29 @@ func TestResumeSelectionIndex_ComicPointer_SelectsNextAfterIt(t *testing.T) {
 	}
 }
 
+// TestResumeSelectionIndex_ComicPointer_StillUnread_SelectsItDirectly is
+// the regression test for a real report: closing a comic without
+// finishing it (e.g. opened, read one page, closed) still bumps the
+// folder's resume pointer to that comic's hash. Re-entering the folder
+// must land back on that same in-progress comic, not skip past it to
+// whatever comes next -- mirroring nextUnreadComicIndex's own
+// "in-progress comic still selected" rule (see
+// TestNextUnreadComicIndex_InProgressComicStillSelected).
+func TestResumeSelectionIndex_ComicPointer_StillUnread_SelectsItDirectly(t *testing.T) {
+	path := []*Node{{Folder: yacreader.Folder{ID: 1, Path: "/A", Name: "A"}}}
+	comics := []yacreader.Comic{
+		{Hash: "a1", Title: "A 1", Read: true},
+		{Hash: "a2", Title: "A 2", Read: false, HasBeenOpened: true, CurrentPage: 0},
+		{Hash: "a3", Title: "A 3", Read: false},
+	}
+	items := buildItems(path, comics, false, false, false)
+
+	got := resumeSelectionIndex(items, nil, true, false, "a2")
+	if got < 0 || items[got].comic.Hash != "a2" {
+		t.Errorf("resumeSelectionIndex() = %d, want the index of a2 (in progress, not yet finished)", got)
+	}
+}
+
 func TestResumeSelectionIndex_ComicPointer_HashGone_FallsBackToColdStart(t *testing.T) {
 	path := []*Node{{Folder: yacreader.Folder{ID: 1, Path: "/A", Name: "A"}}}
 	comics := []yacreader.Comic{
@@ -2930,7 +2953,8 @@ func TestView_SelectNextUnreadInFolder_SubfolderMemoryDoesNotStealSelection(t *t
 
 // TestSelectNextUnread_ResumesIntoSubfolder_ThenBackToOwnComic: A (3
 // issues, A-1 read) has subfolder B (5 issues); resume pointer says B ->
-// entering A selects B. Pointer then says A-2 -> entering A selects A-3.
+// entering A selects B. Pointer then says A-2 (still unread) -> entering
+// A resumes on A-2 itself, not whatever comes after it.
 func TestSelectNextUnread_ResumesIntoSubfolder_ThenBackToOwnComic(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{
@@ -2985,8 +3009,8 @@ func TestSelectNextUnread_ResumesIntoSubfolder_ThenBackToOwnComic(t *testing.T) 
 	v.refreshComicsAndGrid(true, func() {})
 	drainUntil(t, pending, func() bool { return v.selected >= 0 })
 
-	if v.cachedItems[v.selected].comic == nil || v.cachedItems[v.selected].comic.Hash != "a3" {
-		t.Fatalf("selected = %+v, want a3 (A itself was more recently touched than B)", v.cachedItems[v.selected])
+	if v.cachedItems[v.selected].comic == nil || v.cachedItems[v.selected].comic.Hash != "a2" {
+		t.Fatalf("selected = %+v, want a2 (A itself was more recently touched than B, and a2 is still unread so it's the target itself)", v.cachedItems[v.selected])
 	}
 }
 
@@ -3214,6 +3238,42 @@ func TestView_Refresh_RestoresOpenedComicSelectionAfterReorder(t *testing.T) {
 	v.Refresh() // what main.go calls when swapping content back from the Reader
 	drainUntil(t, pending, func() bool {
 		return v.selected >= 0 && v.cachedItems[v.selected].comic.Hash == "h1"
+	})
+}
+
+// Returning from the Reader with "select next unread" on should advance
+// past a comic that was just finished, not leave it selected.
+func TestView_Refresh_SelectNextUnreadEnabled_AdvancesPastFinishedComic(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {
+				{ID: 1, FolderID: 1, Hash: "h1", FileName: "a.cbz", Read: false},
+				{ID: 2, FolderID: 1, Hash: "h2", FileName: "b.cbz", Read: false},
+			},
+		},
+		folderResume: map[string]fakeResume{"/": {isFolder: false, key: "h1"}},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	v.SetSelectNextUnreadInFolder(true)
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	v.activateItem(0) // "opens" h1 (onOpenComic is a no-op stub here)
+
+	// Simulate finishing it while the Reader was showing.
+	engine.comics[1][0].Read = true
+
+	v.Refresh() // what main.go calls when swapping content back from the Reader
+	drainUntil(t, pending, func() bool {
+		return v.selected >= 0 && v.cachedItems[v.selected].comic.Hash == "h2"
 	})
 }
 
