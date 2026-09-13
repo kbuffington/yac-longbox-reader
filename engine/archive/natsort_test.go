@@ -13,6 +13,9 @@ func TestNaturalLess(t *testing.T) {
 		{"page02.png", "page10.png", true},
 		{"a.png", "b.png", true},
 		{"page1.png", "page1.png", false},
+		{"apple", "Banana", true},
+		{"Zebra", "apple", false},
+		{"v1 (1993-2003)", "X-Men Unlimited - X-Men Green (2022)", true},
 	}
 	for _, c := range cases {
 		got := NaturalLess(c.a, c.b)
