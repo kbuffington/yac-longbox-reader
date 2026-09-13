@@ -3,7 +3,9 @@ package archive
 // NaturalLess reports whether a should sort before b using natural
 // (human-friendly) ordering: embedded digit runs compare numerically
 // instead of lexicographically, so "page2.png" sorts before "page10.png"
-// (and "page02.png" sorts the same as "page2.png").
+// (and "page02.png" sorts the same as "page2.png"); letters compare
+// case-insensitively (ASCII only), so "apple" sorts before "Banana"
+// rather than all-uppercase names sorting before all-lowercase ones.
 func NaturalLess(a, b string) bool {
 	i, j := 0, 0
 	for i < len(a) && j < len(b) {
@@ -26,8 +28,8 @@ func NaturalLess(a, b string) bool {
 			}
 			continue
 		}
-		if ca != cb {
-			return ca < cb
+		if fa, fb := toLowerASCII(ca), toLowerASCII(cb); fa != fb {
+			return fa < fb
 		}
 		i++
 		j++
@@ -36,6 +38,13 @@ func NaturalLess(a, b string) bool {
 }
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
+
+func toLowerASCII(c byte) byte {
+	if c >= 'A' && c <= 'Z' {
+		return c + ('a' - 'A')
+	}
+	return c
+}
 
 func stripLeadingZeros(s string) string {
 	i := 0
