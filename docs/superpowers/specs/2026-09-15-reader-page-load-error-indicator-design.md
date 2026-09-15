@@ -101,9 +101,45 @@ to drop the decode-success clause, keeping only the durable-write half.
 `PeekPage` needs no structural change — it has no side effects beyond `pageImage`, so its only realistic
 error was already going to be `ErrPageLoadFailed`.
 
+`CurrentPageImage` (`return s.pageImage(s.current)`) also needs no structural change for the same reason —
+every error it can return is already `ErrPageLoadFailed`-wrapped. It's called by `enginestate.State.OpenComic`
+(see below), which is where the opening/resumed page's failure mode actually needs new handling.
+
 Nothing here touches `engine/cache`: the `Prefetcher` already swallows a background decode error and lets
 it "surface again on-demand at read time" (`prefetch.go:80`) — a failed decode is still never cached as
 failed, so revisiting the page retries the decode. That's existing, unchanged behavior; not in scope here.
+
+## internal/enginestate/state.go (OpenComic)
+
+The single most likely trigger for this whole feature — a broken page sitting at exactly the position a
+comic opens or resumes to — currently never reaches any of the above. `OpenComic` (`state.go:182-212`)
+calls `sess.CurrentPageImage()` right after `comic.Open` succeeds and treats *any* error from it as fatal:
+it closes the freshly-opened session and returns the error, without ever committing `sess` to `s.session`.
+The comic never actually opens; the caller (`cmd/longbox-reader/main.go`, below) shows this via the exact
+popup this design is replacing. Since `CurrentPageImage`'s only possible error is now always
+`ErrPageLoadFailed` (see above), that guard needs to distinguish "the archive itself is fine, just this one
+page's pixels aren't" from a genuinely fatal open:
+
+```go
+img, err := sess.CurrentPageImage()
+if err != nil && !errors.Is(err, comic.ErrPageLoadFailed) {
+	sess.Close()
+	return nil, err
+}
+s.session = sess
+s.sessionFolderID = c.FolderID
+s.sessionHash = c.Hash
+return img, err
+```
+
+`img` is `nil` and `err` is the wrapped sentinel when the opening page fails to decode; the session is still
+committed either way, so the Reader still opens (with an inline error on that page) and `CloseComic` works
+normally afterward. This preserves the exact invariant the surrounding comment already documents — "only
+commit `sess` to `s.session` once ... comic.Open succeeding only means the archive opened and listed at
+least one page, not that page 0 is valid image data" — the failure mode that comment warns about (a
+never-closed session permanently tripping the "already open" guard) is specifically avoided by *always*
+committing `sess` once `comic.Open` itself succeeds, decode outcome aside. The doc comment is updated to
+describe this rather than the old "only commit once decoded" framing.
 
 ## spread.go
 
@@ -206,10 +242,82 @@ func (v *View) showSpread(left, right image.Image, hasRight, showMore, leftFaile
 }
 ```
 
-All four call sites (`turnToSpreadPlain`, `turnToSpreadAuto`, `resolveFromAndShow`, and the initial
-single-page-mode call in `New`) pass their now-available flags through (the initial call passes
-`false, false` — `opts.FirstPage` was already fetched successfully by `enginestate.State.OpenComic` before
-a `View` is even constructed, per that call's existing comment).
+`turnToSpreadPlain`, `turnToSpreadAuto`, and `resolveFromAndShow` pass their now-available flags straight
+through. The fourth call site — `New`'s own initial single-page-mode render (`v.showSpread(opts.FirstPage,
+nil, false, false)`, since two-page modes instead route the initial render through `v.turnToSpread`, which
+gets its flags the normal way) — needs a new `Options` field, because `opts.FirstPage` is no longer
+guaranteed to have decoded successfully (see the `OpenComic` section above):
+
+```go
+// FirstPage is the comic's current page, already fetched by the caller
+// via enginestate.State.OpenComic — nil when FirstPageFailed is true.
+FirstPage image.Image
+// FirstPageFailed is true when the opening/resumed page itself failed to
+// decode (enginestate.State.OpenComic still succeeds in that case — see
+// its own doc comment) -- New's initial single-page-mode render passes
+// this through to showSpread instead of assuming success.
+FirstPageFailed bool
+```
+
+`New`'s initial call becomes `v.showSpread(opts.FirstPage, nil, false, false, opts.FirstPageFailed, false)`.
+
+## cmd/longbox-reader/main.go (openComicInReader)
+
+Two spots here need the same `errors.Is(err, comic.ErrPageLoadFailed)` treatment, both currently folded
+into `openComicInReader`'s single `if err != nil { a.backToLibrary(); dialog.ShowError(err, a.win); return
+}` (lines 478-481) — today, either one discards a comic that (per the `OpenComic` section above) may
+already be fully open and sitting in `a.state`, forcing it closed via `backToLibrary` for a failure this
+design otherwise treats as recoverable:
+
+1. `a.state.OpenComic(c)`'s own result, per the section above.
+2. The `landOnLastPageIfRead` branch's corrective jump, `a.state.SetCurrentPage(a.state.PageCount() - 1)`
+   (line 472) — structurally the same "jump to a specific page after opening" case
+   `syncCurrentPageForSpread` already tolerates elsewhere in this design, so it needs the same tolerance
+   here for the same reason.
+
+```go
+a.worker.Submit(func() (any, error) {
+	img, err := a.state.OpenComic(c)
+	if err != nil && !errors.Is(err, comic.ErrPageLoadFailed) {
+		return nil, err
+	}
+	if landOnLastPageIfRead && c.Read && a.state.CurrentPage() != a.state.PageCount()-1 {
+		img, err = a.state.SetCurrentPage(a.state.PageCount() - 1)
+		if err != nil && !errors.Is(err, comic.ErrPageLoadFailed) {
+			return nil, err
+		}
+	}
+	return img, err
+}, func(result any, err error) {
+	fyne.Do(func() {
+		loading.Stop()
+		if err != nil && !errors.Is(err, comic.ErrPageLoadFailed) {
+			a.backToLibrary()
+			dialog.ShowError(err, a.win)
+			return
+		}
+		firstPage, _ := result.(image.Image)
+		a.currentComic = c
+		view := reader.New(a.win, a.worker, a.state, reader.Options{
+			...
+			FirstPage:       firstPage,
+			FirstPageFailed: errors.Is(err, comic.ErrPageLoadFailed),
+			...
+		})
+		...
+	})
+})
+```
+
+The callback's `result.(image.Image)` becomes a comma-ok assertion (`firstPage, _ := result.(image.Image)`)
+rather than the current single-value form: when `img` is a nil `image.Image` returned alongside
+`ErrPageLoadFailed`, converting it into the worker closure's declared `(any, error)` return type yields a
+true nil `any` (interface-to-interface conversion of a nil value carries no dynamic type), and a single-value
+type assertion on a nil `any` panics rather than failing gracefully. This is a real, previously-unreachable
+edge case — today every success path returns a genuinely decoded image, never `nil`.
+
+`main.go` gains new imports of `"errors"` and `"longbox-reader/engine/comic"` (neither currently imported
+there).
 
 ## pagearea.go
 
@@ -263,6 +371,17 @@ func (p *pageArea) SetLoadErrors(left, right bool) {
 	setVisible(p.leftError, left)
 	setVisible(p.rightError, right)
 }
+
+// setVisible is a small new helper (no equivalent exists yet in this
+// package) -- ShowMoreIndicator's existing if Show() else Hide() body,
+// generalized so SetLoadErrors doesn't repeat it twice.
+func setVisible(obj fyne.CanvasObject, visible bool) {
+	if visible {
+		obj.Show()
+	} else {
+		obj.Hide()
+	}
+}
 ```
 
 `pageSpreadLayout.Layout` grows two more objects in its list and centers each error card over its own
@@ -300,9 +419,23 @@ so the card renders over a blank letterbox-colored area, not stale art.
   page that then transitions read→unread.
 - `spread.go`: table-driven cases for `resolveArbitrary`/`resolveFrom` where `fetchLeft` fails,
   `peekRight` fails, and both fail — asserting `leftFailed`/`rightFailed` land correctly and the resolution
-  still completes (no early abort) with `showMore` never set from a failed slot.
+  still completes (no early abort) with `showMore` never set from a failed slot. `resolveArbitrary`'s
+  `target != left` branch needs its own explicit cases too (both a `fetchLeft(target)` failure and a
+  `peekRight(left)` failure) — unlike every other branch, which image field a failure maps to
+  (`leftImg`/`rightImg`) there depends on `peekRight(left)`'s wide-check result, not fixed 1:1 on which
+  callback failed, so it's the one spot the general "thread a bool alongside each image variable" approach
+  is least obvious from the code shape alone.
 - `pagearea.go`: `SetLoadErrors` show/hide behavior, and a layout-position assertion that each card centers
   over its own slot's box in both single- and two-page layouts.
 - `view.go`/`view_autodetect.go`: a failing `SetCurrentPage`/`PeekPage` (via a fake `Engine` returning
   `comic.ErrPageLoadFailed`) results in `showSpread` being called with the right failed flags and no
   `dialog.ShowError`, while a non-sentinel error still triggers the popup exactly as today.
+- `enginestate`: `OpenComic` against a comic whose first/resumed page is undecodable — asserts the session
+  is still committed (a second `OpenComic` call correctly reports "already open" rather than succeeding, and
+  `CloseComic` works normally), the returned image is `nil`, and the returned error satisfies
+  `errors.Is(err, comic.ErrPageLoadFailed)`. Update/replace the existing
+  `state_test.go:715-717` case, which currently asserts this scenario is a hard failure.
+- `cmd/longbox-reader`: `openComicInReader` with a broken opening page reaches the Reader view (no
+  `backToLibrary`/popup) with `FirstPageFailed: true`; with `landOnLastPageIfRead` additionally set and the
+  last page itself broken, same outcome via the second call site. A genuinely fatal `OpenComic` error (bad
+  archive) still triggers `backToLibrary` + popup, unchanged.
