@@ -50,7 +50,7 @@ func (v *View) turnToSpreadAuto(target int) {
 			res := result.(spreadResolution)
 			v.spreadAnchors = []int{res.left}
 			v.curSpread = res
-			v.showSpread(res.leftImg, res.rightImg, res.hasRight, res.showMore)
+			v.showSpread(res.leftImg, res.rightImg, res.hasRight, res.showMore, res.leftFailed, res.rightFailed)
 		})
 	})
 }
@@ -140,7 +140,7 @@ func (v *View) resolveFromAndShow(anchor int, push bool) {
 				v.spreadAnchors = append(v.spreadAnchors, res.left)
 			}
 			v.curSpread = res
-			v.showSpread(res.leftImg, res.rightImg, res.hasRight, res.showMore)
+			v.showSpread(res.leftImg, res.rightImg, res.hasRight, res.showMore, res.leftFailed, res.rightFailed)
 		})
 	})
 }

@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"errors"
 	"image"
 	"image/color"
 	"image/draw"
@@ -12,6 +13,7 @@ import (
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
 
+	"longbox-reader/engine/comic"
 	"longbox-reader/internal/engineworker"
 )
 
@@ -111,6 +113,9 @@ func (f *fakeEngine) PrevPage() (image.Image, error) {
 // actually reached.
 func (f *fakeEngine) SetCurrentPage(i int) (image.Image, error) {
 	if f.seekErr != nil {
+		if errors.Is(f.seekErr, comic.ErrPageLoadFailed) {
+			f.current = i // load failures still advance position -- see engine/comic.Session.SetCurrentPage
+		}
 		return nil, f.seekErr
 	}
 	f.current = i
@@ -440,6 +445,102 @@ func drainOne(t *testing.T, pending chan func()) {
 		fn()
 	case <-time.After(2 * time.Second):
 		t.Fatal("expected a dispatched UI update, got none within 2s")
+	}
+}
+
+// TestView_TurnToSpreadPlain_LeftLoadFailure_ShowsErrorNotDialog covers
+// the plain (non-auto-detect) single-page path: a load failure shows the
+// inline card, not a popup, and navigation position still advances.
+func TestView_TurnToSpreadPlain_LeftLoadFailure_ShowsErrorNotDialog(t *testing.T) {
+	_ = test.NewApp()
+	worker := engineworker.New()
+	defer worker.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	engine := &fakeEngine{pages: testPages(3), seekErr: comic.ErrPageLoadFailed}
+	v, pending := newTestView(win, worker, engine, testPage(), func() {})
+
+	v.turnToSpreadPlain(1)
+	drainOne(t, pending)
+
+	if !v.pageArea.leftError.Visible() {
+		t.Error("leftError not visible after a load-failure navigation")
+	}
+	if v.busy {
+		t.Error("v.busy = true after the navigation completed, want false (must not get stuck)")
+	}
+	if engine.current != 1 {
+		t.Errorf("engine.current = %d, want 1 (position still advances on a load failure)", engine.current)
+	}
+}
+
+// TestView_TurnToSpreadPlain_NonLoadFailure_StillShowsDialog confirms a
+// genuine non-load error (progress persistence, checkpoint push) keeps
+// today's popup behavior -- this test only asserts the error reaches
+// showSpread's caller unchanged (busy resets, position doesn't advance).
+// It can't assert dialog.ShowError was actually called -- that's a real
+// Fyne dialog with no test hook in this package -- so this only proves
+// the popup path was NOT bypassed (no inline card shown), not that the
+// dialog itself appeared.
+func TestView_TurnToSpreadPlain_NonLoadFailure_StillShowsDialog(t *testing.T) {
+	_ = test.NewApp()
+	worker := engineworker.New()
+	defer worker.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	wantErr := errors.New("boom")
+	engine := &fakeEngine{pages: testPages(3), seekErr: wantErr}
+	v, pending := newTestView(win, worker, engine, testPage(), func() {})
+
+	v.turnToSpreadPlain(1)
+	drainOne(t, pending)
+
+	if v.pageArea.leftError.Visible() {
+		t.Error("leftError visible for a non-load-failure error, want it to stay hidden (popup path instead)")
+	}
+	if v.busy {
+		t.Error("v.busy = true after the navigation completed, want false")
+	}
+	if engine.current != 0 {
+		t.Errorf("engine.current = %d, want 0 (a non-load failure must not advance position)", engine.current)
+	}
+}
+
+// TestView_ShowSpread_LoadErrors_DrivePageAreaCard confirms showSpread's
+// new parameters reach pageArea.SetLoadErrors correctly, independent of
+// navigation (isolating this from turnToSpreadPlain's own logic, mirroring
+// the existing TestView_ShowSpread_* crop tests' style).
+func TestView_ShowSpread_LoadErrors_DrivePageAreaCard(t *testing.T) {
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	engine := &fakeEngine{pages: testPages(3)}
+	v, _ := newTestView(win, nil, engine, testPage(), func() {})
+
+	v.showSpread(nil, testPage(), true, false, true, false)
+
+	if !v.pageArea.leftError.Visible() || v.pageArea.rightError.Visible() {
+		t.Errorf("leftError.Visible()=%v rightError.Visible()=%v, want true, false",
+			v.pageArea.leftError.Visible(), v.pageArea.rightError.Visible())
+	}
+}
+
+// TestView_New_FirstPageFailed_ShowsErrorImmediately covers the single-
+// page-mode initial render: Options.FirstPageFailed must reach the card
+// on construction, since enginestate.State.OpenComic can now hand back a
+// nil FirstPage with a load failure already known (see Task 2).
+func TestView_New_FirstPageFailed_ShowsErrorImmediately(t *testing.T) {
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	engine := &fakeEngine{pages: testPages(3)}
+	pending := make(chan func(), 8)
+	opts := Options{
+		FirstPage:          nil,
+		FirstPageFailed:    true,
+		OnBack:             func() {},
+		BackgroundBlack:    true,
+		PageMode:           PageDisplaySingle,
+		OnToggleFullScreen: testToggleFullScreen(win),
+	}
+	v := newView(win, nil, engine, opts, func(fn func()) { pending <- fn })
+
+	if !v.pageArea.leftError.Visible() {
+		t.Error("leftError not visible immediately after construction with FirstPageFailed=true")
 	}
 }
 
@@ -818,7 +919,7 @@ func TestView_ShowSpread_ShowMoreCase_RightStaysHiddenWhenDetectBordersOn(t *tes
 	v, _ := newTestViewWithDetectBorders(win, worker, engine, testBorderedPage(), true, nil)
 	win.SetContent(v.CanvasObject())
 
-	v.showSpread(testBorderedPage(), testBorderedPage(), false, true)
+	v.showSpread(testBorderedPage(), testBorderedPage(), false, true, false, false)
 
 	if v.pageImageRight.Image != nil {
 		t.Error("pageImageRight.Image != nil for the showMore case, want nil (right is deferred, never displayed)")

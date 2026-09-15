@@ -20,6 +20,7 @@
 package reader
 
 import (
+	"errors"
 	"image"
 	"image/color"
 	"time"
@@ -30,6 +31,7 @@ import (
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/layout"
 
+	"longbox-reader/engine/comic"
 	"longbox-reader/internal/engineworker"
 )
 
@@ -224,9 +226,16 @@ type Options struct {
 	// placeholder instead).
 	Title     string
 	CoverPath string
-	// FirstPage is the comic's current page, already fetched by the
-	// caller via enginestate.State.OpenComic.
+	// FirstPage is the comic's current page, already fetched by the caller
+	// via enginestate.State.OpenComic -- nil when FirstPageFailed is true.
 	FirstPage image.Image
+	// FirstPageFailed is true when the opening/resumed page itself failed
+	// to decode (enginestate.State.OpenComic still succeeds in that case --
+	// see its own doc comment). New's initial single-page-mode render
+	// passes this through to showSpread instead of assuming success (two-
+	// page modes instead route the initial render through turnToSpread,
+	// which gets its own flags the normal way).
+	FirstPageFailed bool
 	// Read is whether this comic was already marked read at the moment
 	// it was opened. Reader starts with its bars shown instead of hidden
 	// in that case, so that it's obvious an issue has already been finished.
@@ -407,7 +416,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 		// firstPage was already fetched by enginestate.State.OpenComic
 		// before this View was constructed (see this func's own doc
 		// comment), so there's nothing left to fetch.
-		v.showSpread(opts.FirstPage, nil, false, false)
+		v.showSpread(opts.FirstPage, nil, false, false, opts.FirstPageFailed, false)
 	} else {
 		// Two-page modes route the initial render through the same
 		// worker round trip every other navigation uses, so a resumed
@@ -498,13 +507,13 @@ func (v *View) typedKey(e *fyne.KeyEvent) {
 // -- same reasoning as showBars' v.barsLayer.Refresh() call: a child's
 // own Show()/Hide() doesn't itself trigger its parent container's
 // Layout.
-func (v *View) showSpread(left, right image.Image, hasRight, showMore bool) {
-	if v.detectBorders {
+func (v *View) showSpread(left, right image.Image, hasRight, showMore, leftFailed, rightFailed bool) {
+	if v.detectBorders && !leftFailed {
 		left = cropToContent(left, v.borderSensitive)
 	}
 	v.pageImageLeft.Image = left
 	if hasRight {
-		if v.detectBorders {
+		if v.detectBorders && !rightFailed {
 			right = cropToContent(right, v.borderSensitive)
 		}
 		v.pageImageRight.Image = right
@@ -514,6 +523,7 @@ func (v *View) showSpread(left, right image.Image, hasRight, showMore bool) {
 		v.pageImageRight.Hide()
 	}
 	v.pageArea.ShowMoreIndicator(showMore)
+	v.pageArea.SetLoadErrors(leftFailed, rightFailed)
 	v.pageArea.Refresh()
 	v.progressBar.SetCurrentPage(v.state.CurrentPage())
 	v.progressRing.SetProgress(float64(v.state.CurrentPage()+1) / float64(v.state.PageCount()))
@@ -995,8 +1005,9 @@ func (v *View) turnToSpread(target int) {
 // path uses spread.go's spreadResolution instead (see
 // view_autodetect.go).
 type spreadResult struct {
-	left, right image.Image
-	hasRight    bool
+	left, right             image.Image
+	hasRight                bool
+	leftFailed, rightFailed bool
 }
 
 // turnToSpreadPlain is today's unmodified resolution: pure
@@ -1016,20 +1027,28 @@ func (v *View) turnToSpreadPlain(target int) {
 	v.busy = true
 	v.worker.Submit(func() (any, error) {
 		leftImg, err := v.state.SetCurrentPage(left)
+		leftFailed := false
 		if err != nil {
-			return nil, err
+			if !errors.Is(err, comic.ErrPageLoadFailed) {
+				return nil, err
+			}
+			leftFailed = true
 		}
 		var rightImg image.Image
+		rightFailed := false
 		if hasRight {
 			rightImg, err = v.state.PeekPage(right)
 			if err != nil {
-				return nil, err
+				if !errors.Is(err, comic.ErrPageLoadFailed) {
+					return nil, err
+				}
+				rightFailed = true
 			}
 		}
 		if err := v.syncCurrentPageForSpread(target, left, right, hasRight, total); err != nil {
 			return nil, err
 		}
-		return spreadResult{left: leftImg, right: rightImg, hasRight: hasRight}, nil
+		return spreadResult{left: leftImg, right: rightImg, hasRight: hasRight, leftFailed: leftFailed, rightFailed: rightFailed}, nil
 	}, func(result any, err error) {
 		v.dispatch(func() {
 			v.busy = false
@@ -1038,7 +1057,7 @@ func (v *View) turnToSpreadPlain(target int) {
 				return
 			}
 			res := result.(spreadResult)
-			v.showSpread(res.left, res.right, res.hasRight, false)
+			v.showSpread(res.left, res.right, res.hasRight, false, res.leftFailed, res.rightFailed)
 		})
 	})
 }
@@ -1053,7 +1072,10 @@ func (v *View) syncCurrentPageForSpread(target, left, right int, hasRight bool, 
 		return nil
 	}
 	_, err := v.state.SetCurrentPage(desired)
-	return err
+	if err != nil && !errors.Is(err, comic.ErrPageLoadFailed) {
+		return err
+	}
+	return nil
 }
 
 // nextPage/prevPage step from whatever's actually on screen. Single-page
