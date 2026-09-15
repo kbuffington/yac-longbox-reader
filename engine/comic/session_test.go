@@ -3,6 +3,8 @@ package comic
 import (
 	"archive/zip"
 	"database/sql"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -712,5 +714,132 @@ func TestCheckpointReset_NilWriter_ReturnsNil(t *testing.T) {
 	store := newTestStore(t)
 	if err := CheckpointReset(store, nil, "nilreset-hash"); err != nil {
 		t.Fatalf("CheckpointReset() with nil writer error = %v, want nil", err)
+	}
+}
+
+// newBadPageZip creates a temp .cbz with pageCount recognized image-name
+// entries ("page1.jpg", "page2.jpg", ...); the entry at badIndex (0-based)
+// contains bytes that open fine (archive.OpenZip only filters by
+// extension, see isImageName) but fail to decode as an image. Every
+// other entry is a placeholder too -- these tests never navigate to a
+// page other than badIndex, so no entry needs to be real image data.
+// Mirrors internal/enginestate/state_test.go's identical fixture.
+func newBadPageZip(t *testing.T, pageCount, badIndex int) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "bad.cbz")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("create bad.cbz: %v", err)
+	}
+	zw := zip.NewWriter(f)
+	for i := 0; i < pageCount; i++ {
+		entry, err := zw.Create(fmt.Sprintf("page%d.jpg", i+1))
+		if err != nil {
+			t.Fatalf("create zip entry %d: %v", i, err)
+		}
+		content := []byte("placeholder, never decoded by these tests")
+		if i == badIndex {
+			content = []byte("not actually a jpeg")
+		}
+		if _, err := entry.Write(content); err != nil {
+			t.Fatalf("write zip entry %d: %v", i, err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("close zip writer: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close bad.cbz: %v", err)
+	}
+	return path
+}
+
+// TestSession_SetCurrentPage_DecodeFailure_NotLastPage_AdvancesButDoesNotMarkRead
+// covers the core behavior change: a page that fails to decode still
+// advances s.current and persists the position, and (since it's not the
+// last page) does not touch the read flag.
+func TestSession_SetCurrentPage_DecodeFailure_NotLastPage_AdvancesButDoesNotMarkRead(t *testing.T) {
+	store := newTestStore(t)
+	path := newBadPageZip(t, 2, 0) // 2 pages total, page 0 (index 0) is bad
+	s, err := Open(path, "bad-mid-hash", 1, true, store, nil)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	img, err := s.SetCurrentPage(0)
+	if img != nil {
+		t.Errorf("SetCurrentPage() image = %v, want nil", img)
+	}
+	if !errors.Is(err, ErrPageLoadFailed) {
+		t.Fatalf("SetCurrentPage() error = %v, want ErrPageLoadFailed", err)
+	}
+	if s.CurrentPage() != 0 {
+		t.Errorf("CurrentPage() = %d, want 0 (position still advances despite the decode failure)", s.CurrentPage())
+	}
+
+	rec, ok, err := store.Get("bad-mid-hash")
+	if err != nil || !ok {
+		t.Fatalf("store.Get() = %+v, %v, %v", rec, ok, err)
+	}
+	if rec.CurrentPage != 0 {
+		t.Errorf("stored CurrentPage = %d, want 0 (position persisted despite the decode failure)", rec.CurrentPage)
+	}
+	if rec.Read {
+		t.Error("comic should be auto-unmarked read after navigating away from the last page to a page that fails to decode")
+	}
+}
+
+// TestSession_SetCurrentPage_DecodeFailure_LastPage_StillAutoMarksRead
+// covers the last-page auto-mark-read path: the position was reached,
+// which is what triggers the mark -- whether the pixels rendered is
+// orthogonal.
+func TestSession_SetCurrentPage_DecodeFailure_LastPage_StillAutoMarksRead(t *testing.T) {
+	store := newTestStore(t)
+	path := newBadPageZip(t, 1, 0) // 1 page total, and it's bad
+	s, err := Open(path, "bad-last-hash", 0, false, store, nil)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	img, err := s.SetCurrentPage(0)
+	if img != nil {
+		t.Errorf("SetCurrentPage() image = %v, want nil", img)
+	}
+	if !errors.Is(err, ErrPageLoadFailed) {
+		t.Fatalf("SetCurrentPage() error = %v, want ErrPageLoadFailed", err)
+	}
+
+	rec, ok, err := store.Get("bad-last-hash")
+	if err != nil || !ok {
+		t.Fatalf("store.Get() = %+v, %v, %v", rec, ok, err)
+	}
+	if !rec.Read {
+		t.Error("comic should be auto-marked read on reaching the last page, even though its image failed to decode")
+	}
+}
+
+// TestSession_PeekPage_DecodeFailure_ReturnsErrPageLoadFailed confirms
+// PeekPage's error is wrapped the same way, with no side effects (it
+// never touches s.current or the progress store).
+func TestSession_PeekPage_DecodeFailure_ReturnsErrPageLoadFailed(t *testing.T) {
+	store := newTestStore(t)
+	path := newBadPageZip(t, 2, 1) // page index 1 is bad
+	s, err := Open(path, "peek-bad-hash", 0, false, store, nil)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	img, err := s.PeekPage(1)
+	if img != nil {
+		t.Errorf("PeekPage() image = %v, want nil", img)
+	}
+	if !errors.Is(err, ErrPageLoadFailed) {
+		t.Fatalf("PeekPage() error = %v, want ErrPageLoadFailed", err)
+	}
+	if s.CurrentPage() != 0 {
+		t.Errorf("CurrentPage() = %d, want 0 (PeekPage must not move current)", s.CurrentPage())
 	}
 }

@@ -27,6 +27,12 @@ const (
 	checkpointRetryDelay = 250 * time.Millisecond
 )
 
+// ErrPageLoadFailed wraps a page decode/archive-read failure. Callers use
+// errors.Is against it to tell "this page's pixels couldn't be produced"
+// apart from SetCurrentPage/PeekPage's other failure modes (progress
+// persistence, checkpoint push), which a UI needs to handle differently.
+var ErrPageLoadFailed = errors.New("page failed to load")
+
 // Session represents one open comic: its pages, current position, and
 // the prefetch cache backing fast navigation. Session methods are not
 // safe for concurrent use — call them from a single goroutine (e.g. a
@@ -240,7 +246,7 @@ func (s *Session) pageImage(i int) (image.Image, error) {
 	}
 	img, err := decodeArchivePage(s.arc, i)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrPageLoadFailed, err)
 	}
 	s.cache.Put(i, img)
 	return img, nil
@@ -257,17 +263,20 @@ func (s *Session) prefetchForward(i int) {
 	s.prefetch.Ahead(pages)
 }
 
-// SetCurrentPage moves to page i, returning its decoded pixels. Reaching
-// the last page automatically marks the comic read; navigating away from
-// it (to any other page, having previously reached it) automatically
-// clears that flag again -- the read status always reflects whether the
-// last page is the one actually on screen. s.current never advances ahead
-// of what's durably persisted in the Progress Store: it is only updated
-// after the page has decoded successfully AND the current-page write has
-// been committed. If marking/unmarking the comic read fails, that's a
-// best-effort step reported via the returned error, but the
-// already-successfully-decoded page data is still returned rather than
-// discarded.
+// SetCurrentPage moves to page i, returning its decoded pixels. s.current
+// never advances ahead of what's durably persisted in the Progress Store:
+// it is only updated after the current-page write has been committed --
+// regardless of whether the page's image itself decoded successfully (a
+// decode failure is reported via the returned error, wrapping
+// ErrPageLoadFailed, but does not block position tracking; see that
+// sentinel's doc comment). Reaching the last page automatically marks the
+// comic read; navigating away from it (to any other page, having
+// previously reached it) automatically clears that flag again -- the read
+// status always reflects whether the last page is the one actually on
+// screen, independent of whether that page's pixels rendered. If marking/
+// unmarking the comic read fails, that's a best-effort step reported via
+// the returned error, but the already-successfully-decoded page data (if
+// any) is still returned rather than discarded.
 //
 // s.read mirrors the Store's own value so ordinary navigation through
 // the bulk of an unread comic never issues a redundant SetRead/
@@ -277,10 +286,7 @@ func (s *Session) SetCurrentPage(i int) (image.Image, error) {
 	if i < 0 || i >= s.PageCount() {
 		return nil, fmt.Errorf("page index %d out of range (0-%d)", i, s.PageCount()-1)
 	}
-	data, err := s.pageImage(i)
-	if err != nil {
-		return nil, err
-	}
+	data, loadErr := s.pageImage(i)
 	if err := s.progress.SetCurrentPage(s.hash, i); err != nil {
 		return nil, fmt.Errorf("persist current page %d: %w", i, err)
 	}
@@ -308,7 +314,7 @@ func (s *Session) SetCurrentPage(i int) (image.Image, error) {
 		}
 	}
 	s.prefetchForward(i)
-	return data, nil
+	return data, loadErr
 }
 
 // PeekPage returns page i's decoded pixels without changing the session's
