@@ -134,9 +134,8 @@ func TestSpreadFor_TwoPageCover_OddTotal_LastSpreadIsFullPair(t *testing.T) {
 // double: pages maps a page index to the image it should "fetch," and
 // calls records every index actually requested, so tests can assert
 // exactly which pages a resolution did/didn't touch (e.g. that a wide
-// left page skips fetching its would-be right partner entirely). fails,
-// if set, makes fetch return comic.ErrPageLoadFailed for that page index
-// instead of its pages[] entry.
+// left page skips fetching its would-be right partner entirely). fails
+// makes fetch return comic.ErrPageLoadFailed for that page index.
 type fetchTracker struct {
 	pages map[int]image.Image
 	fails map[int]bool
@@ -313,13 +312,9 @@ func TestResolveArbitrary_BothFail_ResolutionStillCompletes(t *testing.T) {
 	}
 }
 
-// TestResolveArbitrary_TargetNotLeft_FetchLeftTargetFails covers the one
-// branch (target != left) where a failure's image field isn't a fixed
-// 1:1 mapping from which callback failed: in the fallthrough (neither
-// page wide) case, targetImg (fetchLeft(target)'s result) becomes the
-// resolution's rightImg -- target displays as the spread's right member
-// here -- so a fetchLeft(target) failure surfaces as rightFailed, not
-// leftFailed.
+// TestResolveArbitrary_TargetNotLeft_FetchLeftTargetFails: in this
+// branch, target becomes rightImg, so its failure surfaces as
+// rightFailed, not leftFailed.
 func TestResolveArbitrary_TargetNotLeft_FetchLeftTargetFails(t *testing.T) {
 	f := &fetchTracker{pages: map[int]image.Image{21: tallTestImage()}, fails: map[int]bool{22: true}}
 	res, err := resolveArbitrary(PageDisplayTwoPageCover, 23, 22, f.fetch, f.fetch)
@@ -334,11 +329,8 @@ func TestResolveArbitrary_TargetNotLeft_FetchLeftTargetFails(t *testing.T) {
 	}
 }
 
-// TestResolveArbitrary_TargetNotLeft_PeekRightLeftFails covers the same
-// branch's other callback: peekRight(left)'s result becomes leftImg
-// (left is genuinely the resolution's left here), so a peekRight(left)
-// failure surfaces as leftFailed, not rightFailed -- the mirror image of
-// the test above.
+// TestResolveArbitrary_TargetNotLeft_PeekRightLeftFails: the mirror
+// image -- left becomes leftImg here, so its failure is leftFailed.
 func TestResolveArbitrary_TargetNotLeft_PeekRightLeftFails(t *testing.T) {
 	f := &fetchTracker{pages: map[int]image.Image{22: tallTestImage()}, fails: map[int]bool{21: true}}
 	res, err := resolveArbitrary(PageDisplayTwoPageCover, 23, 22, f.fetch, f.fetch)

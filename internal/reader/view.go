@@ -229,12 +229,10 @@ type Options struct {
 	// FirstPage is the comic's current page, already fetched by the caller
 	// via enginestate.State.OpenComic -- nil when FirstPageFailed is true.
 	FirstPage image.Image
-	// FirstPageFailed is true when the opening/resumed page itself failed
-	// to decode (enginestate.State.OpenComic still succeeds in that case --
-	// see its own doc comment). New's initial single-page-mode render
-	// passes this through to showSpread instead of assuming success (two-
-	// page modes instead route the initial render through turnToSpread,
-	// which gets its own flags the normal way).
+	// FirstPageFailed is true when the opening/resumed page failed to
+	// decode -- OpenComic still succeeds in that case. Only consulted by
+	// New's initial single-page-mode render; two-page modes get their own
+	// flags via turnToSpread.
 	FirstPageFailed bool
 	// Read is whether this comic was already marked read at the moment
 	// it was opened. Reader starts with its bars shown instead of hidden

@@ -608,12 +608,8 @@ func TestOpenComic_AlreadyOpen_ReturnsError(t *testing.T) {
 }
 
 // TestOpenComic_FailedPageDecode_StillCommitsSession confirms OpenComic
-// commits sess to State.session even when the opening page fails to
-// decode (comic.ErrPageLoadFailed) -- a comic whose archive opens fine
-// but whose first page isn't valid image data must still open (so the
-// Reader can show an inline error on that page), which means a second
-// OpenComic for a different comic now correctly hits the "already open"
-// guard until CloseComic runs, exactly like any other open comic.
+// commits sess even when the opening page fails to decode, so a second
+// OpenComic without CloseComic correctly hits "already open."
 func TestOpenComic_FailedPageDecode_StillCommitsSession(t *testing.T) {
 	root := t.TempDir()
 	libraryDir := filepath.Join(root, ".yacreaderlibrary")
@@ -713,9 +709,6 @@ func TestOpenComic_FailedPageDecode_StillCommitsSession(t *testing.T) {
 		t.Fatalf("OpenComic(bad) = %v, %v, want nil, ErrPageLoadFailed", img, err)
 	}
 
-	// The session is committed even though the page failed to decode, so a
-	// second OpenComic (for a *different* comic) without closing the first
-	// must now report "already open" -- not succeed.
 	goodComics, err := s.ComicsInFolder(2)
 	if err != nil || len(goodComics) != 1 {
 		t.Fatalf("ComicsInFolder(good) = %+v, %v", goodComics, err)
@@ -724,8 +717,6 @@ func TestOpenComic_FailedPageDecode_StillCommitsSession(t *testing.T) {
 		t.Fatal("OpenComic(good) without closing the failed one first = nil error, want \"already open\"")
 	}
 
-	// Closing the stuck-open bad comic, then opening the good one, must
-	// work normally.
 	if err := s.CloseComic(); err != nil {
 		t.Fatalf("CloseComic() error = %v", err)
 	}

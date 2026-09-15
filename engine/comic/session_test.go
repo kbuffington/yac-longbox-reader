@@ -717,13 +717,8 @@ func TestCheckpointReset_NilWriter_ReturnsNil(t *testing.T) {
 	}
 }
 
-// newBadPageZip creates a temp .cbz with pageCount recognized image-name
-// entries ("page1.jpg", "page2.jpg", ...); the entry at badIndex (0-based)
-// contains bytes that open fine (archive.OpenZip only filters by
-// extension, see isImageName) but fail to decode as an image. Every
-// other entry is a placeholder too -- these tests never navigate to a
-// page other than badIndex, so no entry needs to be real image data.
-// Mirrors internal/enginestate/state_test.go's identical fixture.
+// newBadPageZip creates a temp .cbz with pageCount pages; badIndex's
+// entry opens fine but fails to decode as an image.
 func newBadPageZip(t *testing.T, pageCount, badIndex int) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "bad.cbz")
@@ -754,10 +749,6 @@ func newBadPageZip(t *testing.T, pageCount, badIndex int) string {
 	return path
 }
 
-// TestSession_SetCurrentPage_DecodeFailure_NotLastPage_AdvancesButDoesNotMarkRead
-// covers the core behavior change: a page that fails to decode still
-// advances s.current and persists the position, and (since it's not the
-// last page) does not touch the read flag.
 func TestSession_SetCurrentPage_DecodeFailure_NotLastPage_AdvancesButDoesNotMarkRead(t *testing.T) {
 	store := newTestStore(t)
 	path := newBadPageZip(t, 2, 0) // 2 pages total, page 0 (index 0) is bad
@@ -790,10 +781,6 @@ func TestSession_SetCurrentPage_DecodeFailure_NotLastPage_AdvancesButDoesNotMark
 	}
 }
 
-// TestSession_SetCurrentPage_DecodeFailure_LastPage_StillAutoMarksRead
-// covers the last-page auto-mark-read path: the position was reached,
-// which is what triggers the mark -- whether the pixels rendered is
-// orthogonal.
 func TestSession_SetCurrentPage_DecodeFailure_LastPage_StillAutoMarksRead(t *testing.T) {
 	store := newTestStore(t)
 	path := newBadPageZip(t, 1, 0) // 1 page total, and it's bad
@@ -820,9 +807,6 @@ func TestSession_SetCurrentPage_DecodeFailure_LastPage_StillAutoMarksRead(t *tes
 	}
 }
 
-// TestSession_PeekPage_DecodeFailure_ReturnsErrPageLoadFailed confirms
-// PeekPage's error is wrapped the same way, with no side effects (it
-// never touches s.current or the progress store).
 func TestSession_PeekPage_DecodeFailure_ReturnsErrPageLoadFailed(t *testing.T) {
 	store := newTestStore(t)
 	path := newBadPageZip(t, 2, 1) // page index 1 is bad

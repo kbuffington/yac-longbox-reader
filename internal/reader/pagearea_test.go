@@ -482,9 +482,6 @@ func TestPageArea_Layout_MoreIndicator_SeamLineVisible(t *testing.T) {
 	}
 }
 
-// TestPageArea_SetLoadErrors_TogglesCardVisibility covers the cards' own
-// show/hide lifecycle in isolation -- View.showSpread is what actually
-// drives it in practice (see view_test.go).
 func TestPageArea_SetLoadErrors_TogglesCardVisibility(t *testing.T) {
 	left := canvas.NewImageFromResource(nil)
 	right := canvas.NewImageFromResource(nil)
@@ -512,9 +509,6 @@ func TestPageArea_SetLoadErrors_TogglesCardVisibility(t *testing.T) {
 	}
 }
 
-// TestPageArea_Layout_RightHidden_LeftErrorCentersOverFullArea covers
-// single-page mode (and a two-page mode's dangling last page): the
-// failed slot is the whole visible area.
 func TestPageArea_Layout_RightHidden_LeftErrorCentersOverFullArea(t *testing.T) {
 	left := canvas.NewImageFromResource(nil)
 	right := canvas.NewImageFromResource(nil)
@@ -532,11 +526,8 @@ func TestPageArea_Layout_RightHidden_LeftErrorCentersOverFullArea(t *testing.T) 
 	}
 }
 
-// TestPageArea_Layout_MoreIndicator_LeftErrorCentersOverLeftHalf covers
-// the moreIcon-visible branch: left's box is the flush-seam half, and a
-// failed left slot can legitimately coexist with a visible moreIcon (see
-// the design doc's spread.go section -- left failing doesn't prevent
-// right from independently turning out wide).
+// A failed left slot can legitimately coexist with a visible moreIcon --
+// left failing doesn't prevent right from independently turning out wide.
 func TestPageArea_Layout_MoreIndicator_LeftErrorCentersOverLeftHalf(t *testing.T) {
 	left := canvas.NewImageFromResource(nil)
 	right := canvas.NewImageFromResource(nil)
@@ -558,20 +549,9 @@ func TestPageArea_Layout_MoreIndicator_LeftErrorCentersOverLeftHalf(t *testing.T
 	}
 }
 
-// TestPageArea_Layout_OneSideFailed_UsesFixedHalfBoxNotNaturalWidth is
-// the headline scenario (and a real bug this locks in, caught in manual
-// testing against an actual broken comic page): when one slot of a
-// two-page spread failed to load, the successfully-decoded side must
-// NOT be confined to its own natural aspect-derived width via
-// layoutBalancedSpread's math (meant for negotiating between two real
-// pages) -- combined with the failed side's nil-image fallback of
-// totalWidth/2, that shifted the seam off the true midpoint, leaving the
-// real page rendered noticeably off-center with a large dead gap toward
-// the failed side. Both slots instead get a clean, fixed half-width box
-// with the seam at the true midpoint, each flush against the seam
-// (mirroring the moreIcon branch's existing treatment) -- a narrow page
-// still renders narrow (its own aspect ratio, unchanged), but within a
-// predictable half-box rather than a math-negotiated one.
+// Locks in a real bug found in manual testing: layoutBalancedSpread's
+// natural-width math shifted the seam off the true midpoint when one
+// side failed, rendering the good page off-center.
 func TestPageArea_Layout_OneSideFailed_UsesFixedHalfBoxNotNaturalWidth(t *testing.T) {
 	left := canvas.NewImageFromResource(nil)
 	left.Image = image.NewRGBA(image.Rect(0, 0, 100, 1000)) // narrow: natural width 10 at height 100
@@ -582,9 +562,8 @@ func TestPageArea_Layout_OneSideFailed_UsesFixedHalfBoxNotNaturalWidth(t *testin
 	w.Resize(fyne.NewSize(300, 100))
 	p.Resize(fyne.NewSize(300, 100))
 
-	// Contain-fit within a 150-wide half box at height 100: scale=0.1,
-	// width=10 -- same narrow rendering as always, but flush against the
-	// true midpoint (x=150), not layoutBalancedSpread's negotiated seam.
+	// Contain-fit within a 150-wide half box: width=10, flush against
+	// the true midpoint (x=150).
 	wantLeftRightEdge := float32(150)
 	if got := left.Position().X + left.Size().Width; got != wantLeftRightEdge {
 		t.Errorf("left's right edge = %v, want %v (flush against the true-midpoint seam)", got, wantLeftRightEdge)
@@ -605,9 +584,6 @@ func TestPageArea_Layout_OneSideFailed_UsesFixedHalfBoxNotNaturalWidth(t *testin
 	}
 }
 
-// TestPageArea_Layout_BothSidesFailed_EachHalfGetsItsOwnCard covers both
-// slots failing at once: each still gets its own clean half-box with a
-// centered card.
 func TestPageArea_Layout_BothSidesFailed_EachHalfGetsItsOwnCard(t *testing.T) {
 	left := canvas.NewImageFromResource(nil)
 	right := canvas.NewImageFromResource(nil)

@@ -448,9 +448,6 @@ func drainOne(t *testing.T, pending chan func()) {
 	}
 }
 
-// TestView_TurnToSpreadPlain_LeftLoadFailure_ShowsErrorNotDialog covers
-// the plain (non-auto-detect) single-page path: a load failure shows the
-// inline card, not a popup, and navigation position still advances.
 func TestView_TurnToSpreadPlain_LeftLoadFailure_ShowsErrorNotDialog(t *testing.T) {
 	_ = test.NewApp()
 	worker := engineworker.New()
@@ -473,14 +470,8 @@ func TestView_TurnToSpreadPlain_LeftLoadFailure_ShowsErrorNotDialog(t *testing.T
 	}
 }
 
-// TestView_TurnToSpreadPlain_NonLoadFailure_StillShowsDialog confirms a
-// genuine non-load error (progress persistence, checkpoint push) keeps
-// today's popup behavior -- this test only asserts the error reaches
-// showSpread's caller unchanged (busy resets, position doesn't advance).
-// It can't assert dialog.ShowError was actually called -- that's a real
-// Fyne dialog with no test hook in this package -- so this only proves
-// the popup path was NOT bypassed (no inline card shown), not that the
-// dialog itself appeared.
+// Can't assert dialog.ShowError was called (no test hook) -- only that
+// the inline-card path was NOT taken.
 func TestView_TurnToSpreadPlain_NonLoadFailure_StillShowsDialog(t *testing.T) {
 	_ = test.NewApp()
 	worker := engineworker.New()
@@ -504,10 +495,6 @@ func TestView_TurnToSpreadPlain_NonLoadFailure_StillShowsDialog(t *testing.T) {
 	}
 }
 
-// TestView_ShowSpread_LoadErrors_DrivePageAreaCard confirms showSpread's
-// new parameters reach pageArea.SetLoadErrors correctly, independent of
-// navigation (isolating this from turnToSpreadPlain's own logic, mirroring
-// the existing TestView_ShowSpread_* crop tests' style).
 func TestView_ShowSpread_LoadErrors_DrivePageAreaCard(t *testing.T) {
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 	engine := &fakeEngine{pages: testPages(3)}
@@ -521,10 +508,6 @@ func TestView_ShowSpread_LoadErrors_DrivePageAreaCard(t *testing.T) {
 	}
 }
 
-// TestView_New_FirstPageFailed_ShowsErrorImmediately covers the single-
-// page-mode initial render: Options.FirstPageFailed must reach the card
-// on construction, since enginestate.State.OpenComic can now hand back a
-// nil FirstPage with a load failure already known (see Task 2).
 func TestView_New_FirstPageFailed_ShowsErrorImmediately(t *testing.T) {
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 	engine := &fakeEngine{pages: testPages(3)}

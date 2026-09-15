@@ -194,19 +194,10 @@ func (s *State) OpenComic(c yacreader.Comic) (image.Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	// sess is committed to s.session once comic.Open succeeds, regardless
-	// of whether the opening/resumed page's image itself decodes -- comic.Open
-	// succeeding only means the archive opened and listed at least one page
-	// (see its own doc comment), not that the page is valid image data. A
-	// decode failure here is reported via the returned error (wrapping
-	// comic.ErrPageLoadFailed) but does not block committing sess: the
-	// Reader still opens (showing an inline error on that page -- see
-	// internal/reader) and CloseComic works normally afterward. Committing
-	// sess unconditionally on any comic.Open success (not just a decode
-	// success) is what avoids the failure mode this comment used to warn
-	// about: leaving s.session nil after a failed open, permanently
-	// tripping the "already open" guard above once the Reader never got a
-	// chance to call CloseComic.
+	// sess commits even if the page fails to decode (ErrPageLoadFailed) --
+	// only comic.Open itself failing is fatal. Otherwise s.session would
+	// stay nil after a tolerated failure, tripping the "already open"
+	// guard above with no way to CloseComic.
 	img, err := sess.CurrentPageImage()
 	if err != nil && !errors.Is(err, comic.ErrPageLoadFailed) {
 		sess.Close()

@@ -46,9 +46,7 @@ const pageSpreadSeamLineWidth float32 = 1
 const moreIndicatorIconSize float32 = 48
 
 // pageLoadErrorIconSize/Padding/Gap/CornerRadius size the inline
-// "page can't load" card -- same visual treatment as continueIndicator
-// (translucent rounded card, forced-white content via overlayBarColors),
-// centered over the failed slot's own box instead of edge-anchored.
+// "page can't load" card -- same visual treatment as continueIndicator.
 const (
 	pageLoadErrorIconSize     float32 = 48
 	pageLoadErrorPadding      float32 = 16
@@ -58,9 +56,8 @@ const (
 
 var pageLoadErrorLabel = "Page can not be loaded"
 
-// pageLoadError is the inline card shown in place of a page's image when
-// that page failed to decode -- one instance per slot (pageArea's
-// leftError/rightError), positioned by pageSpreadLayout.
+// pageLoadError is the inline card shown when a page fails to decode --
+// one instance per slot, positioned by pageSpreadLayout.
 type pageLoadError struct {
 	widget.BaseWidget
 	bg      *canvas.Rectangle
@@ -91,10 +88,7 @@ func (e *pageLoadError) CreateRenderer() fyne.WidgetRenderer {
 	return widget.NewSimpleRenderer(e.content)
 }
 
-// setVisible is the same if Show() else Hide() shape as the existing
-// ShowMoreIndicator body, generalized so SetLoadErrors doesn't repeat it
-// twice (ShowMoreIndicator itself is untouched -- this is a new shared
-// helper for the two new setters, not a refactor of existing code).
+// setVisible avoids repeating ShowMoreIndicator's if/else shape.
 func setVisible(obj fyne.CanvasObject, visible bool) {
 	if visible {
 		obj.Show()
@@ -172,9 +166,7 @@ func (p *pageArea) ShowMoreIndicator(show bool) {
 	}
 }
 
-// SetLoadErrors shows/hides each slot's inline "page can't load" card --
-// called from View.showSpread whenever a resolved spread has a failed
-// slot (see spread.go's spreadResolution.leftFailed/rightFailed).
+// SetLoadErrors shows/hides each slot's inline "page can't load" card.
 func (p *pageArea) SetLoadErrors(left, right bool) {
 	setVisible(p.leftError, left)
 	setVisible(p.rightError, right)
@@ -204,13 +196,8 @@ func (pageSpreadLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 		seam.Move(fyne.NewPos(half, 0))
 		seam.Resize(fyne.NewSize(pageSpreadSeamLineWidth, size.Height))
 
-		// moreIcon mirrors left's own rendered width (leftSize, from
-		// layoutFlushAgainstSeam's return value above), not the raw
-		// half-box -- preserves the existing
-		// TestPageArea_Layout_MoreIndicator_MatchesLeftsRenderedWidth
-		// behavior exactly. leftError, by contrast, centers over the full
-		// half box (see TestPageArea_Layout_MoreIndicator_LeftErrorCentersOverLeftHalf) --
-		// the two use different boxes deliberately.
+		// moreIcon mirrors left's rendered width (leftSize); leftError
+		// centers over the full half box instead -- deliberately different.
 		centerIn(moreIcon, fyne.NewPos(half, 0), fyne.NewSize(leftSize.Width, size.Height), fyne.NewSize(moreIndicatorIconSize, moreIndicatorIconSize))
 		if leftError.Visible() {
 			centerIn(leftError, fyne.NewPos(0, 0), fyne.NewSize(half, size.Height), leftError.MinSize())
@@ -229,14 +216,10 @@ func (pageSpreadLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	}
 
 	if leftError.Visible() || rightError.Visible() {
-		// A failed slot has no real aspect ratio to negotiate against, so
-		// layoutBalancedSpread's natural-width math (meant for two real
-		// pages) squeezes the successfully-decoded side into a narrow
-		// column next to a phantom half-width box standing in for the
-		// failed one. Fall back to the same fixed-half-box, flush-to-seam
-		// treatment the moreIcon branch above already uses instead --
-		// right for "one real page + one indicator" regardless of which
-		// side is which.
+		// A failed slot has no aspect ratio to negotiate width against --
+		// layoutBalancedSpread's natural-width math squeezes the good
+		// page into a narrow column instead. Use the same fixed-half-box
+		// treatment as the moreIcon branch above.
 		half := size.Width / 2
 		layoutFlushAgainstSeam(left, fyne.NewPos(0, 0), fyne.NewSize(half, size.Height), true)
 		layoutFlushAgainstSeam(right, fyne.NewPos(half, 0), fyne.NewSize(half, size.Height), false)
@@ -261,9 +244,7 @@ func (pageSpreadLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	seam.Resize(fyne.NewSize(pageSpreadSeamLineWidth, size.Height))
 }
 
-// centerIn positions obj's own MinSize centered within the box described
-// by boxPos/boxSize -- shared by moreIcon's placement (mirrored box:
-// left's rendered width, at the seam) and both error cards' placement.
+// centerIn positions obj's own MinSize centered within the given box.
 func centerIn(obj fyne.CanvasObject, boxPos fyne.Position, boxSize, objSize fyne.Size) {
 	x := boxPos.X + (boxSize.Width-objSize.Width)/2
 	y := boxPos.Y + (boxSize.Height-objSize.Height)/2
