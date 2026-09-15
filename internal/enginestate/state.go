@@ -5,6 +5,7 @@
 package enginestate
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"path/filepath"
@@ -193,22 +194,28 @@ func (s *State) OpenComic(c yacreader.Comic) (image.Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Only commit sess to s.session once its first page has actually
-	// decoded -- comic.Open succeeding only means the archive opened and
-	// listed at least one page (see its own doc comment), not that page
-	// 0 is valid image data. Setting s.session before this check let a
-	// comic with an undecodable first page permanently trip the "already
-	// open" guard above on every later OpenComic call, since the Reader
-	// never displayed it and so never called CloseComic to clear it.
+	// sess is committed to s.session once comic.Open succeeds, regardless
+	// of whether the opening/resumed page's image itself decodes -- comic.Open
+	// succeeding only means the archive opened and listed at least one page
+	// (see its own doc comment), not that the page is valid image data. A
+	// decode failure here is reported via the returned error (wrapping
+	// comic.ErrPageLoadFailed) but does not block committing sess: the
+	// Reader still opens (showing an inline error on that page -- see
+	// internal/reader) and CloseComic works normally afterward. Committing
+	// sess unconditionally on any comic.Open success (not just a decode
+	// success) is what avoids the failure mode this comment used to warn
+	// about: leaving s.session nil after a failed open, permanently
+	// tripping the "already open" guard above once the Reader never got a
+	// chance to call CloseComic.
 	img, err := sess.CurrentPageImage()
-	if err != nil {
+	if err != nil && !errors.Is(err, comic.ErrPageLoadFailed) {
 		sess.Close()
 		return nil, err
 	}
 	s.session = sess
 	s.sessionFolderID = c.FolderID
 	s.sessionHash = c.Hash
-	return img, nil
+	return img, err
 }
 
 // NextPage/PrevPage/SetCurrentPage/PageCount/CurrentPage/PeekPage/MarkRead

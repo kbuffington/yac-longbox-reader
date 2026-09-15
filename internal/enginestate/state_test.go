@@ -3,6 +3,7 @@ package enginestate
 import (
 	"archive/zip"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"longbox-reader/engine/comic"
 	"longbox-reader/engine/progress"
 	"longbox-reader/engine/yacreader"
 )
@@ -605,19 +607,14 @@ func TestOpenComic_AlreadyOpen_ReturnsError(t *testing.T) {
 	}
 }
 
-// TestOpenComic_FailedPageDecode_DoesNotLeaveSessionStuck reproduces a
-// real bug: OpenComic set State.session as soon as comic.Open succeeded,
-// before checking whether the follow-up CurrentPageImage() call (which
-// decodes the actual first page) also succeeded. A comic whose archive
-// opens fine -- it has at least one file with a recognized image
-// extension -- but whose first page isn't valid image data (e.g.
-// mislabeled or corrupted) fails at that later decode step. OpenComic
-// correctly reported the error, but had already left State.session
-// pointing at a Session for a comic the Reader never actually displayed
-// -- so every subsequent OpenComic call, for any comic, permanently hit
-// the "already open" guard, since nothing had closed the never-shown
-// session.
-func TestOpenComic_FailedPageDecode_DoesNotLeaveSessionStuck(t *testing.T) {
+// TestOpenComic_FailedPageDecode_StillCommitsSession confirms OpenComic
+// commits sess to State.session even when the opening page fails to
+// decode (comic.ErrPageLoadFailed) -- a comic whose archive opens fine
+// but whose first page isn't valid image data must still open (so the
+// Reader can show an inline error on that page), which means a second
+// OpenComic for a different comic now correctly hits the "already open"
+// guard until CloseComic runs, exactly like any other open comic.
+func TestOpenComic_FailedPageDecode_StillCommitsSession(t *testing.T) {
 	root := t.TempDir()
 	libraryDir := filepath.Join(root, ".yacreaderlibrary")
 	if err := os.MkdirAll(libraryDir, 0o755); err != nil {
@@ -712,16 +709,28 @@ func TestOpenComic_FailedPageDecode_DoesNotLeaveSessionStuck(t *testing.T) {
 	if err != nil || len(badComics) != 1 {
 		t.Fatalf("ComicsInFolder(bad) = %+v, %v", badComics, err)
 	}
-	if _, err := s.OpenComic(badComics[0]); err == nil {
-		t.Fatal("OpenComic(bad) error = nil, want non-nil (page 0 is not decodable image data)")
+	if img, err := s.OpenComic(badComics[0]); img != nil || !errors.Is(err, comic.ErrPageLoadFailed) {
+		t.Fatalf("OpenComic(bad) = %v, %v, want nil, ErrPageLoadFailed", img, err)
 	}
 
+	// The session is committed even though the page failed to decode, so a
+	// second OpenComic (for a *different* comic) without closing the first
+	// must now report "already open" -- not succeed.
 	goodComics, err := s.ComicsInFolder(2)
 	if err != nil || len(goodComics) != 1 {
 		t.Fatalf("ComicsInFolder(good) = %+v, %v", goodComics, err)
 	}
+	if _, err := s.OpenComic(goodComics[0]); err == nil {
+		t.Fatal("OpenComic(good) without closing the failed one first = nil error, want \"already open\"")
+	}
+
+	// Closing the stuck-open bad comic, then opening the good one, must
+	// work normally.
+	if err := s.CloseComic(); err != nil {
+		t.Fatalf("CloseComic() error = %v", err)
+	}
 	if _, err := s.OpenComic(goodComics[0]); err != nil {
-		t.Fatalf("OpenComic(good) after a failed OpenComic() error = %v, want nil -- the failed open must not leave the session stuck", err)
+		t.Fatalf("OpenComic(good) after CloseComic() error = %v, want nil", err)
 	}
 }
 
