@@ -558,40 +558,74 @@ func TestPageArea_Layout_MoreIndicator_LeftErrorCentersOverLeftHalf(t *testing.T
 	}
 }
 
-// TestPageArea_Layout_BalancedSpread_ErrorsCenterOverEachPagesOwnBox is
-// the headline scenario: an ordinary two-page spread where each page has
-// its own aspect-derived box (via layoutBalancedSpread), not a fixed
-// half-width -- the error card must center over the SAME box the real
-// page image ends up in, read back from left/right's own post-layout
-// Position()/Size(), not recomputed independently.
-func TestPageArea_Layout_BalancedSpread_ErrorsCenterOverEachPagesOwnBox(t *testing.T) {
+// TestPageArea_Layout_OneSideFailed_UsesFixedHalfBoxNotNaturalWidth is
+// the headline scenario (and a real bug this locks in, caught in manual
+// testing against an actual broken comic page): when one slot of a
+// two-page spread failed to load, the successfully-decoded side must
+// NOT be confined to its own natural aspect-derived width via
+// layoutBalancedSpread's math (meant for negotiating between two real
+// pages) -- combined with the failed side's nil-image fallback of
+// totalWidth/2, that shifted the seam off the true midpoint, leaving the
+// real page rendered noticeably off-center with a large dead gap toward
+// the failed side. Both slots instead get a clean, fixed half-width box
+// with the seam at the true midpoint, each flush against the seam
+// (mirroring the moreIcon branch's existing treatment) -- a narrow page
+// still renders narrow (its own aspect ratio, unchanged), but within a
+// predictable half-box rather than a math-negotiated one.
+func TestPageArea_Layout_OneSideFailed_UsesFixedHalfBoxNotNaturalWidth(t *testing.T) {
 	left := canvas.NewImageFromResource(nil)
-	left.Image = image.NewRGBA(image.Rect(0, 0, 100, 1000)) // natural width 10 at height 100
+	left.Image = image.NewRGBA(image.Rect(0, 0, 100, 1000)) // narrow: natural width 10 at height 100
 	right := canvas.NewImageFromResource(nil)
-	right.Image = image.NewRGBA(image.Rect(0, 0, 50, 1000)) // natural width 5 at height 100
+	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p.SetLoadErrors(false, true)
+	w := test.NewTempWindow(t, p)
+	w.Resize(fyne.NewSize(300, 100))
+	p.Resize(fyne.NewSize(300, 100))
+
+	// Contain-fit within a 150-wide half box at height 100: scale=0.1,
+	// width=10 -- same narrow rendering as always, but flush against the
+	// true midpoint (x=150), not layoutBalancedSpread's negotiated seam.
+	wantLeftRightEdge := float32(150)
+	if got := left.Position().X + left.Size().Width; got != wantLeftRightEdge {
+		t.Errorf("left's right edge = %v, want %v (flush against the true-midpoint seam)", got, wantLeftRightEdge)
+	}
+	if got := left.Size().Width; got != 10 {
+		t.Errorf("left.Size().Width = %v, want 10 (still its own contain-fit width, just within a fixed half box)", got)
+	}
+
+	wantSeamX := float32(150)
+	if got := p.seamLine.Position().X; got != wantSeamX {
+		t.Errorf("seamLine.Position().X = %v, want %v (true midpoint)", got, wantSeamX)
+	}
+
+	wantRightCenter := fyne.NewPos(225, 50) // centered over [150,300]x[0,100]
+	gotRightCenter := p.rightError.Position().Add(fyne.NewPos(p.rightError.Size().Width/2, p.rightError.Size().Height/2))
+	if gotRightCenter != wantRightCenter {
+		t.Errorf("rightError center = %v, want %v (centered over the fixed right half box)", gotRightCenter, wantRightCenter)
+	}
+}
+
+// TestPageArea_Layout_BothSidesFailed_EachHalfGetsItsOwnCard covers both
+// slots failing at once: each still gets its own clean half-box with a
+// centered card.
+func TestPageArea_Layout_BothSidesFailed_EachHalfGetsItsOwnCard(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	right := canvas.NewImageFromResource(nil)
 	p := newPageArea(left, right, color.Black, func(tapZone) {})
 	p.SetLoadErrors(true, true)
 	w := test.NewTempWindow(t, p)
 	w.Resize(fyne.NewSize(300, 100))
 	p.Resize(fyne.NewSize(300, 100))
 
-	wantLeftCenter := left.Position().Add(fyne.NewPos(left.Size().Width/2, left.Size().Height/2))
+	wantLeftCenter := fyne.NewPos(75, 50) // centered over [0,150]x[0,100]
 	gotLeftCenter := p.leftError.Position().Add(fyne.NewPos(p.leftError.Size().Width/2, p.leftError.Size().Height/2))
 	if gotLeftCenter != wantLeftCenter {
-		t.Errorf("leftError center = %v, want %v (left's own rendered box, not a fixed half)", gotLeftCenter, wantLeftCenter)
+		t.Errorf("leftError center = %v, want %v", gotLeftCenter, wantLeftCenter)
 	}
 
-	wantRightCenter := right.Position().Add(fyne.NewPos(right.Size().Width/2, right.Size().Height/2))
+	wantRightCenter := fyne.NewPos(225, 50) // centered over [150,300]x[0,100]
 	gotRightCenter := p.rightError.Position().Add(fyne.NewPos(p.rightError.Size().Width/2, p.rightError.Size().Height/2))
 	if gotRightCenter != wantRightCenter {
-		t.Errorf("rightError center = %v, want %v (right's own rendered box, not a fixed half)", gotRightCenter, wantRightCenter)
-	}
-
-	// left and right have different natural widths (10 vs 5), so this
-	// assertion would trivially pass even with the old fixed-half-width
-	// math if left/right's boxes happened to be equal -- confirm they
-	// aren't, so the two centers above are a real test of per-box reading.
-	if left.Size() == right.Size() {
-		t.Fatal("test setup: left and right must render at different sizes for this assertion to be meaningful")
+		t.Errorf("rightError center = %v, want %v", gotRightCenter, wantRightCenter)
 	}
 }

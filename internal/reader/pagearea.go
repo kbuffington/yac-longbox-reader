@@ -227,18 +227,38 @@ func (pageSpreadLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 		}
 		return
 	}
+
+	if leftError.Visible() || rightError.Visible() {
+		// A failed slot has no real aspect ratio to negotiate against, so
+		// layoutBalancedSpread's natural-width math (meant for two real
+		// pages) squeezes the successfully-decoded side into a narrow
+		// column next to a phantom half-width box standing in for the
+		// failed one. Fall back to the same fixed-half-box, flush-to-seam
+		// treatment the moreIcon branch above already uses instead --
+		// right for "one real page + one indicator" regardless of which
+		// side is which.
+		half := size.Width / 2
+		layoutFlushAgainstSeam(left, fyne.NewPos(0, 0), fyne.NewSize(half, size.Height), true)
+		layoutFlushAgainstSeam(right, fyne.NewPos(half, 0), fyne.NewSize(half, size.Height), false)
+
+		seam.Show()
+		seam.Move(fyne.NewPos(half, 0))
+		seam.Resize(fyne.NewSize(pageSpreadSeamLineWidth, size.Height))
+
+		if leftError.Visible() {
+			centerIn(leftError, fyne.NewPos(0, 0), fyne.NewSize(half, size.Height), leftError.MinSize())
+		}
+		if rightError.Visible() {
+			centerIn(rightError, fyne.NewPos(half, 0), fyne.NewSize(half, size.Height), rightError.MinSize())
+		}
+		return
+	}
+
 	seamX := layoutBalancedSpread(left, right, size.Width, size.Height)
 
 	seam.Show()
 	seam.Move(fyne.NewPos(seamX, 0))
 	seam.Resize(fyne.NewSize(pageSpreadSeamLineWidth, size.Height))
-
-	if leftError.Visible() {
-		centerIn(leftError, left.Position(), left.Size(), leftError.MinSize())
-	}
-	if rightError.Visible() {
-		centerIn(rightError, right.Position(), right.Size(), rightError.MinSize())
-	}
 }
 
 // centerIn positions obj's own MinSize centered within the box described
