@@ -305,7 +305,17 @@ The existing `TestOpenComic_FailedPageDecode_DoesNotLeaveSessionStuck` (`state_t
 	}
 ```
 
-Rename the test to `TestOpenComic_FailedPageDecode_StillCommitsSession` (its old name/premise, "does not leave session stuck," is no longer accurate -- the new premise is "the session commits, and the normal `CloseComic` -> open-the-next-one sequence is what recovers it").
+Rename the test to `TestOpenComic_FailedPageDecode_StillCommitsSession` (its old name/premise, "does not leave session stuck," is no longer accurate -- the new premise is "the session commits, and the normal `CloseComic` -> open-the-next-one sequence is what recovers it"). Update its leading doc comment (`state_test.go:608-619`) too, which currently describes the old bug this test used to prove was fixed ("OpenComic set State.session as soon as comic.Open succeeded... OpenComic correctly reported the error, but had already left State.session pointing at a Session...") -- replace it with a comment describing the new premise, e.g.:
+
+```go
+// TestOpenComic_FailedPageDecode_StillCommitsSession confirms OpenComic
+// commits sess to State.session even when the opening page fails to
+// decode (comic.ErrPageLoadFailed) -- a comic whose archive opens fine
+// but whose first page isn't valid image data must still open (so the
+// Reader can show an inline error on that page), which means a second
+// OpenComic for a different comic now correctly hits the "already open"
+// guard until CloseComic runs, exactly like any other open comic.
+```
 
 Add `"errors"` and `"longbox-reader/engine/comic"` to `state_test.go`'s import block (currently `"archive/zip"`, `"database/sql"`, `"fmt"`, `"os"`, `"path/filepath"`, `"testing"`, `_ "modernc.org/sqlite"`, `"longbox-reader/engine/progress"`, `"longbox-reader/engine/yacreader"`).
 
@@ -455,16 +465,19 @@ func TestResolveArbitrary_BothFail_ResolutionStillCompletes(t *testing.T) {
 
 // TestResolveArbitrary_TargetNotLeft_FetchLeftTargetFails covers the one
 // branch (target != left) where a failure's image field isn't a fixed
-// 1:1 mapping from which callback failed -- targetImg lands in leftImg
-// here since target itself becomes the resolution's left.
+// 1:1 mapping from which callback failed: in the fallthrough (neither
+// page wide) case, targetImg (fetchLeft(target)'s result) becomes the
+// resolution's rightImg -- target displays as the spread's right member
+// here -- so a fetchLeft(target) failure surfaces as rightFailed, not
+// leftFailed.
 func TestResolveArbitrary_TargetNotLeft_FetchLeftTargetFails(t *testing.T) {
 	f := &fetchTracker{pages: map[int]image.Image{21: tallTestImage()}, fails: map[int]bool{22: true}}
 	res, err := resolveArbitrary(PageDisplayTwoPageCover, 23, 22, f.fetch, f.fetch)
 	if err != nil {
 		t.Fatalf("resolveArbitrary() error = %v, want nil", err)
 	}
-	if !res.leftFailed || res.rightFailed {
-		t.Errorf("resolveArbitrary() leftFailed=%v rightFailed=%v, want true, false", res.leftFailed, res.rightFailed)
+	if res.leftFailed || !res.rightFailed {
+		t.Errorf("resolveArbitrary() leftFailed=%v rightFailed=%v, want false, true", res.leftFailed, res.rightFailed)
 	}
 	if res.left != 21 || res.right != 22 || !res.hasRight {
 		t.Errorf("resolveArbitrary() = %+v, want left=21 right=22 hasRight=true", res)
@@ -472,17 +485,18 @@ func TestResolveArbitrary_TargetNotLeft_FetchLeftTargetFails(t *testing.T) {
 }
 
 // TestResolveArbitrary_TargetNotLeft_PeekRightLeftFails covers the same
-// branch's other callback: peekRight(left) failing while fetchLeft(target)
-// succeeds -- here the failure lands on rightFailed, since target becomes
-// the resolution's right.
+// branch's other callback: peekRight(left)'s result becomes leftImg
+// (left is genuinely the resolution's left here), so a peekRight(left)
+// failure surfaces as leftFailed, not rightFailed -- the mirror image of
+// the test above.
 func TestResolveArbitrary_TargetNotLeft_PeekRightLeftFails(t *testing.T) {
 	f := &fetchTracker{pages: map[int]image.Image{22: tallTestImage()}, fails: map[int]bool{21: true}}
 	res, err := resolveArbitrary(PageDisplayTwoPageCover, 23, 22, f.fetch, f.fetch)
 	if err != nil {
 		t.Fatalf("resolveArbitrary() error = %v, want nil", err)
 	}
-	if res.leftFailed || !res.rightFailed {
-		t.Errorf("resolveArbitrary() leftFailed=%v rightFailed=%v, want false, true", res.leftFailed, res.rightFailed)
+	if !res.leftFailed || res.rightFailed {
+		t.Errorf("resolveArbitrary() leftFailed=%v rightFailed=%v, want true, false", res.leftFailed, res.rightFailed)
 	}
 	if res.left != 21 || res.right != 22 || !res.hasRight {
 		t.Errorf("resolveArbitrary() = %+v, want left=21 right=22 hasRight=true", res)
@@ -933,13 +947,20 @@ func (pageSpreadLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 
 	if moreIcon.Visible() {
 		half := size.Width / 2
-		layoutFlushAgainstSeam(left, fyne.NewPos(0, 0), fyne.NewSize(half, size.Height), true)
+		leftSize := layoutFlushAgainstSeam(left, fyne.NewPos(0, 0), fyne.NewSize(half, size.Height), true)
 
 		seam.Show()
 		seam.Move(fyne.NewPos(half, 0))
 		seam.Resize(fyne.NewSize(pageSpreadSeamLineWidth, size.Height))
 
-		centerIn(moreIcon, fyne.NewPos(half, 0), fyne.NewSize(half, size.Height), fyne.NewSize(moreIndicatorIconSize, moreIndicatorIconSize))
+		// moreIcon mirrors left's own rendered width (leftSize, from
+		// layoutFlushAgainstSeam's return value above), not the raw
+		// half-box -- preserves the existing
+		// TestPageArea_Layout_MoreIndicator_MatchesLeftsRenderedWidth
+		// behavior exactly. leftError, by contrast, centers over the full
+		// half box (see TestPageArea_Layout_MoreIndicator_LeftErrorCentersOverLeftHalf) --
+		// the two use different boxes deliberately.
+		centerIn(moreIcon, fyne.NewPos(half, 0), fyne.NewSize(leftSize.Width, size.Height), fyne.NewSize(moreIndicatorIconSize, moreIndicatorIconSize))
 		if leftError.Visible() {
 			centerIn(leftError, fyne.NewPos(0, 0), fyne.NewSize(half, size.Height), leftError.MinSize())
 		}
@@ -980,7 +1001,7 @@ func centerIn(obj fyne.CanvasObject, boxPos fyne.Position, boxSize, objSize fyne
 }
 ```
 
-**Note:** `moreIcon`'s existing placement (before this change) mirrors its box to match `left`'s own rendered width (see `TestPageArea_Layout_MoreIndicator_MatchesLeftsRenderedWidth`), not the raw half-box -- the snippet above preserves that exact behavior by reusing `left`'s post-`layoutFlushAgainstSeam` size via `centerIn`, just refactored through the shared helper instead of `moreIcon`'s old inline `iconX`/`iconY` math. Run the existing `TestPageArea_Layout_MoreIndicator_MatchesLeftsRenderedWidth` test (unchanged) as the check that this refactor didn't alter `moreIcon`'s own placement -- if it fails, `centerIn`'s box for `moreIcon` needs to be `left`'s rendered size (not the raw `half`-box) the way the original code computed it, i.e. call `centerIn(moreIcon, fyne.NewPos(half, 0), fyne.NewSize(leftRenderedWidth, size.Height), ...)` where `leftRenderedWidth` comes from `layoutFlushAgainstSeam`'s return value (capture it: `leftSize := layoutFlushAgainstSeam(...)`, then use `leftSize.Width` in place of `half` for `moreIcon`'s box only -- `leftError`'s box stays the full `half`, per this task's own `TestPageArea_Layout_MoreIndicator_LeftErrorCentersOverLeftHalf`).
+Run the existing `TestPageArea_Layout_MoreIndicator_MatchesLeftsRenderedWidth` test (unchanged) in Step 4 below as confirmation this refactor didn't alter `moreIcon`'s own placement -- it exercises exactly the `leftSize.Width` box computed above.
 
 - [ ] **Step 4: Run tests to verify they pass**
 
