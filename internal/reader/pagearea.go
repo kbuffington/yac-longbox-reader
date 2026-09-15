@@ -8,6 +8,7 @@ import (
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/driver/desktop"
+	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 )
@@ -44,6 +45,64 @@ const pageSpreadSeamLineWidth float32 = 1
 // glyph) per design review.
 const moreIndicatorIconSize float32 = 48
 
+// pageLoadErrorIconSize/Padding/Gap/CornerRadius size the inline
+// "page can't load" card -- same visual treatment as continueIndicator
+// (translucent rounded card, forced-white content via overlayBarColors),
+// centered over the failed slot's own box instead of edge-anchored.
+const (
+	pageLoadErrorIconSize     float32 = 48
+	pageLoadErrorPadding      float32 = 16
+	pageLoadErrorGap          float32 = 10
+	pageLoadErrorCornerRadius float32 = 8
+)
+
+var pageLoadErrorLabel = "Page can not be loaded"
+
+// pageLoadError is the inline card shown in place of a page's image when
+// that page failed to decode -- one instance per slot (pageArea's
+// leftError/rightError), positioned by pageSpreadLayout.
+type pageLoadError struct {
+	widget.BaseWidget
+	bg      *canvas.Rectangle
+	icon    *widget.Icon
+	label   *widget.Label
+	content fyne.CanvasObject
+}
+
+func newPageLoadError() *pageLoadError {
+	e := &pageLoadError{
+		bg:    canvas.NewRectangle(continueIndicatorBgColor),
+		icon:  widget.NewIcon(theme.ErrorIcon()),
+		label: widget.NewLabel(pageLoadErrorLabel),
+	}
+	e.bg.CornerRadius = pageLoadErrorCornerRadius
+	e.label.Alignment = fyne.TextAlignCenter
+	iconBox := container.NewGridWrap(fyne.NewSize(pageLoadErrorIconSize, pageLoadErrorIconSize), e.icon)
+	inner := container.New(layout.NewCustomPaddedVBoxLayout(pageLoadErrorGap), container.NewCenter(iconBox), e.label)
+	padded := container.New(layout.NewCustomPaddedLayout(
+		pageLoadErrorPadding, pageLoadErrorPadding, pageLoadErrorPadding, pageLoadErrorPadding), inner)
+	e.content = container.NewThemeOverride(container.NewStack(e.bg, padded), overlayBarColors{theme.DefaultTheme()})
+	e.ExtendBaseWidget(e)
+	e.Hide()
+	return e
+}
+
+func (e *pageLoadError) CreateRenderer() fyne.WidgetRenderer {
+	return widget.NewSimpleRenderer(e.content)
+}
+
+// setVisible is the same if Show() else Hide() shape as the existing
+// ShowMoreIndicator body, generalized so SetLoadErrors doesn't repeat it
+// twice (ShowMoreIndicator itself is untouched -- this is a new shared
+// helper for the two new setters, not a refactor of existing code).
+func setVisible(obj fyne.CanvasObject, visible bool) {
+	if visible {
+		obj.Show()
+	} else {
+		obj.Hide()
+	}
+}
+
 // pageArea wraps up to two page images (left, right -- right used only in
 // a two-page spread, see spread.go) with three equal-width, full-height
 // tap zones: tapping reports which one (tapZoneLeft/Center/Right) via
@@ -67,14 +126,15 @@ const moreIndicatorIconSize float32 = 48
 // menus themselves (View.showBars/hideBars).
 type pageArea struct {
 	widget.BaseWidget
-	left, right     *canvas.Image
-	seamLine        *canvas.Rectangle
-	moreIcon        *widget.Icon
-	bg              *canvas.Rectangle
-	dismissOverlay  *canvas.Rectangle
-	onZoneTapped    func(zone tapZone)
-	onScrolled      func(deltaY float32)
-	onMouseActivity func()
+	left, right           *canvas.Image
+	seamLine              *canvas.Rectangle
+	moreIcon              *widget.Icon
+	leftError, rightError *pageLoadError
+	bg                    *canvas.Rectangle
+	dismissOverlay        *canvas.Rectangle
+	onZoneTapped          func(zone tapZone)
+	onScrolled            func(deltaY float32)
+	onMouseActivity       func()
 }
 
 func newPageArea(left, right *canvas.Image, bgColor color.Color, onZoneTapped func(zone tapZone)) *pageArea {
@@ -83,6 +143,8 @@ func newPageArea(left, right *canvas.Image, bgColor color.Color, onZoneTapped fu
 		right:          right,
 		seamLine:       canvas.NewRectangle(pageSpreadSeamColor),
 		moreIcon:       widget.NewIcon(theme.ContentRedoIcon()),
+		leftError:      newPageLoadError(),
+		rightError:     newPageLoadError(),
 		bg:             canvas.NewRectangle(bgColor),
 		dismissOverlay: canvas.NewRectangle(pageAreaDismissOverlayColor),
 		onZoneTapped:   onZoneTapped,
@@ -95,7 +157,7 @@ func newPageArea(left, right *canvas.Image, bgColor color.Color, onZoneTapped fu
 }
 
 func (p *pageArea) CreateRenderer() fyne.WidgetRenderer {
-	spread := container.New(pageSpreadLayout{}, p.left, p.right, p.seamLine, p.moreIcon)
+	spread := container.New(pageSpreadLayout{}, p.left, p.right, p.seamLine, p.moreIcon, p.leftError, p.rightError)
 	return widget.NewSimpleRenderer(container.NewStack(p.bg, spread, p.dismissOverlay))
 }
 
@@ -108,6 +170,14 @@ func (p *pageArea) ShowMoreIndicator(show bool) {
 	} else {
 		p.moreIcon.Hide()
 	}
+}
+
+// SetLoadErrors shows/hides each slot's inline "page can't load" card --
+// called from View.showSpread whenever a resolved spread has a failed
+// slot (see spread.go's spreadResolution.leftFailed/rightFailed).
+func (p *pageArea) SetLoadErrors(left, right bool) {
+	setVisible(p.leftError, left)
+	setVisible(p.rightError, right)
 }
 
 // pageSpreadLayout lays out pageArea's two page-image slots plus the seam
@@ -124,6 +194,7 @@ func (pageSpreadLayout) MinSize(_ []fyne.CanvasObject) fyne.Size {
 
 func (pageSpreadLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	left, right, seam, moreIcon := objects[0].(*canvas.Image), objects[1].(*canvas.Image), objects[2].(*canvas.Rectangle), objects[3].(*widget.Icon)
+	leftError, rightError := objects[4].(*pageLoadError), objects[5].(*pageLoadError)
 
 	if moreIcon.Visible() {
 		half := size.Width / 2
@@ -133,10 +204,17 @@ func (pageSpreadLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 		seam.Move(fyne.NewPos(half, 0))
 		seam.Resize(fyne.NewSize(pageSpreadSeamLineWidth, size.Height))
 
-		iconX := half + (leftSize.Width-moreIndicatorIconSize)/2
-		iconY := (size.Height - moreIndicatorIconSize) / 2
-		moreIcon.Move(fyne.NewPos(iconX, iconY))
-		moreIcon.Resize(fyne.NewSize(moreIndicatorIconSize, moreIndicatorIconSize))
+		// moreIcon mirrors left's own rendered width (leftSize, from
+		// layoutFlushAgainstSeam's return value above), not the raw
+		// half-box -- preserves the existing
+		// TestPageArea_Layout_MoreIndicator_MatchesLeftsRenderedWidth
+		// behavior exactly. leftError, by contrast, centers over the full
+		// half box (see TestPageArea_Layout_MoreIndicator_LeftErrorCentersOverLeftHalf) --
+		// the two use different boxes deliberately.
+		centerIn(moreIcon, fyne.NewPos(half, 0), fyne.NewSize(leftSize.Width, size.Height), fyne.NewSize(moreIndicatorIconSize, moreIndicatorIconSize))
+		if leftError.Visible() {
+			centerIn(leftError, fyne.NewPos(0, 0), fyne.NewSize(half, size.Height), leftError.MinSize())
+		}
 		return
 	}
 
@@ -144,6 +222,9 @@ func (pageSpreadLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 		seam.Hide()
 		left.Move(fyne.NewPos(0, 0))
 		left.Resize(size)
+		if leftError.Visible() {
+			centerIn(leftError, fyne.NewPos(0, 0), size, leftError.MinSize())
+		}
 		return
 	}
 	seamX := layoutBalancedSpread(left, right, size.Width, size.Height)
@@ -151,6 +232,23 @@ func (pageSpreadLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	seam.Show()
 	seam.Move(fyne.NewPos(seamX, 0))
 	seam.Resize(fyne.NewSize(pageSpreadSeamLineWidth, size.Height))
+
+	if leftError.Visible() {
+		centerIn(leftError, left.Position(), left.Size(), leftError.MinSize())
+	}
+	if rightError.Visible() {
+		centerIn(rightError, right.Position(), right.Size(), rightError.MinSize())
+	}
+}
+
+// centerIn positions obj's own MinSize centered within the box described
+// by boxPos/boxSize -- shared by moreIcon's placement (mirrored box:
+// left's rendered width, at the seam) and both error cards' placement.
+func centerIn(obj fyne.CanvasObject, boxPos fyne.Position, boxSize, objSize fyne.Size) {
+	x := boxPos.X + (boxSize.Width-objSize.Width)/2
+	y := boxPos.Y + (boxSize.Height-objSize.Height)/2
+	obj.Move(fyne.NewPos(x, y))
+	obj.Resize(objSize)
 }
 
 // layoutFlushAgainstSeam contain-fits img into box and pushes it flush

@@ -481,3 +481,117 @@ func TestPageArea_Layout_MoreIndicator_SeamLineVisible(t *testing.T) {
 		t.Error("seamLine.Visible() = false with the indicator showing, want true")
 	}
 }
+
+// TestPageArea_SetLoadErrors_TogglesCardVisibility covers the cards' own
+// show/hide lifecycle in isolation -- View.showSpread is what actually
+// drives it in practice (see view_test.go).
+func TestPageArea_SetLoadErrors_TogglesCardVisibility(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	right := canvas.NewImageFromResource(nil)
+	p := newPageArea(left, right, color.Black, func(tapZone) {})
+
+	if p.leftError.Visible() || p.rightError.Visible() {
+		t.Error("leftError/rightError visible at construction, want both hidden")
+	}
+
+	p.SetLoadErrors(true, false)
+	if !p.leftError.Visible() || p.rightError.Visible() {
+		t.Errorf("after SetLoadErrors(true, false): leftError.Visible()=%v rightError.Visible()=%v, want true, false",
+			p.leftError.Visible(), p.rightError.Visible())
+	}
+
+	p.SetLoadErrors(false, true)
+	if p.leftError.Visible() || !p.rightError.Visible() {
+		t.Errorf("after SetLoadErrors(false, true): leftError.Visible()=%v rightError.Visible()=%v, want false, true",
+			p.leftError.Visible(), p.rightError.Visible())
+	}
+
+	p.SetLoadErrors(false, false)
+	if p.leftError.Visible() || p.rightError.Visible() {
+		t.Error("after SetLoadErrors(false, false): want both hidden")
+	}
+}
+
+// TestPageArea_Layout_RightHidden_LeftErrorCentersOverFullArea covers
+// single-page mode (and a two-page mode's dangling last page): the
+// failed slot is the whole visible area.
+func TestPageArea_Layout_RightHidden_LeftErrorCentersOverFullArea(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	right := canvas.NewImageFromResource(nil)
+	right.Hide()
+	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p.SetLoadErrors(true, false)
+	w := test.NewTempWindow(t, p)
+	w.Resize(fyne.NewSize(300, 100))
+	p.Resize(fyne.NewSize(300, 100))
+
+	wantCenter := fyne.NewPos(150, 50)
+	gotCenter := p.leftError.Position().Add(fyne.NewPos(p.leftError.Size().Width/2, p.leftError.Size().Height/2))
+	if gotCenter != wantCenter {
+		t.Errorf("leftError center = %v, want %v (centered over the full area)", gotCenter, wantCenter)
+	}
+}
+
+// TestPageArea_Layout_MoreIndicator_LeftErrorCentersOverLeftHalf covers
+// the moreIcon-visible branch: left's box is the flush-seam half, and a
+// failed left slot can legitimately coexist with a visible moreIcon (see
+// the design doc's spread.go section -- left failing doesn't prevent
+// right from independently turning out wide).
+func TestPageArea_Layout_MoreIndicator_LeftErrorCentersOverLeftHalf(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	right := canvas.NewImageFromResource(nil)
+	right.Hide()
+	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p.ShowMoreIndicator(true)
+	p.SetLoadErrors(true, false)
+	w := test.NewTempWindow(t, p)
+	w.Resize(fyne.NewSize(300, 100))
+	p.Resize(fyne.NewSize(300, 100))
+
+	if !p.leftError.Visible() {
+		t.Fatal("leftError not visible")
+	}
+	wantCenter := fyne.NewPos(75, 50) // centered over [0,150]x[0,100]
+	gotCenter := p.leftError.Position().Add(fyne.NewPos(p.leftError.Size().Width/2, p.leftError.Size().Height/2))
+	if gotCenter != wantCenter {
+		t.Errorf("leftError center = %v, want %v (centered over the left half box)", gotCenter, wantCenter)
+	}
+}
+
+// TestPageArea_Layout_BalancedSpread_ErrorsCenterOverEachPagesOwnBox is
+// the headline scenario: an ordinary two-page spread where each page has
+// its own aspect-derived box (via layoutBalancedSpread), not a fixed
+// half-width -- the error card must center over the SAME box the real
+// page image ends up in, read back from left/right's own post-layout
+// Position()/Size(), not recomputed independently.
+func TestPageArea_Layout_BalancedSpread_ErrorsCenterOverEachPagesOwnBox(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	left.Image = image.NewRGBA(image.Rect(0, 0, 100, 1000)) // natural width 10 at height 100
+	right := canvas.NewImageFromResource(nil)
+	right.Image = image.NewRGBA(image.Rect(0, 0, 50, 1000)) // natural width 5 at height 100
+	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p.SetLoadErrors(true, true)
+	w := test.NewTempWindow(t, p)
+	w.Resize(fyne.NewSize(300, 100))
+	p.Resize(fyne.NewSize(300, 100))
+
+	wantLeftCenter := left.Position().Add(fyne.NewPos(left.Size().Width/2, left.Size().Height/2))
+	gotLeftCenter := p.leftError.Position().Add(fyne.NewPos(p.leftError.Size().Width/2, p.leftError.Size().Height/2))
+	if gotLeftCenter != wantLeftCenter {
+		t.Errorf("leftError center = %v, want %v (left's own rendered box, not a fixed half)", gotLeftCenter, wantLeftCenter)
+	}
+
+	wantRightCenter := right.Position().Add(fyne.NewPos(right.Size().Width/2, right.Size().Height/2))
+	gotRightCenter := p.rightError.Position().Add(fyne.NewPos(p.rightError.Size().Width/2, p.rightError.Size().Height/2))
+	if gotRightCenter != wantRightCenter {
+		t.Errorf("rightError center = %v, want %v (right's own rendered box, not a fixed half)", gotRightCenter, wantRightCenter)
+	}
+
+	// left and right have different natural widths (10 vs 5), so this
+	// assertion would trivially pass even with the old fixed-half-width
+	// math if left/right's boxes happened to be equal -- confirm they
+	// aren't, so the two centers above are a real test of per-box reading.
+	if left.Size() == right.Size() {
+		t.Fatal("test setup: left and right must render at different sizes for this assertion to be meaningful")
+	}
+}
