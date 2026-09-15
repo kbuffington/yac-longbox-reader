@@ -390,6 +390,8 @@ EOF
 
 - [ ] **Step 1: Write the failing tests**
 
+Add `"longbox-reader/engine/comic"` to `spread_test.go`'s import block (currently `"errors"`, `"image"`, `"testing"`) -- needed for `comic.ErrPageLoadFailed` in the `fetchTracker.fetch` change below.
+
 Extend `spread_test.go`'s `fetchTracker` (currently `pages map[int]image.Image` + `calls []int`, its `fetch` method always returning `nil` error) to support a page that fails, and add table-driven failure-path tests:
 
 ```go
@@ -876,8 +878,10 @@ func newPageLoadError() *pageLoadError {
 
 func (e *pageLoadError) CreateRenderer() fyne.WidgetRenderer { return widget.NewSimpleRenderer(e.content) }
 
-// setVisible is ShowMoreIndicator's existing if Show() else Hide() body,
-// generalized so SetLoadErrors doesn't repeat it twice.
+// setVisible is the same if Show() else Hide() shape as the existing
+// ShowMoreIndicator body, generalized so SetLoadErrors doesn't repeat it
+// twice (ShowMoreIndicator itself is untouched -- this is a new shared
+// helper for the two new setters, not a refactor of existing code).
 func setVisible(obj fyne.CanvasObject, visible bool) {
 	if visible {
 		obj.Show()
@@ -1064,8 +1068,7 @@ Add new tests:
 // the plain (non-auto-detect) single-page path: a load failure shows the
 // inline card, not a popup, and navigation position still advances.
 func TestView_TurnToSpreadPlain_LeftLoadFailure_ShowsErrorNotDialog(t *testing.T) {
-	win := test.NewWindow(nil)
-	defer win.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
 	engine := &fakeEngine{pages: testPages(3), seekErr: comic.ErrPageLoadFailed}
 	v, pending := newTestView(win, nil, engine, testPage(), func() {})
 
@@ -1086,13 +1089,13 @@ func TestView_TurnToSpreadPlain_LeftLoadFailure_ShowsErrorNotDialog(t *testing.T
 // TestView_TurnToSpreadPlain_NonLoadFailure_StillShowsDialog confirms a
 // genuine non-load error (progress persistence, checkpoint push) keeps
 // today's popup behavior -- this test only asserts the error reaches
-// showSpread's caller unchanged (busy resets, position doesn't advance);
-// it can't assert dialog.ShowError was actually called (real Fyne
-// dialog), matching this package's existing convention for error-path
-// tests.
+// showSpread's caller unchanged (busy resets, position doesn't advance).
+// It can't assert dialog.ShowError was actually called -- that's a real
+// Fyne dialog with no test hook in this package -- so this only proves
+// the popup path was NOT bypassed (no inline card shown), not that the
+// dialog itself appeared.
 func TestView_TurnToSpreadPlain_NonLoadFailure_StillShowsDialog(t *testing.T) {
-	win := test.NewWindow(nil)
-	defer win.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
 	wantErr := errors.New("boom")
 	engine := &fakeEngine{pages: testPages(3), seekErr: wantErr}
 	v, pending := newTestView(win, nil, engine, testPage(), func() {})
@@ -1116,8 +1119,7 @@ func TestView_TurnToSpreadPlain_NonLoadFailure_StillShowsDialog(t *testing.T) {
 // navigation (isolating this from turnToSpreadPlain's own logic, mirroring
 // the existing TestView_ShowSpread_* crop tests' style).
 func TestView_ShowSpread_LoadErrors_DrivePageAreaCard(t *testing.T) {
-	win := test.NewWindow(nil)
-	defer win.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
 	engine := &fakeEngine{pages: testPages(3)}
 	v, _ := newTestView(win, nil, engine, testPage(), func() {})
 
@@ -1134,8 +1136,7 @@ func TestView_ShowSpread_LoadErrors_DrivePageAreaCard(t *testing.T) {
 // on construction, since enginestate.State.OpenComic can now hand back a
 // nil FirstPage with a load failure already known (see Task 2).
 func TestView_New_FirstPageFailed_ShowsErrorImmediately(t *testing.T) {
-	win := test.NewWindow(nil)
-	defer win.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
 	engine := &fakeEngine{pages: testPages(3)}
 	pending := make(chan func(), 8)
 	opts := Options{
@@ -1288,7 +1289,7 @@ func (v *View) syncCurrentPageForSpread(target, left, right int, hasRight bool, 
 }
 ```
 
-In `view_autodetect.go`, add `"errors"` and `"longbox-reader/engine/comic"` to the import block (currently just `"fyne.io/fyne/v2/dialog"`). Update `turnToSpreadAuto`'s callback (`:43-55`) and `resolveFromAndShow`'s callback (`:131-145`) -- both currently call `v.showSpread(res.left/leftImg, res.right/rightImg, res.hasRight, res.showMore)` (some use `res.leftImg`/`res.rightImg`, check the exact field names at the call site) with 4 args; add the two new trailing args:
+`view_autodetect.go` needs no import changes -- it currently imports only `"fyne.io/fyne/v2/dialog"`, and the one edit below (appending two already-computed `spreadResolution` fields to two existing calls) references neither `errors` nor `comic`. Update `turnToSpreadAuto`'s callback (`:43-55`) and `resolveFromAndShow`'s callback (`:131-145`) -- both currently call `v.showSpread(res.left/leftImg, res.right/rightImg, res.hasRight, res.showMore)` (some use `res.leftImg`/`res.rightImg`, check the exact field names at the call site) with 4 args; add the two new trailing args:
 
 ```go
 			v.showSpread(res.leftImg, res.rightImg, res.hasRight, res.showMore, res.leftFailed, res.rightFailed)
