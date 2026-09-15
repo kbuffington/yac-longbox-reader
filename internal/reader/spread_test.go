@@ -4,6 +4,8 @@ import (
 	"errors"
 	"image"
 	"testing"
+
+	"longbox-reader/engine/comic"
 )
 
 func TestIsWidePage_WiderThanTall_IsWide(t *testing.T) {
@@ -132,14 +134,20 @@ func TestSpreadFor_TwoPageCover_OddTotal_LastSpreadIsFullPair(t *testing.T) {
 // double: pages maps a page index to the image it should "fetch," and
 // calls records every index actually requested, so tests can assert
 // exactly which pages a resolution did/didn't touch (e.g. that a wide
-// left page skips fetching its would-be right partner entirely).
+// left page skips fetching its would-be right partner entirely). fails,
+// if set, makes fetch return comic.ErrPageLoadFailed for that page index
+// instead of its pages[] entry.
 type fetchTracker struct {
 	pages map[int]image.Image
+	fails map[int]bool
 	calls []int
 }
 
 func (f *fetchTracker) fetch(i int) (image.Image, error) {
 	f.calls = append(f.calls, i)
+	if f.fails[i] {
+		return nil, comic.ErrPageLoadFailed
+	}
 	return f.pages[i], nil
 }
 
@@ -254,6 +262,122 @@ func TestResolveArbitrary_FetchLeftError_Propagates(t *testing.T) {
 	_, err := resolveArbitrary(PageDisplayTwoPage, 4, 0, failFetch, failFetch)
 	if !errors.Is(err, wantErr) {
 		t.Errorf("resolveArbitrary() error = %v, want %v", err, wantErr)
+	}
+}
+
+func TestResolveArbitrary_LeftFails_ContinuesWithRightShown(t *testing.T) {
+	f := &fetchTracker{pages: map[int]image.Image{1: tallTestImage()}, fails: map[int]bool{0: true}}
+	res, err := resolveArbitrary(PageDisplayTwoPage, 4, 0, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveArbitrary() error = %v, want nil (load failure must not abort the resolution)", err)
+	}
+	if !res.leftFailed || res.rightFailed {
+		t.Errorf("resolveArbitrary() leftFailed=%v rightFailed=%v, want true, false", res.leftFailed, res.rightFailed)
+	}
+	if res.left != 0 || res.right != 1 || !res.hasRight || res.showMore {
+		t.Errorf("resolveArbitrary() = %+v, want left=0 right=1 hasRight=true showMore=false", res)
+	}
+	if res.rightImg == nil {
+		t.Error("res.rightImg = nil, want the successfully-fetched right page")
+	}
+}
+
+func TestResolveArbitrary_RightFails_ContinuesWithLeftShown(t *testing.T) {
+	f := &fetchTracker{pages: map[int]image.Image{0: tallTestImage()}, fails: map[int]bool{1: true}}
+	res, err := resolveArbitrary(PageDisplayTwoPage, 4, 0, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveArbitrary() error = %v, want nil", err)
+	}
+	if res.leftFailed || !res.rightFailed {
+		t.Errorf("resolveArbitrary() leftFailed=%v rightFailed=%v, want false, true", res.leftFailed, res.rightFailed)
+	}
+	if res.left != 0 || res.right != 1 || !res.hasRight || res.showMore {
+		t.Errorf("resolveArbitrary() = %+v, want left=0 right=1 hasRight=true showMore=false (a failed decode is never treated as wide)", res)
+	}
+	if res.leftImg == nil {
+		t.Error("res.leftImg = nil, want the successfully-fetched left page")
+	}
+}
+
+func TestResolveArbitrary_BothFail_ResolutionStillCompletes(t *testing.T) {
+	f := &fetchTracker{fails: map[int]bool{0: true, 1: true}}
+	res, err := resolveArbitrary(PageDisplayTwoPage, 4, 0, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveArbitrary() error = %v, want nil", err)
+	}
+	if !res.leftFailed || !res.rightFailed {
+		t.Errorf("resolveArbitrary() leftFailed=%v rightFailed=%v, want true, true", res.leftFailed, res.rightFailed)
+	}
+	if res.left != 0 || res.right != 1 || !res.hasRight {
+		t.Errorf("resolveArbitrary() = %+v, want left=0 right=1 hasRight=true", res)
+	}
+}
+
+// TestResolveArbitrary_TargetNotLeft_FetchLeftTargetFails covers the one
+// branch (target != left) where a failure's image field isn't a fixed
+// 1:1 mapping from which callback failed: in the fallthrough (neither
+// page wide) case, targetImg (fetchLeft(target)'s result) becomes the
+// resolution's rightImg -- target displays as the spread's right member
+// here -- so a fetchLeft(target) failure surfaces as rightFailed, not
+// leftFailed.
+func TestResolveArbitrary_TargetNotLeft_FetchLeftTargetFails(t *testing.T) {
+	f := &fetchTracker{pages: map[int]image.Image{21: tallTestImage()}, fails: map[int]bool{22: true}}
+	res, err := resolveArbitrary(PageDisplayTwoPageCover, 23, 22, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveArbitrary() error = %v, want nil", err)
+	}
+	if res.leftFailed || !res.rightFailed {
+		t.Errorf("resolveArbitrary() leftFailed=%v rightFailed=%v, want false, true", res.leftFailed, res.rightFailed)
+	}
+	if res.left != 21 || res.right != 22 || !res.hasRight {
+		t.Errorf("resolveArbitrary() = %+v, want left=21 right=22 hasRight=true", res)
+	}
+}
+
+// TestResolveArbitrary_TargetNotLeft_PeekRightLeftFails covers the same
+// branch's other callback: peekRight(left)'s result becomes leftImg
+// (left is genuinely the resolution's left here), so a peekRight(left)
+// failure surfaces as leftFailed, not rightFailed -- the mirror image of
+// the test above.
+func TestResolveArbitrary_TargetNotLeft_PeekRightLeftFails(t *testing.T) {
+	f := &fetchTracker{pages: map[int]image.Image{22: tallTestImage()}, fails: map[int]bool{21: true}}
+	res, err := resolveArbitrary(PageDisplayTwoPageCover, 23, 22, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveArbitrary() error = %v, want nil", err)
+	}
+	if !res.leftFailed || res.rightFailed {
+		t.Errorf("resolveArbitrary() leftFailed=%v rightFailed=%v, want true, false", res.leftFailed, res.rightFailed)
+	}
+	if res.left != 21 || res.right != 22 || !res.hasRight {
+		t.Errorf("resolveArbitrary() = %+v, want left=21 right=22 hasRight=true", res)
+	}
+}
+
+func TestResolveFrom_AnchorFails_ContinuesWithRightShown(t *testing.T) {
+	f := &fetchTracker{pages: map[int]image.Image{3: tallTestImage()}, fails: map[int]bool{2: true}}
+	res, err := resolveFrom(PageDisplayTwoPage, 6, 2, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveFrom() error = %v, want nil", err)
+	}
+	if !res.leftFailed || res.rightFailed {
+		t.Errorf("resolveFrom() leftFailed=%v rightFailed=%v, want true, false", res.leftFailed, res.rightFailed)
+	}
+	if res.left != 2 || res.right != 3 || !res.hasRight {
+		t.Errorf("resolveFrom() = %+v, want left=2 right=3 hasRight=true", res)
+	}
+}
+
+func TestResolveFrom_RightFails_ContinuesWithLeftShown(t *testing.T) {
+	f := &fetchTracker{pages: map[int]image.Image{2: tallTestImage()}, fails: map[int]bool{3: true}}
+	res, err := resolveFrom(PageDisplayTwoPage, 6, 2, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveFrom() error = %v, want nil", err)
+	}
+	if res.leftFailed || !res.rightFailed {
+		t.Errorf("resolveFrom() leftFailed=%v rightFailed=%v, want false, true", res.leftFailed, res.rightFailed)
+	}
+	if res.left != 2 || res.right != 3 || !res.hasRight {
+		t.Errorf("resolveFrom() = %+v, want left=2 right=3 hasRight=true", res)
 	}
 }
 

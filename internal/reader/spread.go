@@ -1,6 +1,11 @@
 package reader
 
-import "image"
+import (
+	"errors"
+	"image"
+
+	"longbox-reader/engine/comic"
+)
 
 // PageDisplayMode selects how many pages the reader shows at once, and how
 // they're paired -- driven by topBar's pages-per-screen dropdown and
@@ -89,9 +94,10 @@ func isWidePage(img image.Image) bool {
 // called (including the showMore case, a side effect of the wide-check
 // peek) but is only ever rendered when hasRight is true.
 type spreadResolution struct {
-	left, right        int
-	leftImg, rightImg  image.Image
-	hasRight, showMore bool
+	left, right             int
+	leftImg, rightImg       image.Image
+	hasRight, showMore      bool
+	leftFailed, rightFailed bool
 }
 
 // resolveArbitrary resolves the spread containing an arbitrary jump
@@ -107,41 +113,60 @@ func resolveArbitrary(mode PageDisplayMode, total, target int, fetchLeft, peekRi
 
 	if target != left {
 		targetImg, err := fetchLeft(target)
+		targetFailed := false
 		if err != nil {
-			return spreadResolution{}, err
+			if !errors.Is(err, comic.ErrPageLoadFailed) {
+				return spreadResolution{}, err
+			}
+			targetFailed = true
 		}
 		if isWidePage(targetImg) {
-			return spreadResolution{left: target, leftImg: targetImg}, nil
+			return spreadResolution{left: target, leftImg: targetImg, leftFailed: targetFailed}, nil
 		}
 		leftImg, err := peekRight(left)
+		leftFailed := false
 		if err != nil {
-			return spreadResolution{}, err
+			if !errors.Is(err, comic.ErrPageLoadFailed) {
+				return spreadResolution{}, err
+			}
+			leftFailed = true
 		}
 		if isWidePage(leftImg) {
-			return spreadResolution{left: target, leftImg: targetImg}, nil
+			return spreadResolution{left: target, leftImg: targetImg, leftFailed: targetFailed}, nil
 		}
-		return spreadResolution{left: left, right: target, leftImg: leftImg, rightImg: targetImg, hasRight: true}, nil
+		return spreadResolution{left: left, right: target, leftImg: leftImg, rightImg: targetImg,
+			hasRight: true, leftFailed: leftFailed, rightFailed: targetFailed}, nil
 	}
 
 	leftImg, err := fetchLeft(left)
+	leftFailed := false
 	if err != nil {
-		return spreadResolution{}, err
+		if !errors.Is(err, comic.ErrPageLoadFailed) {
+			return spreadResolution{}, err
+		}
+		leftFailed = true
 	}
 	if !hasRight {
-		return spreadResolution{left: left, leftImg: leftImg}, nil
+		return spreadResolution{left: left, leftImg: leftImg, leftFailed: leftFailed}, nil
 	}
 	if isWidePage(leftImg) {
-		return spreadResolution{left: left, right: right, leftImg: leftImg, showMore: true}, nil
+		return spreadResolution{left: left, right: right, leftImg: leftImg, showMore: true, leftFailed: leftFailed}, nil
 	}
 
 	rightImg, err := peekRight(right)
+	rightFailed := false
 	if err != nil {
-		return spreadResolution{}, err
+		if !errors.Is(err, comic.ErrPageLoadFailed) {
+			return spreadResolution{}, err
+		}
+		rightFailed = true
 	}
 	if isWidePage(rightImg) {
-		return spreadResolution{left: left, right: right, leftImg: leftImg, rightImg: rightImg, showMore: true}, nil
+		return spreadResolution{left: left, right: right, leftImg: leftImg, rightImg: rightImg, showMore: true,
+			leftFailed: leftFailed, rightFailed: rightFailed}, nil
 	}
-	return spreadResolution{left: left, right: right, leftImg: leftImg, rightImg: rightImg, hasRight: true}, nil
+	return spreadResolution{left: left, right: right, leftImg: leftImg, rightImg: rightImg, hasRight: true,
+		leftFailed: leftFailed, rightFailed: rightFailed}, nil
 }
 
 // resolveFrom resolves the auto-detect-aware spread starting exactly at
@@ -152,28 +177,38 @@ func resolveArbitrary(mode PageDisplayMode, total, target int, fetchLeft, peekRi
 // recomputing the same spread it just left.
 func resolveFrom(mode PageDisplayMode, total, anchor int, fetchLeft, peekRight func(int) (image.Image, error)) (spreadResolution, error) {
 	leftImg, err := fetchLeft(anchor)
+	leftFailed := false
 	if err != nil {
-		return spreadResolution{}, err
+		if !errors.Is(err, comic.ErrPageLoadFailed) {
+			return spreadResolution{}, err
+		}
+		leftFailed = true
 	}
 	// if first page is cover, never pair it with another page
 	if mode == PageDisplayTwoPageCover && anchor == 0 {
-		return spreadResolution{left: 0, leftImg: leftImg}, nil
+		return spreadResolution{left: 0, leftImg: leftImg, leftFailed: leftFailed}, nil
 	}
 	if isWidePage(leftImg) {
-		return spreadResolution{left: anchor, leftImg: leftImg}, nil
+		return spreadResolution{left: anchor, leftImg: leftImg, leftFailed: leftFailed}, nil
 	}
 
 	right := anchor + 1
 	if right >= total {
-		return spreadResolution{left: anchor, leftImg: leftImg}, nil
+		return spreadResolution{left: anchor, leftImg: leftImg, leftFailed: leftFailed}, nil
 	}
 
 	rightImg, err := peekRight(right)
+	rightFailed := false
 	if err != nil {
-		return spreadResolution{}, err
+		if !errors.Is(err, comic.ErrPageLoadFailed) {
+			return spreadResolution{}, err
+		}
+		rightFailed = true
 	}
 	if isWidePage(rightImg) {
-		return spreadResolution{left: anchor, right: right, leftImg: leftImg, rightImg: rightImg, showMore: true}, nil
+		return spreadResolution{left: anchor, right: right, leftImg: leftImg, rightImg: rightImg, showMore: true,
+			leftFailed: leftFailed, rightFailed: rightFailed}, nil
 	}
-	return spreadResolution{left: anchor, right: right, leftImg: leftImg, rightImg: rightImg, hasRight: true}, nil
+	return spreadResolution{left: anchor, right: right, leftImg: leftImg, rightImg: rightImg, hasRight: true,
+		leftFailed: leftFailed, rightFailed: rightFailed}, nil
 }
