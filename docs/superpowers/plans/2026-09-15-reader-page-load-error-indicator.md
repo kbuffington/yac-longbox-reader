@@ -277,7 +277,7 @@ EOF
 
 - [ ] **Step 1: Rewrite the existing test to assert the new behavior (and watch it fail)**
 
-The existing `TestOpenComic_FailedPageDecode_DoesNotLeaveSessionStuck` (`state_test.go:620-726`) opens a bad comic expecting a hard failure, then opens a *different* comic without closing the first, expecting that to succeed -- both assumptions are wrong under the new design. Replace lines 711-725 (leave the setup above line 711 untouched) with:
+The existing `TestOpenComic_FailedPageDecode_DoesNotLeaveSessionStuck` (`state_test.go:620-726`) opens a bad comic expecting a hard failure, then opens a *different* comic without closing the first, expecting that to succeed -- both assumptions are wrong under the new design. Replace lines 715-725 (leave lines 711-714's `badComics, err := s.ComicsInFolder(3)` / length-check setup untouched -- the replacement below still references `badComics`, so that declaration must stay in scope) with:
 
 ```go
 	if img, err := s.OpenComic(badComics[0]); img != nil || !errors.Is(err, comic.ErrPageLoadFailed) {
@@ -1033,7 +1033,9 @@ EOF
 
 **Files:**
 - Modify: `internal/reader/view.go:22-34` (imports), `:219-262` (`Options`, initial `showSpread` call), `:297-312` (`New`/`newView` -- no code change, context only), `:501-522` (`showSpread`), `:992-1057` (`spreadResult`, `turnToSpreadPlain`, `syncCurrentPageForSpread`), `internal/reader/view_autodetect.go:1-56` (imports, `turnToSpreadAuto`), `:119-146` (`resolveFromAndShow`)
-- Test: `internal/reader/view_test.go`
+- Test: `internal/reader/view_test.go` (also fixes an existing direct `showSpread` call site, line 821 -- see Step 3)
+
+Every `.showSpread(` call site in the package (confirmed via `grep -rn '\.showSpread(' internal/reader`): `view.go:410` and `:1041`, `view_autodetect.go:53` and `:143` (all four covered by the code changes below), plus one in the test file itself, `view_test.go:821` (`TestView_ShowSpread_ShowMoreCase_RightStaysHiddenWhenDetectBordersOn`) -- a direct 4-arg call that Step 3 below must also update, or the package won't compile once `showSpread` takes 6 parameters.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -1294,6 +1296,14 @@ In `view_autodetect.go`, add `"errors"` and `"longbox-reader/engine/comic"` to t
 
 (No other logic in `view_autodetect.go` changes -- `resolveArbitrary`/`resolveFrom` from Task 3 already only return a non-nil `err` for the non-load-failure case now, so these two functions' existing `if err != nil { dialog.ShowError(...); return }` blocks are correct unchanged.)
 
+Finally, fix the test-only direct call site at `view_test.go:821` (inside `TestView_ShowSpread_ShowMoreCase_RightStaysHiddenWhenDetectBordersOn`) -- change `v.showSpread(testBorderedPage(), testBorderedPage(), false, true)` to:
+
+```go
+	v.showSpread(testBorderedPage(), testBorderedPage(), false, true, false, false)
+```
+
+(This test asserts on border-cropping/`pageImageRight` behavior, unrelated to load failures -- `false, false` keeps it exercising exactly what it did before.)
+
 - [ ] **Step 4: Run tests to verify they pass**
 
 Run: `.\test.ps1 ./internal/reader/... -v`
@@ -1333,7 +1343,7 @@ EOF
 
 Add `"errors"` and `"longbox-reader/engine/comic"` to `main.go`'s import block (currently `"fmt"`, `"image"`, `"os"`, `"path/filepath"`, `"runtime/debug"`, `"strings"`, `"fyne.io/fyne/v2"`, `"fyne.io/fyne/v2/app"`, `"fyne.io/fyne/v2/dialog"`, `"longbox-reader/engine/yacreader"`, `"longbox-reader/internal/config"`, `"longbox-reader/internal/enginestate"`, `"longbox-reader/internal/engineworker"`, `"longbox-reader/internal/firstrun"`, `"longbox-reader/internal/library"`, `"longbox-reader/internal/reader"`, `"longbox-reader/internal/settings"`).
 
-Replace `openComicInReader`'s worker submission and callback (`main.go:466-483`):
+Replace `openComicInReader`'s worker submission and callback (`main.go:466-488`, through the `Read: c.Read,` line inside the `reader.Options{...}` literal -- everything after that line in the literal, and the rest of the function, stays as-is):
 
 ```go
 	a.worker.Submit(func() (any, error) {
