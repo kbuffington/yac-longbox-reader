@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"fyne.io/fyne/v2/app"
 	"fyne.io/fyne/v2/dialog"
 
+	"longbox-reader/engine/comic"
 	"longbox-reader/engine/yacreader"
 	"longbox-reader/internal/config"
 	"longbox-reader/internal/enginestate"
@@ -465,26 +467,31 @@ func (a *application) openComicInReader(c yacreader.Comic, landOnLastPageIfRead 
 
 	a.worker.Submit(func() (any, error) {
 		img, err := a.state.OpenComic(c)
-		if err != nil {
+		if err != nil && !errors.Is(err, comic.ErrPageLoadFailed) {
 			return nil, err
 		}
 		if landOnLastPageIfRead && c.Read && a.state.CurrentPage() != a.state.PageCount()-1 {
-			return a.state.SetCurrentPage(a.state.PageCount() - 1)
+			img, err = a.state.SetCurrentPage(a.state.PageCount() - 1)
+			if err != nil && !errors.Is(err, comic.ErrPageLoadFailed) {
+				return nil, err
+			}
 		}
-		return img, nil
+		return img, err
 	}, func(result any, err error) {
 		fyne.Do(func() {
 			loading.Stop()
-			if err != nil {
+			if err != nil && !errors.Is(err, comic.ErrPageLoadFailed) {
 				a.backToLibrary()
 				dialog.ShowError(err, a.win)
 				return
 			}
+			firstPage, _ := result.(image.Image)
 			a.currentComic = c
 			view := reader.New(a.win, a.worker, a.state, reader.Options{
 				Title:                        title,
 				CoverPath:                    coverPath,
-				FirstPage:                    result.(image.Image),
+				FirstPage:                    firstPage,
+				FirstPageFailed:              errors.Is(err, comic.ErrPageLoadFailed),
 				Read:                         c.Read,
 				OnBack:                       a.backToLibrary,
 				BackgroundBlack:              a.cfg.ReaderBackgroundBlack,
