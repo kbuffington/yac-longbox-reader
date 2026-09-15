@@ -166,7 +166,8 @@ image. Any other error still aborts the resolution and propagates up unchanged (
 
 This adds a new import of `longbox-reader/engine/comic`, purely for the sentinel — `internal/reader`
 otherwise has no dependency on that package (it depends on `internal/enginestate`'s `Engine` interface
-subset instead); `internal/enginestate/state.go` already imports it for the same reason.
+subset instead); `internal/enginestate/state.go` already imports it for the same reason. `spread.go`
+currently imports only `"image"`, so it also needs a new `"errors"` import for the `errors.Is` calls above.
 
 `resolveArbitrary`'s `target != left` branch (lines 108-124) is the one place this mapping isn't a fixed
 1:1 "which callback failed" — `targetImg` (from `fetchLeft(target)`) lands in either `leftImg` or `rightImg`
@@ -266,6 +267,9 @@ func (v *View) syncCurrentPageForSpread(target, left, right int, hasRight bool, 
 	return nil
 }
 ```
+
+`view.go` currently imports neither `"errors"` nor `"longbox-reader/engine/comic"`; both are new imports
+needed for the `errors.Is` calls shown above.
 
 `turnToSpreadAuto`/`resolveFromAndShow` (`view_autodetect.go`) already get the failed-slot flags for free
 once `spreadResolution` carries them (`res.leftFailed`/`res.rightFailed`) — their own `dialog.ShowError`
@@ -405,7 +409,11 @@ func newPageLoadError() *pageLoadError {
 func (e *pageLoadError) CreateRenderer() fyne.WidgetRenderer { return widget.NewSimpleRenderer(e.content) }
 ```
 
-`pageArea` gains two instances (`leftError, rightError *pageLoadError`) and a setter:
+`pageArea` gains two instances (`leftError, rightError *pageLoadError`), constructed in `newPageArea`
+alongside its other fields (`leftError: newPageLoadError(), rightError: newPageLoadError()`) and appended to
+`CreateRenderer`'s layout container (`container.New(pageSpreadLayout{}, p.left, p.right, p.seamLine,
+p.moreIcon, p.leftError, p.rightError)`, with `pageSpreadLayout.Layout`'s object-list unpacking updated to
+match), plus a setter:
 
 ```go
 func (p *pageArea) SetLoadErrors(left, right bool) {
@@ -489,11 +497,21 @@ so the card renders over a blank letterbox-colored area, not stale art.
 - `view.go`/`view_autodetect.go`: a failing `SetCurrentPage`/`PeekPage` (via a fake `Engine` returning
   `comic.ErrPageLoadFailed`) results in `showSpread` being called with the right failed flags and no
   `dialog.ShowError`, while a non-sentinel error still triggers the popup exactly as today.
-- `enginestate`: `OpenComic` against a comic whose first/resumed page is undecodable — asserts the session
-  is still committed (a second `OpenComic` call correctly reports "already open" rather than succeeding, and
-  `CloseComic` works normally), the returned image is `nil`, and the returned error satisfies
-  `errors.Is(err, comic.ErrPageLoadFailed)`. Update/replace the existing
-  `state_test.go:715-717` case, which currently asserts this scenario is a hard failure.
+- `enginestate`: `OpenComic` against a comic whose first/resumed page is undecodable — asserts the returned
+  image is `nil` and the returned error satisfies `errors.Is(err, comic.ErrPageLoadFailed)`; the session is
+  still committed, so a *second* `OpenComic` call for a different comic, made without closing the first,
+  must now report "already open" (not succeed); `CloseComic` then works normally and a subsequent
+  `OpenComic` for the other comic succeeds.
+  This rewrites `TestOpenComic_FailedPageDecode_DoesNotLeaveSessionStuck`
+  (`state_test.go:~640-726`) rather than a small in-place edit: its line 715-717 assertion (`err == nil`
+  after the bad open) still passes unchanged under the new behavior — the returned error is still non-nil,
+  just now `ErrPageLoadFailed`-wrapped instead of some other error — but its second half, lines 719-725,
+  opens a *different* comic right after the bad one with no intervening `CloseComic()` and asserts that
+  succeeds (`"the failed open must not leave the session stuck"`). That assertion is now wrong: the session
+  *is* committed after a load-failed open (that's the point — see the `OpenComic` section above), so that
+  second call must now fail with the "already open" error instead. The test's name and premise invert: it
+  goes from proving a failed decode does not commit a session to proving that it does, and that the normal
+  `CloseComic` → open-the-next-one sequence is what actually recovers, not skipping `CloseComic` entirely.
 - `cmd/longbox-reader`: `openComicInReader` with a broken opening page reaches the Reader view (no
   `backToLibrary`/popup) with `FirstPageFailed: true`; with `landOnLastPageIfRead` additionally set and the
   last page itself broken, same outcome via the second call site. A genuinely fatal `OpenComic` error (bad
