@@ -141,6 +141,8 @@ never-closed session permanently tripping the "already open" guard) is specifica
 committing `sess` once `comic.Open` itself succeeds, decode outcome aside. The doc comment is updated to
 describe this rather than the old "only commit once decoded" framing.
 
+`state.go` gains a new import of `"errors"` (not currently imported there) for the `errors.Is` call.
+
 ## spread.go
 
 `spreadResolution` gains two fields:
@@ -165,6 +167,45 @@ image. Any other error still aborts the resolution and propagates up unchanged (
 This adds a new import of `longbox-reader/engine/comic`, purely for the sentinel — `internal/reader`
 otherwise has no dependency on that package (it depends on `internal/enginestate`'s `Engine` interface
 subset instead); `internal/enginestate/state.go` already imports it for the same reason.
+
+`resolveArbitrary`'s `target != left` branch (lines 108-124) is the one place this mapping isn't a fixed
+1:1 "which callback failed" — `targetImg` (from `fetchLeft(target)`) lands in either `leftImg` or `rightImg`
+of the final result depending on `peekRight(left)`'s own wide-check outcome, a different call. Worked out
+explicitly:
+
+```go
+if target != left {
+	targetImg, err := fetchLeft(target)
+	targetFailed := false
+	if err != nil {
+		if !errors.Is(err, comic.ErrPageLoadFailed) {
+			return spreadResolution{}, err
+		}
+		targetFailed = true
+	}
+	if isWidePage(targetImg) {
+		return spreadResolution{left: target, leftImg: targetImg, leftFailed: targetFailed}, nil
+	}
+	leftImg, err := peekRight(left)
+	leftFailed := false
+	if err != nil {
+		if !errors.Is(err, comic.ErrPageLoadFailed) {
+			return spreadResolution{}, err
+		}
+		leftFailed = true
+	}
+	if isWidePage(leftImg) {
+		return spreadResolution{left: target, leftImg: targetImg, leftFailed: targetFailed}, nil
+	}
+	return spreadResolution{left: left, right: target, leftImg: leftImg, rightImg: targetImg,
+		hasRight: true, leftFailed: leftFailed, rightFailed: targetFailed}, nil
+}
+```
+
+Note the second `isWidePage(targetImg)` return (target treated as a lone wide page after `left`'s peek also
+turned out not wide) still reports `leftFailed: targetFailed` — `target` is what's actually being displayed
+as the resolution's `left` in that case, so `targetFailed` describes it correctly there too, same as the
+first return.
 
 ## view.go / view_autodetect.go
 
@@ -385,14 +426,32 @@ func setVisible(obj fyne.CanvasObject, visible bool) {
 ```
 
 `pageSpreadLayout.Layout` grows two more objects in its list and centers each error card over its own
-slot's box — the same box math the existing `moreIcon` branch already computes (`half := size.Width / 2`
-for the right slot; the full area when `right` isn't visible, i.e. single-page mode or a two-page mode's
-dangling last page). `leftError` and `moreIcon` never apply to the same slot (`moreIcon` only ever marks
-the *right* neighbor being deferred), and `rightError`/`moreIcon` are mutually exclusive in practice —
-`showMore` only fires when `isWidePage` successfully evaluated a decoded image, which requires the decode to
-have already succeeded — so there's no case where both need to render in the same slot simultaneously, but
-the layout code doesn't need to special-case that; centering an error card and centering `moreIcon` use the
-same box, just gated on different visibility flags.
+slot's box. Its three existing branches each define a slot's box differently, so each needs its own
+placement:
+
+- **`moreIcon.Visible()` branch:** left's box is the same `[0, half] x [0, size.Height]` rectangle
+  `layoutFlushAgainstSeam` already fits `left` into — `leftError`, if visible, centers over that whole box
+  (not the tighter contain-fit size `layoutFlushAgainstSeam` returns for the image itself). `rightError`
+  never applies here: reaching this branch already required `isWidePage` to have successfully evaluated a
+  *decoded* image (either `left` itself, or `right` during the wide-check peek) — `isWidePage(nil)` is
+  `false`, so a failed decode can never be *why* this branch was taken for the slot that triggered it.
+  `leftFailed` can still be `true` here, though: `left` can fail to decode and the spread can *still* end up
+  in this branch, if `right` then turns out wide on its own (see `spread.go`'s `resolveArbitrary`/
+  `resolveFrom` — a failed `left` doesn't stop the rest of the resolution). So `leftError` and `moreIcon`
+  are two different slots that can legitimately both be visible at once; the layout code just needs to
+  position each independently, no mutual-exclusion logic needed.
+- **`!right.Visible()` branch (single-page mode, or a two-page mode's dangling last page):** `leftError`
+  centers over the full `size` — there is no right slot in this branch at all, so `rightError` never
+  applies.
+- **Balanced two-page branch (`layoutBalancedSpread`, both `left` and `right` genuinely visible side by
+  side):** this is the case the Goal section's headline scenario actually renders through, and it's the one
+  branch where a slot's box *isn't* a fixed half-width — `layoutBalancedSpread` gives each page its own
+  natural aspect-derived width (falling back to `totalWidth/2` only for a `nil` image, via
+  `naturalWidthAtHeight`), scales both down together and offsets by `outerPadding` when they don't jointly
+  fit. Rather than re-deriving that math, read each slot's box back from `left`/`right`'s own
+  `Position()`/`Size()` *after* calling `layoutBalancedSpread` — it already moves and resizes both as a side
+  effect, correctly reflecting each slot's actual box whether that slot's image is real or `nil` (failed).
+  `leftError`/`rightError` each center over their corresponding image's just-computed box.
 
 `View`'s own `showSpread` already sets the failed slot's `canvas.Image.Image` to `nil` before calling
 `pageArea.Refresh()` (matching the existing `v.pageImageRight.Image = nil` pattern for a hidden right slot),
