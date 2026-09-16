@@ -225,6 +225,8 @@ func (s *State) PeekPage(i int) (image.Image, error)       { return s.session.Pe
 func (s *State) PageCount() int                            { return s.session.PageCount() }
 func (s *State) CurrentPage() int                          { return s.session.CurrentPage() }
 func (s *State) MarkRead() error                           { return s.session.MarkRead() }
+func (s *State) IsAnimatedPage(i int) bool                 { return s.session.IsAnimatedPage(i) }
+func (s *State) AnimatedPageBytes(i int) ([]byte, error)   { return s.session.AnimatedPageBytes(i) }
 
 // CloseComic closes the currently open comic (no-op if none open),
 // checkpoints to library.ydb, bumps folder_resume up the ancestor chain,

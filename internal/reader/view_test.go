@@ -85,6 +85,22 @@ type fakeEngine struct {
 	closeErr       error
 	closeCalled    bool
 	markReadCalled bool
+
+	// animated maps a page index to whether it's a GIF page; animBytes
+	// gives that page's raw bytes when animated is true. animBytesErr,
+	// if set, is returned by AnimatedPageBytes for any index.
+	animated     map[int]bool
+	animBytes    map[int][]byte
+	animBytesErr error
+}
+
+func (f *fakeEngine) IsAnimatedPage(i int) bool { return f.animated[i] }
+
+func (f *fakeEngine) AnimatedPageBytes(i int) ([]byte, error) {
+	if f.animBytesErr != nil {
+		return nil, f.animBytesErr
+	}
+	return f.animBytes[i], nil
 }
 
 func (f *fakeEngine) NextPage() (image.Image, error) {

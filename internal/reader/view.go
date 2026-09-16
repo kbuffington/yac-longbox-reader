@@ -90,6 +90,8 @@ type Engine interface {
 	CurrentPage() int
 	MarkRead() error
 	CloseComic() error
+	IsAnimatedPage(i int) bool
+	AnimatedPageBytes(i int) ([]byte, error)
 }
 
 // View is the comic-reading screen.
