@@ -98,6 +98,12 @@ type spreadResolution struct {
 	leftImg, rightImg       image.Image
 	hasRight, showMore      bool
 	leftFailed, rightFailed bool
+	// leftAnimBytes/rightAnimBytes hold a slot's raw GIF bytes when it's
+	// an animated page, populated by the View-level caller after
+	// resolution (see view_autodetect.go) -- nil for a static page or
+	// for a slot that's not actually displayed (hasRight false, or the
+	// showMore deferred-page case).
+	leftAnimBytes, rightAnimBytes []byte
 }
 
 // resolveArbitrary resolves the spread containing an arbitrary jump
