@@ -132,6 +132,7 @@ type pageArea struct {
 	onZoneTapped          func(zone tapZone)
 	onScrolled            func(deltaY float32)
 	onMouseActivity       func()
+	onSizeChanged         func(size fyne.Size)
 }
 
 func newPageArea(left, right *canvas.Image, leftGIF, rightGIF *xwidget.AnimatedGif, bgColor color.Color, onZoneTapped func(zone tapZone)) *pageArea {
@@ -411,6 +412,10 @@ func (p *pageArea) SetOnMouseActivity(f func()) {
 	p.onMouseActivity = f
 }
 
+func (p *pageArea) SetOnSizeChanged(f func(size fyne.Size)) {
+	p.onSizeChanged = f
+}
+
 // MouseIn/MouseMoved report mouse activity over pageArea; MouseOut does
 // nothing. Implements desktop.Hoverable.
 func (p *pageArea) MouseIn(*desktop.MouseEvent) {
@@ -426,6 +431,19 @@ func (p *pageArea) MouseMoved(*desktop.MouseEvent) {
 }
 
 func (p *pageArea) MouseOut() {}
+
+// Resize overrides widget.BaseWidget's default so an actual size change
+// (not e.g. a same-size layout re-run) can notify onSizeChanged --
+// pageArea is the sole layer that determines the window's content size
+// (see newView's doc comment), so Fyne already calls this on every
+// window resize.
+func (p *pageArea) Resize(size fyne.Size) {
+	changed := size != p.Size()
+	p.BaseWidget.Resize(size)
+	if changed && p.onSizeChanged != nil {
+		p.onSizeChanged(size)
+	}
+}
 
 func (p *pageArea) Tapped(e *fyne.PointEvent) {
 	third := p.Size().Width / 3

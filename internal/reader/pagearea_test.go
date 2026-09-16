@@ -89,6 +89,31 @@ func TestPageArea_InitialBackgroundColor(t *testing.T) {
 	}
 }
 
+func TestPageArea_Resize_FiresOnSizeChangedOnlyOnActualChange(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	right := canvas.NewImageFromResource(nil)
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
+	var got []fyne.Size
+	p.SetOnSizeChanged(func(size fyne.Size) { got = append(got, size) })
+	_ = test.NewTempWindow(t, p)
+	got = nil // discard whatever size the window's own initial layout produced
+
+	p.Resize(fyne.NewSize(300, 100))
+	if len(got) != 1 || got[0] != fyne.NewSize(300, 100) {
+		t.Fatalf("after first Resize(300,100), got = %v, want exactly one call with (300,100)", got)
+	}
+
+	p.Resize(fyne.NewSize(300, 100)) // identical size again
+	if len(got) != 1 {
+		t.Errorf("after a same-size Resize, got = %v, want still just the one earlier call (no new firing)", got)
+	}
+
+	p.Resize(fyne.NewSize(400, 150))
+	if len(got) != 2 || got[1] != fyne.NewSize(400, 150) {
+		t.Fatalf("after a real size change, got = %v, want a second call with (400,150)", got)
+	}
+}
+
 // TestPageArea_SetBackgroundColor_UpdatesRectangle covers live updates
 // from the Reading Settings dialog: flipping the toggle applies
 // immediately (see the design's "apply immediately" decision), so
