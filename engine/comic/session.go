@@ -37,14 +37,15 @@ var ErrPageLoadFailed = errors.New("page failed to load")
 // safe for concurrent use — call them from a single goroutine (e.g. a
 // UI's event/main thread).
 type Session struct {
-	hash     string
-	arc      archive.Archive
-	progress *progress.Store
-	writer   *yacreader.Writer
-	cache    *cache.LRU
-	prefetch *cache.Prefetcher
-	current  int
-	read     bool // mirrors the Progress Store's row; see SetCurrentPage's auto-unmark
+	hash       string
+	arc        archive.Archive
+	progress   *progress.Store
+	writer     *yacreader.Writer
+	cache      *cache.LRU
+	prefetch   *cache.Prefetcher
+	displayCap *displayCap
+	current    int
+	read       bool // mirrors the Progress Store's row; see SetCurrentPage's auto-unmark
 }
 
 // Open opens the comic archive at path (identified by hash, the same
@@ -94,9 +95,10 @@ func Open(path, hash string, yacCurrentPage int, yacRead bool, store *progress.S
 	}
 
 	c := cache.NewLRU(lookahead + lookbehind + 1)
-	pf := cache.NewPrefetcher(pageDecoder{arc}, c, 2)
+	dc := &displayCap{}
+	pf := cache.NewPrefetcher(pageDecoder{arc: arc, cap: dc}, c, 2)
 
-	s := &Session{hash: hash, arc: arc, progress: store, writer: writer, cache: c, prefetch: pf, current: current, read: read}
+	s := &Session{hash: hash, arc: arc, progress: store, writer: writer, cache: c, prefetch: pf, displayCap: dc, current: current, read: read}
 	s.prefetchForward(current)
 	return s, nil
 }
@@ -204,11 +206,15 @@ func openArchive(path string) (archive.Archive, error) {
 }
 
 // decodeArchivePage fetches page i's raw bytes from arc and decodes them
-// into pixels. This is the one place archive I/O and image decoding are
-// combined -- both pageDecoder (the Prefetcher's background path) and
-// Session.pageImage's synchronous on-demand fallback go through it, so
-// a cache hit and a cache miss both end up with identically-decoded
-// pixels.
+// into pixels, at full native resolution. This is the one place archive
+// I/O and image decoding are combined -- both pageDecoder.DecodePage
+// (the Prefetcher's background path, which additionally downscales to
+// the current displayCap afterward -- see SetDisplayCap) and
+// Session.pageImage's synchronous on-demand fallback go through it. A
+// prefetch-sourced cache hit is therefore NOT always pixel-identical to
+// an on-demand decode of the same page: prefetch-sourced entries may be
+// downscaled to fit the reader window, while on-demand decodes never
+// are.
 func decodeArchivePage(arc archive.Archive, i int) (image.Image, error) {
 	data, err := arc.PageBytes(i)
 	if err != nil {
@@ -221,10 +227,23 @@ func decodeArchivePage(arc archive.Archive, i int) (image.Image, error) {
 	return img, nil
 }
 
-type pageDecoder struct{ arc archive.Archive }
+type pageDecoder struct {
+	arc archive.Archive
+	cap *displayCap
+}
 
-func (d pageDecoder) PageCount() int                        { return len(d.arc.Pages()) }
-func (d pageDecoder) DecodePage(i int) (image.Image, error) { return decodeArchivePage(d.arc, i) }
+func (d pageDecoder) PageCount() int { return len(d.arc.Pages()) }
+
+func (d pageDecoder) DecodePage(i int) (image.Image, error) {
+	img, err := decodeArchivePage(d.arc, i)
+	if err != nil {
+		return nil, err
+	}
+	if w, h := d.cap.get(); w > 0 && h > 0 {
+		img = downscaleToFit(img, w, h)
+	}
+	return img, nil
+}
 
 func (s *Session) PageCount() int   { return len(s.arc.Pages()) }
 func (s *Session) CurrentPage() int { return s.current }
