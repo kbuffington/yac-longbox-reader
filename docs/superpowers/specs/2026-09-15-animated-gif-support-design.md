@@ -107,22 +107,49 @@ approach (unchanged signatures + two new opt-in methods) keeps that diff minimal
   balanced-spread) each currently `Move`/`Resize` the slot's `*canvas.Image` directly by name; every
   branch needs to apply that same computed position/size to whichever of that slot's two widgets
   (`left` vs. `leftGIF`, `right` vs. `rightGIF`) is actually visible instead. This is a widget-generic
-  positioning change threaded through all four branches, not a one-line swap.
+  positioning change threaded through all four branches, not a one-line swap. Two more things change in
+  the same file, beyond positioning: (1) `pageSpreadLayout.Layout` picks *which* of the four branches to
+  run by checking `Visible()` on specific hardcoded widgets (`moreIcon.Visible()`,
+  `!right.Visible()`, `leftError.Visible() || rightError.Visible()`) — each of those conditions needs to
+  also account for the new GIF widgets (e.g. `!right.Visible()` alone no longer correctly means
+  "single-page mode" once a right-side GIF can be showing via `rightGIF` instead of `right`); and (2)
+  `pageArea.CreateRenderer`'s `container.New(pageSpreadLayout{}, p.left, p.right, p.seamLine, p.moreIcon,
+  p.leftError, p.rightError)` call and `Layout`'s corresponding index-based `objects[N].(*canvas.Image)`
+  type assertions are both hardcoded to today's 6 objects — adding `leftGIF`/`rightGIF` means growing
+  that list and reworking the index/assertion scheme to reach them.
 - New `pageArea` method (name TBD at implementation time, e.g. `SetAnimated(leftGIF, rightGIF bool)`)
   to toggle which widget is visible per slot, called from `View.showSpread` alongside the existing
   `SetLoadErrors` call.
 - `View.showSpread` (`view.go:508`): for a slot resolved as animated, skips `cropToContent` (per the
-  Behavior section above), fetches raw bytes via `Session.AnimatedPageBytes`, wraps them in
+  Behavior section above), wraps that page's raw bytes (already fetched — see threading note below) in
   `fyne.NewStaticResource`, and calls `LoadResource` + `Start()` on that slot's `AnimatedGif` widget;
   calls `Stop()` on whatever was previously playing in a slot that's no longer showing it. Widgets are
   reused across navigations (not reconstructed per page) via repeated `LoadResource` calls, matching how
   `pageImageLeft`/`pageImageRight` are already reused via repeated `.Image =` assignment.
+- **Threading**: every production call site of `showSpread` runs it inside `v.dispatch` on the Fyne UI
+  goroutine, downstream of the actual engine fetch (`SetCurrentPage`/`PeekPage`/`resolveArbitrary`),
+  which runs in `v.worker.Submit`'s background closure — the same split this file already uses
+  everywhere else, keeping archive/decode work off the UI thread. `Session.AnimatedPageBytes` (the
+  `arc.PageBytes` call, including a `.cbr` page's full non-solid-archive rescan) must be fetched inside
+  that same background closure and threaded through to `showSpread` as `[]byte`, exactly how a resolved
+  page's `image.Image` is threaded through today — not fetched fresh inside `showSpread` itself.
+  `LoadResource`'s own `gif.DecodeAll` call, however, cannot be moved off the UI goroutine: the
+  `fyne.io/x/fyne` widget performs the decode and its first `canvas.Image.Refresh()` in the same
+  synchronous call with no split point exposed, and Fyne's own threading rules require canvas mutation
+  to happen on the UI goroutine. This is a real, deliberate exception to this codebase's usual
+  "decode never blocks the UI thread" discipline (see CLAUDE.md's `engine/cache` prefetch-architecture
+  rationale) — accepted specifically for animated GIF pages, consistent with the earlier design
+  decision that display speed "can take a back seat for animation purposes" in exchange for skipping
+  the decode/cache/prefetch machinery entirely. Not expected to be a problem in practice (comic pages
+  with many/large GIF frames are an edge case, not the common path this codebase's JPEG-decode
+  profiling was done against), but worth confirming with a real large multi-frame GIF during manual
+  verification rather than assuming it's fine.
 
 ## Error handling
 
 A GIF page that fails to decode (corrupt frame data, truncated file) surfaces through the same
 `ErrPageLoadFailed`-based inline error card already built this session (`pageLoadError` in
-`pagearea.go`) — both the header-read (`image.DecodeConfig`, for the placeholder bounds) and
+`pagearea.go`) — both the header-read (`gif.DecodeConfig`, for the placeholder bounds) and
 `AnimatedPageBytes`/the widget's own `LoadResource` can fail, and either failure routes to the same
 card, consistent with how a corrupt JPEG/PNG page already fails today.
 
