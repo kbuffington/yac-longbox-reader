@@ -11,6 +11,7 @@ import (
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+	xwidget "fyne.io/x/fyne/widget"
 )
 
 // tapZone identifies which third of pageArea's width a tap landed in --
@@ -121,6 +122,7 @@ func setVisible(obj fyne.CanvasObject, visible bool) {
 type pageArea struct {
 	widget.BaseWidget
 	left, right           *canvas.Image
+	leftGIF, rightGIF     *xwidget.AnimatedGif
 	seamLine              *canvas.Rectangle
 	moreIcon              *widget.Icon
 	leftError, rightError *pageLoadError
@@ -131,10 +133,12 @@ type pageArea struct {
 	onMouseActivity       func()
 }
 
-func newPageArea(left, right *canvas.Image, bgColor color.Color, onZoneTapped func(zone tapZone)) *pageArea {
+func newPageArea(left, right *canvas.Image, leftGIF, rightGIF *xwidget.AnimatedGif, bgColor color.Color, onZoneTapped func(zone tapZone)) *pageArea {
 	p := &pageArea{
 		left:           left,
 		right:          right,
+		leftGIF:        leftGIF,
+		rightGIF:       rightGIF,
 		seamLine:       canvas.NewRectangle(pageSpreadSeamColor),
 		moreIcon:       widget.NewIcon(theme.ContentRedoIcon()),
 		leftError:      newPageLoadError(),
@@ -146,12 +150,14 @@ func newPageArea(left, right *canvas.Image, bgColor color.Color, onZoneTapped fu
 	p.seamLine.Hide()
 	p.moreIcon.Hide()
 	p.dismissOverlay.Hide()
+	p.leftGIF.Hide()
+	p.rightGIF.Hide()
 	p.ExtendBaseWidget(p)
 	return p
 }
 
 func (p *pageArea) CreateRenderer() fyne.WidgetRenderer {
-	spread := container.New(pageSpreadLayout{}, p.left, p.right, p.seamLine, p.moreIcon, p.leftError, p.rightError)
+	spread := container.New(pageSpreadLayout{}, p.left, p.right, p.leftGIF, p.rightGIF, p.seamLine, p.moreIcon, p.leftError, p.rightError)
 	return widget.NewSimpleRenderer(container.NewStack(p.bg, spread, p.dismissOverlay))
 }
 
@@ -184,13 +190,29 @@ func (pageSpreadLayout) MinSize(_ []fyne.CanvasObject) fyne.Size {
 	return fyne.NewSize(0, 0)
 }
 
+// activeSlot returns gif if it's the currently visible widget for this
+// slot, else img -- exactly one of the two is ever visible at once (see
+// View.showPageSlot in view.go).
+func activeSlot(img *canvas.Image, gif *xwidget.AnimatedGif) fyne.CanvasObject {
+	if gif.Visible() {
+		return gif
+	}
+	return img
+}
+
 func (pageSpreadLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
-	left, right, seam, moreIcon := objects[0].(*canvas.Image), objects[1].(*canvas.Image), objects[2].(*canvas.Rectangle), objects[3].(*widget.Icon)
-	leftError, rightError := objects[4].(*pageLoadError), objects[5].(*pageLoadError)
+	left, right := objects[0].(*canvas.Image), objects[1].(*canvas.Image)
+	leftGIF, rightGIF := objects[2].(*xwidget.AnimatedGif), objects[3].(*xwidget.AnimatedGif)
+	seam, moreIcon := objects[4].(*canvas.Rectangle), objects[5].(*widget.Icon)
+	leftError, rightError := objects[6].(*pageLoadError), objects[7].(*pageLoadError)
+
+	leftObj := activeSlot(left, leftGIF)
+	rightObj := activeSlot(right, rightGIF)
+	rightVisible := right.Visible() || rightGIF.Visible()
 
 	if moreIcon.Visible() {
 		half := size.Width / 2
-		leftSize := layoutFlushAgainstSeam(left, fyne.NewPos(0, 0), fyne.NewSize(half, size.Height), true)
+		leftSize := layoutFlushAgainstSeam(leftObj, left, fyne.NewPos(0, 0), fyne.NewSize(half, size.Height), true)
 
 		seam.Show()
 		seam.Move(fyne.NewPos(half, 0))
@@ -205,10 +227,10 @@ func (pageSpreadLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 		return
 	}
 
-	if !right.Visible() {
+	if !rightVisible {
 		seam.Hide()
-		left.Move(fyne.NewPos(0, 0))
-		left.Resize(size)
+		leftObj.Move(fyne.NewPos(0, 0))
+		leftObj.Resize(size)
 		if leftError.Visible() {
 			centerIn(leftError, fyne.NewPos(0, 0), size, leftError.MinSize())
 		}
@@ -221,8 +243,8 @@ func (pageSpreadLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 		// page into a narrow column instead. Use the same fixed-half-box
 		// treatment as the moreIcon branch above.
 		half := size.Width / 2
-		layoutFlushAgainstSeam(left, fyne.NewPos(0, 0), fyne.NewSize(half, size.Height), true)
-		layoutFlushAgainstSeam(right, fyne.NewPos(half, 0), fyne.NewSize(half, size.Height), false)
+		layoutFlushAgainstSeam(leftObj, left, fyne.NewPos(0, 0), fyne.NewSize(half, size.Height), true)
+		layoutFlushAgainstSeam(rightObj, right, fyne.NewPos(half, 0), fyne.NewSize(half, size.Height), false)
 
 		seam.Show()
 		seam.Move(fyne.NewPos(half, 0))
@@ -237,7 +259,7 @@ func (pageSpreadLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 		return
 	}
 
-	seamX := layoutBalancedSpread(left, right, size.Width, size.Height)
+	seamX := layoutBalancedSpread(leftObj, rightObj, left, right, size.Width, size.Height)
 
 	seam.Show()
 	seam.Move(fyne.NewPos(seamX, 0))
@@ -252,34 +274,40 @@ func centerIn(obj fyne.CanvasObject, boxPos fyne.Position, boxSize, objSize fyne
 	obj.Resize(objSize)
 }
 
-// layoutFlushAgainstSeam contain-fits img into box and pushes it flush
-// against the seam side (right edge for the left page, seamSide=true;
-// left edge for the right page, seamSide=false), so any letterbox
-// leftover lands on the outer edge instead of splitting around img.
-func layoutFlushAgainstSeam(img *canvas.Image, boxPos fyne.Position, boxSize fyne.Size, seamSide bool) fyne.Size {
-	displaySize := containFitSize(img.Image, boxSize.Width, boxSize.Height)
+// layoutFlushAgainstSeam contain-fits dims' bounds into box and pushes
+// obj (the slot's actually-visible widget -- a *canvas.Image or an
+// *xwidget.AnimatedGif) flush against the seam side (right edge for the
+// left page, seamSide=true; left edge for the right page, seamSide=false),
+// so any letterbox leftover lands on the outer edge instead of splitting
+// around obj. dims is always the slot's *canvas.Image, whose .Image field
+// carries real-or-placeholder bounds even when obj is actually the GIF
+// widget -- see View.showPageSlot.
+func layoutFlushAgainstSeam(obj fyne.CanvasObject, dims *canvas.Image, boxPos fyne.Position, boxSize fyne.Size, seamSide bool) fyne.Size {
+	displaySize := containFitSize(dims.Image, boxSize.Width, boxSize.Height)
 
 	x := boxPos.X
 	if seamSide {
 		x = boxPos.X + boxSize.Width - displaySize.Width
 	}
 	y := boxPos.Y + (boxSize.Height-displaySize.Height)/2
-	img.Move(fyne.NewPos(x, y))
-	img.Resize(displaySize)
+	obj.Move(fyne.NewPos(x, y))
+	obj.Resize(displaySize)
 	return displaySize
 }
 
-// layoutBalancedSpread lays out left and right at their own natural
-// (full-height) widths -- neither scaled to match the other -- and
-// returns the seam x position, shifted off totalWidth's midpoint so the
-// leftover space splits evenly as outer padding on both sides. Keeps
-// border-cropped pages (see cropToContent) from looking lopsided without
-// coercing either page's width. Falls back to scaling both down together
-// (by the same factor) if their combined natural width can't fit.
-func layoutBalancedSpread(left, right *canvas.Image, totalWidth, boxHeight float32) float32 {
+// layoutBalancedSpread lays out leftObj/rightObj (each slot's actually-
+// visible widget) at their own natural (full-height) widths, using
+// leftDims/rightDims (always the *canvas.Image) for aspect-ratio math --
+// see layoutFlushAgainstSeam's doc comment for why dims and obj can
+// differ. Returns the seam x position, shifted off totalWidth's midpoint
+// so the leftover space splits evenly as outer padding on both sides.
+// Keeps border-cropped pages (see cropToContent) from looking lopsided
+// without coercing either page's width. Falls back to scaling both down
+// together (by the same factor) if their combined natural width can't fit.
+func layoutBalancedSpread(leftObj, rightObj fyne.CanvasObject, leftDims, rightDims *canvas.Image, totalWidth, boxHeight float32) float32 {
 	fallback := totalWidth / 2
-	leftWidth := naturalWidthAtHeight(left.Image, boxHeight, fallback)
-	rightWidth := naturalWidthAtHeight(right.Image, boxHeight, fallback)
+	leftWidth := naturalWidthAtHeight(leftDims.Image, boxHeight, fallback)
+	rightWidth := naturalWidthAtHeight(rightDims.Image, boxHeight, fallback)
 
 	height := boxHeight
 	if sum := leftWidth + rightWidth; sum > totalWidth && sum > 0 {
@@ -293,11 +321,11 @@ func layoutBalancedSpread(left, right *canvas.Image, totalWidth, boxHeight float
 	y := (boxHeight - height) / 2
 	seamX := outerPadding + leftWidth
 
-	left.Move(fyne.NewPos(outerPadding, y))
-	left.Resize(fyne.NewSize(leftWidth, height))
+	leftObj.Move(fyne.NewPos(outerPadding, y))
+	leftObj.Resize(fyne.NewSize(leftWidth, height))
 
-	right.Move(fyne.NewPos(seamX, y))
-	right.Resize(fyne.NewSize(rightWidth, height))
+	rightObj.Move(fyne.NewPos(seamX, y))
+	rightObj.Resize(fyne.NewSize(rightWidth, height))
 
 	return seamX
 }

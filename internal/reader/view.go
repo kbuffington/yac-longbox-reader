@@ -30,6 +30,7 @@ import (
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/layout"
+	xwidget "fyne.io/x/fyne/widget"
 
 	"longbox-reader/engine/comic"
 	"longbox-reader/internal/engineworker"
@@ -203,6 +204,8 @@ type View struct {
 	barsSlideProgress float32
 	pageImageLeft     *canvas.Image
 	pageImageRight    *canvas.Image
+	pageGIFLeft       *xwidget.AnimatedGif
+	pageGIFRight      *xwidget.AnimatedGif
 	pageArea          *pageArea
 	container         *fyne.Container
 
@@ -373,7 +376,9 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	v.pageImageLeft = newReaderPageImage()
 	v.pageImageRight = newReaderPageImage()
 	v.pageImageRight.Hide()
-	v.pageArea = newPageArea(v.pageImageLeft, v.pageImageRight, backgroundColor(!opts.BackgroundBlack), v.pageAreaTapped)
+	v.pageGIFLeft = newReaderPageGIF()
+	v.pageGIFRight = newReaderPageGIF()
+	v.pageArea = newPageArea(v.pageImageLeft, v.pageImageRight, v.pageGIFLeft, v.pageGIFRight, backgroundColor(!opts.BackgroundBlack), v.pageAreaTapped)
 	v.pageArea.SetOnScrolled(v.pageAreaScrolled)
 	v.pageArea.SetOnMouseActivity(v.showCursor)
 
@@ -449,6 +454,16 @@ func newReaderPageImage() *canvas.Image {
 	img.FillMode = canvas.ImageFillContain
 	img.ScaleMode = canvas.ImageScaleFastest
 	return img
+}
+
+// newReaderPageGIF constructs an initially-empty AnimatedGif widget --
+// mirrors newReaderPageImage's role for the static path. The
+// nil-resource error case can't occur (fyne.io/x/fyne's LoadResource
+// always returns a nil error for a nil resource), so it's deliberately
+// discarded here rather than threaded through every call site.
+func newReaderPageGIF() *xwidget.AnimatedGif {
+	g, _ := xwidget.NewAnimatedGifFromResource(nil)
+	return g
 }
 
 // backgroundColor maps the Reading Settings "Background color" toggle's

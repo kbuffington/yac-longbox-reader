@@ -8,13 +8,30 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/test"
+	xwidget "fyne.io/x/fyne/widget"
 )
+
+// newTestPageArea builds a pageArea with throwaway AnimatedGif widgets,
+// for the many existing tests here that don't exercise animated-page
+// behavior specifically (see TestPageArea_Layout_*Animated* for those).
+func newTestPageArea(t *testing.T, left, right *canvas.Image, bgColor color.Color, onZoneTapped func(tapZone)) *pageArea {
+	t.Helper()
+	leftGIF, err := xwidget.NewAnimatedGifFromResource(nil)
+	if err != nil {
+		t.Fatalf("NewAnimatedGifFromResource(nil) (left) error = %v", err)
+	}
+	rightGIF, err := xwidget.NewAnimatedGifFromResource(nil)
+	if err != nil {
+		t.Fatalf("NewAnimatedGifFromResource(nil) (right) error = %v", err)
+	}
+	return newPageArea(left, right, leftGIF, rightGIF, bgColor, onZoneTapped)
+}
 
 func TestPageArea_TapLeftZone_InvokesOnZoneTappedWithLeft(t *testing.T) {
 	var got []tapZone
 	left := canvas.NewImageFromResource(nil)
 	right := canvas.NewImageFromResource(nil)
-	p := newPageArea(left, right, color.Black, func(zone tapZone) { got = append(got, zone) })
+	p := newTestPageArea(t, left, right, color.Black, func(zone tapZone) { got = append(got, zone) })
 	w := test.NewTempWindow(t, p)
 	w.Resize(fyne.NewSize(300, 100))
 	p.Resize(fyne.NewSize(300, 100))
@@ -30,7 +47,7 @@ func TestPageArea_TapCenterZone_InvokesOnZoneTappedWithCenter(t *testing.T) {
 	var got []tapZone
 	left := canvas.NewImageFromResource(nil)
 	right := canvas.NewImageFromResource(nil)
-	p := newPageArea(left, right, color.Black, func(zone tapZone) { got = append(got, zone) })
+	p := newTestPageArea(t, left, right, color.Black, func(zone tapZone) { got = append(got, zone) })
 	w := test.NewTempWindow(t, p)
 	w.Resize(fyne.NewSize(300, 100))
 	p.Resize(fyne.NewSize(300, 100))
@@ -46,7 +63,7 @@ func TestPageArea_TapRightZone_InvokesOnZoneTappedWithRight(t *testing.T) {
 	var got []tapZone
 	left := canvas.NewImageFromResource(nil)
 	right := canvas.NewImageFromResource(nil)
-	p := newPageArea(left, right, color.Black, func(zone tapZone) { got = append(got, zone) })
+	p := newTestPageArea(t, left, right, color.Black, func(zone tapZone) { got = append(got, zone) })
 	w := test.NewTempWindow(t, p)
 	w.Resize(fyne.NewSize(300, 100))
 	p.Resize(fyne.NewSize(300, 100))
@@ -65,7 +82,7 @@ func TestPageArea_TapRightZone_InvokesOnZoneTappedWithRight(t *testing.T) {
 func TestPageArea_InitialBackgroundColor(t *testing.T) {
 	left := canvas.NewImageFromResource(nil)
 	right := canvas.NewImageFromResource(nil)
-	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
 
 	if p.bg.FillColor != color.Black {
 		t.Errorf("bg.FillColor = %v, want %v", p.bg.FillColor, color.Black)
@@ -80,7 +97,7 @@ func TestPageArea_InitialBackgroundColor(t *testing.T) {
 func TestPageArea_SetBackgroundColor_UpdatesRectangle(t *testing.T) {
 	left := canvas.NewImageFromResource(nil)
 	right := canvas.NewImageFromResource(nil)
-	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
 
 	p.SetBackgroundColor(color.White)
 
@@ -96,7 +113,7 @@ func TestPageArea_SetBackgroundColor_UpdatesRectangle(t *testing.T) {
 func TestPageArea_DismissOverlay_StartsHiddenAndTogglesWithSetOverlayVisible(t *testing.T) {
 	left := canvas.NewImageFromResource(nil)
 	right := canvas.NewImageFromResource(nil)
-	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
 
 	if p.dismissOverlay.Visible() {
 		t.Error("dismissOverlay.Visible() = true at construction, want false")
@@ -121,7 +138,7 @@ func TestPageArea_Layout_RightHidden_LeftFillsFullWidth(t *testing.T) {
 	left := canvas.NewImageFromResource(nil)
 	right := canvas.NewImageFromResource(nil)
 	right.Hide()
-	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
 	w := test.NewTempWindow(t, p)
 	w.Resize(fyne.NewSize(300, 100))
 	p.Resize(fyne.NewSize(300, 100))
@@ -140,7 +157,7 @@ func TestPageArea_Layout_RightHidden_LeftFillsFullWidth(t *testing.T) {
 func TestPageArea_Layout_RightVisible_SplitsWidthEvenly(t *testing.T) {
 	left := canvas.NewImageFromResource(nil)
 	right := canvas.NewImageFromResource(nil)
-	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
 	w := test.NewTempWindow(t, p)
 	w.Resize(fyne.NewSize(300, 100))
 	p.Resize(fyne.NewSize(300, 100))
@@ -174,7 +191,7 @@ func TestPageArea_Layout_RightVisible_LetterboxedImages_FlushAtSeam(t *testing.T
 	left.Image = image.NewRGBA(image.Rect(0, 0, 100, 1000))
 	right := canvas.NewImageFromResource(nil)
 	right.Image = image.NewRGBA(image.Rect(0, 0, 100, 1000))
-	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
 	w := test.NewTempWindow(t, p)
 	w.Resize(fyne.NewSize(300, 100))
 	p.Resize(fyne.NewSize(300, 100))
@@ -209,7 +226,7 @@ func TestPageArea_Layout_RightVisible_UnequalCrop_BalancesOuterPadding(t *testin
 	left.Image = image.NewRGBA(image.Rect(0, 0, 100, 1000)) // natural width 10 at height 100
 	right := canvas.NewImageFromResource(nil)
 	right.Image = image.NewRGBA(image.Rect(0, 0, 50, 1000)) // natural width 5 at height 100
-	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
 	w := test.NewTempWindow(t, p)
 	w.Resize(fyne.NewSize(300, 100))
 	p.Resize(fyne.NewSize(300, 100))
@@ -246,7 +263,7 @@ func TestPageArea_Layout_RightVisible_SeamLine_FollowsShiftedBoundary(t *testing
 	left.Image = image.NewRGBA(image.Rect(0, 0, 100, 1000))
 	right := canvas.NewImageFromResource(nil)
 	right.Image = image.NewRGBA(image.Rect(0, 0, 50, 1000))
-	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
 	w := test.NewTempWindow(t, p)
 	w.Resize(fyne.NewSize(300, 100))
 	p.Resize(fyne.NewSize(300, 100))
@@ -263,7 +280,7 @@ func TestPageArea_Layout_RightVisible_SeamLine_FollowsShiftedBoundary(t *testing
 func TestPageArea_SeamLine_HiddenAtConstruction(t *testing.T) {
 	left := canvas.NewImageFromResource(nil)
 	right := canvas.NewImageFromResource(nil)
-	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
 
 	if p.seamLine.Visible() {
 		t.Error("seamLine.Visible() = true at construction, want false")
@@ -277,7 +294,7 @@ func TestPageArea_Layout_RightHidden_SeamLineHidden(t *testing.T) {
 	left := canvas.NewImageFromResource(nil)
 	right := canvas.NewImageFromResource(nil)
 	right.Hide()
-	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
 	w := test.NewTempWindow(t, p)
 	w.Resize(fyne.NewSize(300, 100))
 	p.Resize(fyne.NewSize(300, 100))
@@ -293,7 +310,7 @@ func TestPageArea_Layout_RightHidden_SeamLineHidden(t *testing.T) {
 func TestPageArea_Layout_RightVisible_SeamLineDrawnAtSeam(t *testing.T) {
 	left := canvas.NewImageFromResource(nil)
 	right := canvas.NewImageFromResource(nil)
-	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
 	w := test.NewTempWindow(t, p)
 	w.Resize(fyne.NewSize(300, 100))
 	p.Resize(fyne.NewSize(300, 100))
@@ -317,7 +334,7 @@ func TestPageArea_Layout_RightVisible_SeamLineDrawnAtSeam(t *testing.T) {
 func TestPageArea_Scrolled_InvokesOnScrolledWithDeltaY(t *testing.T) {
 	left := canvas.NewImageFromResource(nil)
 	right := canvas.NewImageFromResource(nil)
-	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
 	var called bool
 	var got float32
 	p.SetOnScrolled(func(deltaY float32) { called = true; got = deltaY })
@@ -338,7 +355,7 @@ func TestPageArea_Scrolled_InvokesOnScrolledWithDeltaY(t *testing.T) {
 func TestPageArea_Scrolled_NoCallbackInstalled_DoesNotPanic(t *testing.T) {
 	left := canvas.NewImageFromResource(nil)
 	right := canvas.NewImageFromResource(nil)
-	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
 
 	p.Scrolled(&fyne.ScrollEvent{Scrolled: fyne.NewDelta(0, 5)})
 }
@@ -346,7 +363,7 @@ func TestPageArea_Scrolled_NoCallbackInstalled_DoesNotPanic(t *testing.T) {
 func TestPageArea_MouseMoved_InvokesOnMouseActivity(t *testing.T) {
 	left := canvas.NewImageFromResource(nil)
 	right := canvas.NewImageFromResource(nil)
-	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
 	var called bool
 	p.SetOnMouseActivity(func() { called = true })
 
@@ -360,7 +377,7 @@ func TestPageArea_MouseMoved_InvokesOnMouseActivity(t *testing.T) {
 func TestPageArea_MouseIn_InvokesOnMouseActivity(t *testing.T) {
 	left := canvas.NewImageFromResource(nil)
 	right := canvas.NewImageFromResource(nil)
-	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
 	var called bool
 	p.SetOnMouseActivity(func() { called = true })
 
@@ -374,7 +391,7 @@ func TestPageArea_MouseIn_InvokesOnMouseActivity(t *testing.T) {
 func TestPageArea_MouseMoved_NoCallbackInstalled_DoesNotPanic(t *testing.T) {
 	left := canvas.NewImageFromResource(nil)
 	right := canvas.NewImageFromResource(nil)
-	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
 
 	p.MouseIn(nil)
 	p.MouseMoved(nil)
@@ -387,7 +404,7 @@ func TestPageArea_MouseMoved_NoCallbackInstalled_DoesNotPanic(t *testing.T) {
 func TestPageArea_ShowMoreIndicator_TogglesIconVisibility(t *testing.T) {
 	left := canvas.NewImageFromResource(nil)
 	right := canvas.NewImageFromResource(nil)
-	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
 
 	if p.moreIcon.Visible() {
 		t.Error("moreIcon.Visible() = true at construction, want false")
@@ -413,7 +430,7 @@ func TestPageArea_Layout_MoreIndicator_LeftAtHalfWidth_NotFullWidth(t *testing.T
 	left := canvas.NewImageFromResource(nil)
 	right := canvas.NewImageFromResource(nil)
 	right.Hide()
-	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
 	p.ShowMoreIndicator(true)
 	w := test.NewTempWindow(t, p)
 	w.Resize(fyne.NewSize(300, 100))
@@ -435,7 +452,7 @@ func TestPageArea_Layout_MoreIndicator_MatchesLeftsRenderedWidth(t *testing.T) {
 	left.Image = image.NewRGBA(image.Rect(0, 0, 100, 1000)) // tall, narrow
 	right := canvas.NewImageFromResource(nil)
 	right.Hide()
-	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
 	p.ShowMoreIndicator(true)
 	w := test.NewTempWindow(t, p)
 	w.Resize(fyne.NewSize(300, 100))
@@ -471,7 +488,7 @@ func TestPageArea_Layout_MoreIndicator_SeamLineVisible(t *testing.T) {
 	left := canvas.NewImageFromResource(nil)
 	right := canvas.NewImageFromResource(nil)
 	right.Hide()
-	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
 	p.ShowMoreIndicator(true)
 	w := test.NewTempWindow(t, p)
 	w.Resize(fyne.NewSize(300, 100))
@@ -485,7 +502,7 @@ func TestPageArea_Layout_MoreIndicator_SeamLineVisible(t *testing.T) {
 func TestPageArea_SetLoadErrors_TogglesCardVisibility(t *testing.T) {
 	left := canvas.NewImageFromResource(nil)
 	right := canvas.NewImageFromResource(nil)
-	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
 
 	if p.leftError.Visible() || p.rightError.Visible() {
 		t.Error("leftError/rightError visible at construction, want both hidden")
@@ -513,7 +530,7 @@ func TestPageArea_Layout_RightHidden_LeftErrorCentersOverFullArea(t *testing.T) 
 	left := canvas.NewImageFromResource(nil)
 	right := canvas.NewImageFromResource(nil)
 	right.Hide()
-	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
 	p.SetLoadErrors(true, false)
 	w := test.NewTempWindow(t, p)
 	w.Resize(fyne.NewSize(300, 100))
@@ -532,7 +549,7 @@ func TestPageArea_Layout_MoreIndicator_LeftErrorCentersOverLeftHalf(t *testing.T
 	left := canvas.NewImageFromResource(nil)
 	right := canvas.NewImageFromResource(nil)
 	right.Hide()
-	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
 	p.ShowMoreIndicator(true)
 	p.SetLoadErrors(true, false)
 	w := test.NewTempWindow(t, p)
@@ -556,7 +573,7 @@ func TestPageArea_Layout_OneSideFailed_UsesFixedHalfBoxNotNaturalWidth(t *testin
 	left := canvas.NewImageFromResource(nil)
 	left.Image = image.NewRGBA(image.Rect(0, 0, 100, 1000)) // narrow: natural width 10 at height 100
 	right := canvas.NewImageFromResource(nil)
-	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
 	p.SetLoadErrors(false, true)
 	w := test.NewTempWindow(t, p)
 	w.Resize(fyne.NewSize(300, 100))
@@ -587,7 +604,7 @@ func TestPageArea_Layout_OneSideFailed_UsesFixedHalfBoxNotNaturalWidth(t *testin
 func TestPageArea_Layout_BothSidesFailed_EachHalfGetsItsOwnCard(t *testing.T) {
 	left := canvas.NewImageFromResource(nil)
 	right := canvas.NewImageFromResource(nil)
-	p := newPageArea(left, right, color.Black, func(tapZone) {})
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
 	p.SetLoadErrors(true, true)
 	w := test.NewTempWindow(t, p)
 	w.Resize(fyne.NewSize(300, 100))
@@ -603,5 +620,73 @@ func TestPageArea_Layout_BothSidesFailed_EachHalfGetsItsOwnCard(t *testing.T) {
 	gotRightCenter := p.rightError.Position().Add(fyne.NewPos(p.rightError.Size().Width/2, p.rightError.Size().Height/2))
 	if gotRightCenter != wantRightCenter {
 		t.Errorf("rightError center = %v, want %v", gotRightCenter, wantRightCenter)
+	}
+}
+
+// TestPageArea_Layout_LeftAnimated_PositionsGIFWidgetUsingImageBounds
+// covers the core new mechanism: when leftGIF is the visible widget for
+// the left slot (left itself hidden), pageSpreadLayout must still read
+// aspect-ratio bounds from left.Image and apply the resulting position/
+// size to leftGIF, not to left.
+func TestPageArea_Layout_LeftAnimated_PositionsGIFWidgetUsingImageBounds(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	left.Image = image.NewRGBA(image.Rect(0, 0, 20, 10)) // 2:1 aspect
+	left.Hide()
+	right := canvas.NewImageFromResource(nil)
+	right.Hide()
+	leftGIF, err := xwidget.NewAnimatedGifFromResource(nil)
+	if err != nil {
+		t.Fatalf("NewAnimatedGifFromResource(nil) error = %v", err)
+	}
+	rightGIF, err := xwidget.NewAnimatedGifFromResource(nil)
+	if err != nil {
+		t.Fatalf("NewAnimatedGifFromResource(nil) error = %v", err)
+	}
+
+	// newPageArea unconditionally Hide()s both GIF widgets at
+	// construction, so Show() must come after, not before.
+	p := newPageArea(left, right, leftGIF, rightGIF, color.Black, func(tapZone) {})
+	leftGIF.Show()
+	w := test.NewTempWindow(t, p)
+	w.Resize(fyne.NewSize(300, 100))
+	p.Resize(fyne.NewSize(300, 100))
+
+	// Single-page mode: leftGIF should fill the whole area, matching
+	// TestPageArea_Layout_RightHidden_LeftFillsFullWidth's expectation for
+	// the static-image equivalent.
+	if got := leftGIF.Size(); got != fyne.NewSize(300, 100) {
+		t.Errorf("leftGIF.Size() = %v, want (300, 100)", got)
+	}
+	if got := leftGIF.Position(); got != (fyne.Position{}) {
+		t.Errorf("leftGIF.Position() = %v, want (0, 0)", got)
+	}
+}
+
+// TestPageArea_Layout_RightAnimated_CountsAsVisibleForSpreadMode covers
+// the mode-selection fix: a right slot showing rightGIF (not right
+// itself) must still be treated as two-page mode, not single-page.
+func TestPageArea_Layout_RightAnimated_CountsAsVisibleForSpreadMode(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	right := canvas.NewImageFromResource(nil)
+	right.Hide()
+	leftGIF, err := xwidget.NewAnimatedGifFromResource(nil)
+	if err != nil {
+		t.Fatalf("NewAnimatedGifFromResource(nil) error = %v", err)
+	}
+	rightGIF, err := xwidget.NewAnimatedGifFromResource(nil)
+	if err != nil {
+		t.Fatalf("NewAnimatedGifFromResource(nil) error = %v", err)
+	}
+
+	// newPageArea unconditionally Hide()s both GIF widgets at
+	// construction, so Show() must come after, not before.
+	p := newPageArea(left, right, leftGIF, rightGIF, color.Black, func(tapZone) {})
+	rightGIF.Show()
+	w := test.NewTempWindow(t, p)
+	w.Resize(fyne.NewSize(300, 100))
+	p.Resize(fyne.NewSize(300, 100))
+
+	if !p.seamLine.Visible() {
+		t.Error("seamLine.Visible() = false with rightGIF shown, want true (two-page mode)")
 	}
 }
