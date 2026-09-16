@@ -240,6 +240,9 @@ func (s *Session) CurrentPageImage() (image.Image, error) {
 // via the progress bar, ahead of where forward-only prefetch has
 // reached) decodes synchronously and populates the cache for next time.
 func (s *Session) pageImage(i int) (image.Image, error) {
+	if isAnimatedPageName(s.arc.Pages()[i].Name) {
+		return s.animatedPagePlaceholder(i)
+	}
 	if img, ok := s.cache.Get(i); ok {
 		return img, nil
 	}
@@ -254,9 +257,19 @@ func (s *Session) pageImage(i int) (image.Image, error) {
 // prefetchForward kicks off background decoding of the pages ahead of i.
 // It never prefetches backward -- "warmth" behind the current page comes
 // entirely from the LRU cache's capacity, not from active prefetching.
+// GIF-classified pages are excluded: they're never decoded into the
+// cache at all (see pageImage), so asking the Prefetcher to attempt one
+// would just waste an archive read every navigation for nothing.
 func (s *Session) prefetchForward(i int) {
+	total := len(s.arc.Pages())
 	var pages []int
 	for p := i + 1; p <= i+lookahead; p++ {
+		if p < 0 || p >= total {
+			continue
+		}
+		if isAnimatedPageName(s.arc.Pages()[p].Name) {
+			continue
+		}
 		pages = append(pages, p)
 	}
 	s.prefetch.Ahead(pages)
