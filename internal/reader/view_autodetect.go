@@ -36,6 +36,18 @@ func (v *View) turnToSpreadAuto(target int) {
 		if err != nil {
 			return nil, err
 		}
+		res.leftAnimBytes, err = v.fetchAnimBytes(res.left)
+		if err != nil {
+			res.leftFailed = true
+			res.leftAnimBytes = nil
+		}
+		if res.hasRight {
+			res.rightAnimBytes, err = v.fetchAnimBytes(res.right)
+			if err != nil {
+				res.rightFailed = true
+				res.rightAnimBytes = nil
+			}
+		}
 		if err := v.syncCurrentPageForSpread(target, res.left, res.right, res.hasRight, total); err != nil {
 			return nil, err
 		}
@@ -50,7 +62,7 @@ func (v *View) turnToSpreadAuto(target int) {
 			res := result.(spreadResolution)
 			v.spreadAnchors = []int{res.left}
 			v.curSpread = res
-			v.showSpread(res.leftImg, res.rightImg, res.hasRight, res.showMore, res.leftFailed, res.rightFailed)
+			v.showSpread(res.leftImg, res.rightImg, res.hasRight, res.showMore, res.leftFailed, res.rightFailed, res.leftAnimBytes, res.rightAnimBytes)
 		})
 	})
 }
@@ -124,6 +136,18 @@ func (v *View) resolveFromAndShow(anchor int, push bool) {
 		if err != nil {
 			return nil, err
 		}
+		res.leftAnimBytes, err = v.fetchAnimBytes(res.left)
+		if err != nil {
+			res.leftFailed = true
+			res.leftAnimBytes = nil
+		}
+		if res.hasRight {
+			res.rightAnimBytes, err = v.fetchAnimBytes(res.right)
+			if err != nil {
+				res.rightFailed = true
+				res.rightAnimBytes = nil
+			}
+		}
 		if err := v.syncCurrentPageForSpread(anchor, res.left, res.right, res.hasRight, total); err != nil {
 			return nil, err
 		}
@@ -140,7 +164,7 @@ func (v *View) resolveFromAndShow(anchor int, push bool) {
 				v.spreadAnchors = append(v.spreadAnchors, res.left)
 			}
 			v.curSpread = res
-			v.showSpread(res.leftImg, res.rightImg, res.hasRight, res.showMore, res.leftFailed, res.rightFailed)
+			v.showSpread(res.leftImg, res.rightImg, res.hasRight, res.showMore, res.leftFailed, res.rightFailed, res.leftAnimBytes, res.rightAnimBytes)
 		})
 	})
 }
