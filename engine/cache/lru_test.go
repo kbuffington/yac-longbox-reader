@@ -136,3 +136,38 @@ func TestLRU_ConcurrentAccess(t *testing.T) {
 		t.Errorf("cache exceeded capacity: ll.Len()=%d, capacity=%d", listLen, cacheCapacity)
 	}
 }
+
+// TestLRU_Clear_RemovesAllEntriesAndAllowsNormalReuse covers both halves
+// of Clear()'s contract: every existing entry is gone immediately
+// afterward, and the cache behaves exactly like a fresh one afterward --
+// capacity/LRU-ordering bookkeeping must not be left in some
+// half-reset state.
+func TestLRU_Clear_RemovesAllEntriesAndAllowsNormalReuse(t *testing.T) {
+	c := NewLRU(2)
+	c.Put(1, testImage())
+	c.Put(2, testImage())
+
+	c.Clear()
+
+	if _, ok := c.Get(1); ok {
+		t.Error("page 1 still present after Clear()")
+	}
+	if _, ok := c.Get(2); ok {
+		t.Error("page 2 still present after Clear()")
+	}
+
+	a, b, cc := testImage(), testImage(), testImage()
+	c.Put(3, a)
+	c.Put(4, b)
+	c.Put(5, cc) // should evict page 3, the oldest since Clear()
+
+	if _, ok := c.Get(3); ok {
+		t.Error("page 3 should have been evicted after Clear() + 3 Puts at capacity 2")
+	}
+	if got, ok := c.Get(4); !ok || got != b {
+		t.Errorf("page 4 = %v, %v; want %v, true", got, ok, b)
+	}
+	if got, ok := c.Get(5); !ok || got != cc {
+		t.Errorf("page 5 = %v, %v; want %v, true", got, ok, cc)
+	}
+}

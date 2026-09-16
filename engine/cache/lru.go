@@ -64,3 +64,13 @@ func (c *LRU) Put(page int, data image.Image) {
 		}
 	}
 }
+
+// Clear removes every cached entry, resetting the LRU to empty --
+// capacity and all other state are unaffected, so a fresh Put/eviction
+// cycle afterward behaves exactly like on a brand-new cache.
+func (c *LRU) Clear() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ll = list.New()
+	c.items = make(map[int]*list.Element)
+}
