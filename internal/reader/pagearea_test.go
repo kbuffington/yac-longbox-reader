@@ -690,3 +690,53 @@ func TestPageArea_Layout_RightAnimated_CountsAsVisibleForSpreadMode(t *testing.T
 		t.Error("seamLine.Visible() = false with rightGIF shown, want true (two-page mode)")
 	}
 }
+
+// TestPageArea_SetLeftGIF_SwapsRenderedWidget covers the crash fix:
+// pageArea must never keep showing/positioning a stale AnimatedGif
+// instance after SetLeftGIF replaces it -- the whole point of swapping
+// in a fresh widget per animated page (see View.showPageSlot) is that
+// pageSpreadLayout picks up the *new* instance on its next Layout pass.
+func TestPageArea_SetLeftGIF_SwapsRenderedWidget(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	left.Image = image.NewRGBA(image.Rect(0, 0, 20, 10))
+	left.Hide()
+	right := canvas.NewImageFromResource(nil)
+	right.Hide()
+	firstGIF, err := xwidget.NewAnimatedGifFromResource(nil)
+	if err != nil {
+		t.Fatalf("NewAnimatedGifFromResource(nil) error = %v", err)
+	}
+	rightGIF, err := xwidget.NewAnimatedGifFromResource(nil)
+	if err != nil {
+		t.Fatalf("NewAnimatedGifFromResource(nil) error = %v", err)
+	}
+
+	p := newPageArea(left, right, firstGIF, rightGIF, color.Black, func(tapZone) {})
+	firstGIF.Show()
+	w := test.NewTempWindow(t, p)
+	w.Resize(fyne.NewSize(300, 100))
+	p.Resize(fyne.NewSize(300, 100))
+
+	if p.spread.Objects[2] != fyne.CanvasObject(firstGIF) {
+		t.Fatalf("spread.Objects[2] = %v, want firstGIF before any swap", p.spread.Objects[2])
+	}
+
+	secondGIF, err := xwidget.NewAnimatedGifFromResource(nil)
+	if err != nil {
+		t.Fatalf("NewAnimatedGifFromResource(nil) error = %v", err)
+	}
+	firstGIF.Hide()
+	p.SetLeftGIF(secondGIF)
+	secondGIF.Show()
+	p.Resize(fyne.NewSize(300, 100))
+
+	if p.leftGIF != secondGIF {
+		t.Errorf("p.leftGIF = %v, want secondGIF after SetLeftGIF", p.leftGIF)
+	}
+	if p.spread.Objects[2] != fyne.CanvasObject(secondGIF) {
+		t.Errorf("spread.Objects[2] = %v, want secondGIF after SetLeftGIF", p.spread.Objects[2])
+	}
+	if got := secondGIF.Size(); got != fyne.NewSize(300, 100) {
+		t.Errorf("secondGIF.Size() = %v, want (300, 100) -- layout must position the new widget", got)
+	}
+}

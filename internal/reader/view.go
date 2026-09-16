@@ -539,9 +539,9 @@ func (v *View) typedKey(e *fyne.KeyEvent) {
 // v.barsLayer.Refresh() call: a child's own Show()/Hide() doesn't itself
 // trigger its parent container's Layout.
 func (v *View) showSpread(left, right image.Image, hasRight, showMore, leftFailed, rightFailed bool, leftAnimBytes, rightAnimBytes []byte) {
-	leftFailed = v.showPageSlot(v.pageImageLeft, v.pageGIFLeft, left, leftFailed, leftAnimBytes)
+	v.pageGIFLeft, leftFailed = v.showPageSlot(v.pageImageLeft, v.pageGIFLeft, v.pageArea.SetLeftGIF, left, leftFailed, leftAnimBytes)
 	if hasRight {
-		rightFailed = v.showPageSlot(v.pageImageRight, v.pageGIFRight, right, rightFailed, rightAnimBytes)
+		v.pageGIFRight, rightFailed = v.showPageSlot(v.pageImageRight, v.pageGIFRight, v.pageArea.SetRightGIF, right, rightFailed, rightAnimBytes)
 	} else {
 		v.pageImageRight.Image = nil
 		v.pageImageRight.Hide()
@@ -580,87 +580,65 @@ func (v *View) showSpread(left, right image.Image, hasRight, showMore, leftFaile
 // failed slot must never call pageImg.Show() even when animBytes is nil:
 // img could still be that placeholder from an animated page whose
 // second read failed.
-func (v *View) showPageSlot(pageImg *canvas.Image, pageGIF *xwidget.AnimatedGif, img image.Image, failed bool, animBytes []byte) bool {
+//
+// oldGIF is the slot's previously-displayed AnimatedGif widget; setGIF is
+// pageArea.SetLeftGIF/SetRightGIF. On the animated path, a *fresh*
+// AnimatedGif is constructed for every display rather than reusing
+// oldGIF via LoadResource -- fyne.io/x/fyne's AnimatedGif provides no
+// synchronization between Stop() (fire-and-forget) and a subsequent
+// LoadResource() on the same instance, so a still-running previous
+// animation's background goroutine can read g.src fields that
+// LoadResource has already swapped to a different (possibly differently-
+// sized) GIF, panicking with an index-out-of-range that kills the whole
+// process -- observed in practice after paging through several animated
+// GIFs. oldGIF.Stop() is still called (best-effort, so its goroutine
+// winds down promptly instead of running forever for a looping GIF), but
+// oldGIF itself is discarded: its own goroutine only ever touches its own
+// private state from here on, so it can't race with anything even if it
+// briefly outlives being swapped out. The returned widget becomes the
+// caller's new v.pageGIFLeft/v.pageGIFRight.
+func (v *View) showPageSlot(pageImg *canvas.Image, oldGIF *xwidget.AnimatedGif, setGIF func(*xwidget.AnimatedGif), img image.Image, failed bool, animBytes []byte) (*xwidget.AnimatedGif, bool) {
 	pageImg.Image = img
 	if failed {
-		pageGIF.Stop()
-		pageGIF.Hide()
+		oldGIF.Stop()
+		oldGIF.Hide()
 		pageImg.Hide()
-		return true
+		return oldGIF, true
 	}
 	if animBytes == nil {
 		if v.detectBorders {
 			pageImg.Image = cropToContent(img, v.borderSensitive)
 		}
-		pageGIF.Stop()
-		pageGIF.Hide()
+		oldGIF.Stop()
+		oldGIF.Hide()
 		pageImg.Show()
-		return false
+		return oldGIF, false
 	}
 
-	pageGIF.Stop()
-	// LoadResource silently no-ops (nil error, pageGIF's internal image
-	// stays nil) for a zero-length resource -- fyne.io/x/fyne's own
+	// LoadResource silently no-ops (nil error, the widget's internal
+	// image stays nil) for a zero-length resource -- fyne.io/x/fyne's own
 	// LoadResource treats "no content" as "nothing to show," not an
 	// error. Treat it as a failure here too: Start() would otherwise
 	// nil-pointer-panic reading that internal image's bounds.
 	if len(animBytes) == 0 {
-		pageGIF.Hide()
+		oldGIF.Stop()
+		oldGIF.Hide()
 		pageImg.Hide()
-		return true
+		return oldGIF, true
 	}
-	if err := pageGIF.LoadResource(fyne.NewStaticResource("page.gif", animBytes)); err != nil {
-		pageGIF.Hide()
+	newGIF := newReaderPageGIF()
+	if err := newGIF.LoadResource(fyne.NewStaticResource("page.gif", animBytes)); err != nil {
+		oldGIF.Stop()
+		oldGIF.Hide()
 		pageImg.Hide()
-		return true
+		return oldGIF, true
 	}
+	oldGIF.Stop()
 	pageImg.Hide()
-	pageGIF.Show()
-	pageGIF.Start()
-	// Start() is a no-op if this widget's previous animation (the same
-	// instance is reused across navigations -- see the design's "widgets
-	// are reused" decision) hasn't yet noticed the Stop() call above and
-	// exited its background goroutine. That goroutine only checks
-	// isStopping() once per frame, right before drawing it (see
-	// fyne.io/x/fyne's AnimatedGif.Start()), so a same-tick Stop()-then-
-	// Start() on a still-playing widget reliably loses that race -- it's
-	// not the rare timing window the design doc's "Known risk" section
-	// describes, it's the deterministic common case for consecutive
-	// animated-page navigation, and left unaddressed it would freeze
-	// every animated-to-animated page turn on the new GIF's first frame.
-	// Retry shortly after, comfortably past a typical GIF frame delay;
-	// if the first Start() actually succeeded (arriving from a static
-	// page, or this slot's widget was never running), the retry's
-	// Start() is a safe no-op too (also isRunning()-guarded). This is a
-	// single-shot heuristic, not a guarantee -- a GIF whose current frame
-	// has an unusually long delay (well past 200ms) could still lose the
-	// race. Accepted for v1 given real comic-page GIFs are typically fast
-	// frame-rate; manual verification specifically checks for this, and a
-	// second/longer retry is a reasonable follow-up if that check ever
-	// finds it wanting.
-	//
-	// The retry checks Visible() before calling Start() -- without that
-	// guard, a Stop() that actually lands (the goroutine really exits,
-	// isRunning() flips back to false) just before this retry fires would
-	// have the retry resurrect a fresh playback goroutine regardless of
-	// whether anything still wants this widget showing. That matters most
-	// right after closeComicThen: Stop() there is the same fire-and-forget
-	// call, so it can easily still be "pending" when the user backs out,
-	// only to actually succeed a moment later -- exactly when this retry
-	// would otherwise fire and leak a new goroutine on a widget whose View
-	// has already been handed off. closeComicThen also Hide()s both
-	// widgets for this reason, so the retry sees Visible()==false and
-	// skips. In the legitimate two-GIFs-in-a-row case this guards nothing
-	// unwanted: the slot is still Show()n by the time its own retry fires.
-	go func() {
-		time.Sleep(200 * time.Millisecond)
-		v.dispatch(func() {
-			if pageGIF.Visible() {
-				pageGIF.Start()
-			}
-		})
-	}()
-	return false // failed is already known false here -- the top-of-function check returned early otherwise
+	setGIF(newGIF)
+	newGIF.Show()
+	newGIF.Start()
+	return newGIF, false
 }
 
 // fetchAnimBytes returns page i's raw GIF bytes if it's an animated
@@ -1305,10 +1283,9 @@ func (v *View) seekPage(page int) {
 // input the instant an exit path is chosen, not after a round trip to
 // the worker goroutine), stops and hides both animated-GIF widgets (an
 // animated page's playback goroutine otherwise loops forever for a
-// LoopCount==0 GIF and never exits on its own -- see showPageSlot's
-// delayed-retry Start(), which also checks Visible() specifically so a
-// Stop() landing after this point can't have that retry resurrect a new
-// one), closes the current comic, then calls then regardless of whether
+// LoopCount==0 GIF and never exits on its own -- see showPageSlot, which
+// also never reuses a widget instance across pages for the same reason),
+// closes the current comic, then calls then regardless of whether
 // that close reported an error (Engine.CloseComic clears its session
 // either way -- see enginestate.State.CloseComic -- so there's always a
 // clean slate to proceed from; a close failure just means the final

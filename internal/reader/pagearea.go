@@ -123,6 +123,7 @@ type pageArea struct {
 	widget.BaseWidget
 	left, right           *canvas.Image
 	leftGIF, rightGIF     *xwidget.AnimatedGif
+	spread                *fyne.Container
 	seamLine              *canvas.Rectangle
 	moreIcon              *widget.Icon
 	leftError, rightError *pageLoadError
@@ -157,8 +158,39 @@ func newPageArea(left, right *canvas.Image, leftGIF, rightGIF *xwidget.AnimatedG
 }
 
 func (p *pageArea) CreateRenderer() fyne.WidgetRenderer {
-	spread := container.New(pageSpreadLayout{}, p.left, p.right, p.leftGIF, p.rightGIF, p.seamLine, p.moreIcon, p.leftError, p.rightError)
-	return widget.NewSimpleRenderer(container.NewStack(p.bg, spread, p.dismissOverlay))
+	p.spread = container.New(pageSpreadLayout{}, p.left, p.right, p.leftGIF, p.rightGIF, p.seamLine, p.moreIcon, p.leftError, p.rightError)
+	return widget.NewSimpleRenderer(container.NewStack(p.bg, p.spread, p.dismissOverlay))
+}
+
+// SetLeftGIF/SetRightGIF swap that slot's AnimatedGif widget for a
+// freshly-constructed instance (see View.showPageSlot) -- never reused
+// across pages. Reusing a single instance across LoadResource calls
+// while its previous Start()'s background goroutine might still be
+// running is unsafe: fyne.io/x/fyne's AnimatedGif provides no
+// synchronization between Stop() (fire-and-forget) and a subsequent
+// LoadResource(), so that goroutine's in-flight loop can read g.src
+// fields LoadResource has already swapped to a different (possibly
+// differently-sized) GIF, panicking with an index-out-of-range that
+// kills the whole process. A fresh instance's own goroutine only ever
+// touches its own private state, so even if it briefly outlives being
+// swapped out here, it can't race with anything. Guarded against
+// CreateRenderer not having run yet (p.spread nil) -- the field
+// assignment alone is enough in that case, since CreateRenderer reads
+// p.leftGIF/p.rightGIF fresh whenever it does run.
+func (p *pageArea) SetLeftGIF(g *xwidget.AnimatedGif) {
+	p.leftGIF = g
+	if p.spread != nil {
+		p.spread.Objects[2] = g
+		p.spread.Refresh()
+	}
+}
+
+func (p *pageArea) SetRightGIF(g *xwidget.AnimatedGif) {
+	p.rightGIF = g
+	if p.spread != nil {
+		p.spread.Objects[3] = g
+		p.spread.Refresh()
+	}
 }
 
 // ShowMoreIndicator shows/hides the "more content on the next page"

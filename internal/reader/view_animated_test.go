@@ -29,6 +29,7 @@ import (
 
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
+	xwidget "fyne.io/x/fyne/widget"
 )
 
 // testGIFBytes returns w x h multi-frame GIF-encoded bytes -- mirrors
@@ -118,16 +119,18 @@ func TestView_ShowSpread_CorruptGIFBytes_ShowsErrorCard(t *testing.T) {
 	}
 }
 
-// TestView_ShowSpread_ConsecutiveAnimatedPages_NoRace exercises exactly
-// the scenario the delayed-retry Start() in showPageSlot targets: two
-// different animated GIFs shown back-to-back on the same reused widget,
-// with no wall-clock gap between Stop() and the next LoadResource()+
-// Start(). This doesn't assert the retry actually lands (Start()'s
-// running state isn't observable from this package -- see the design's
-// manual-verification step for that); it exists to catch a panic from
-// this specific sequence (it can't usefully catch a *race* here, since
-// this whole file is excluded from -race runs -- see the file-level
-// comment above).
+// TestView_ShowSpread_ConsecutiveAnimatedPages_NoRace exercises paging
+// through several different animated GIFs back-to-back, with no wall-
+// clock gap between one page's Stop() and the next page's LoadResource().
+// This is a smoke test for a real crash previously seen exactly here (a
+// reused AnimatedGif instance's still-running background goroutine read
+// g.src fields that a subsequent LoadResource() had already swapped to a
+// different, differently-sized GIF, panicking with an index-out-of-range
+// that killed the whole process) -- see
+// TestView_ShowSpread_ConsecutivePages_NeverReuseGIFWidget for the
+// specific invariant that fixes it. This test can't usefully catch a
+// *race* (this whole file is excluded from -race runs -- see the
+// file-level comment above), only a panic.
 func TestView_ShowSpread_ConsecutiveAnimatedPages_NoRace(t *testing.T) {
 	win := test.NewTempWindow(t, widget.NewLabel(""))
 	engine := &fakeEngine{pages: testPages(3)}
@@ -135,5 +138,28 @@ func TestView_ShowSpread_ConsecutiveAnimatedPages_NoRace(t *testing.T) {
 
 	for i := 0; i < 5; i++ {
 		v.showSpread(testPage(), nil, false, false, false, false, testGIFBytes(t, 4, 4, 3), nil)
+	}
+}
+
+// TestView_ShowSpread_ConsecutivePages_NeverReuseGIFWidget locks in the
+// root-cause fix directly: v.pageGIFLeft must be a genuinely different
+// *xwidget.AnimatedGif instance after each animated page, never the same
+// one reused via LoadResource. Reusing an instance is what let a
+// still-running previous animation's background goroutine observe a
+// LoadResource() swap out from under it and panic (see the
+// _NoRace test above and showPageSlot's doc comment) -- pointer identity
+// is the simplest possible regression guard for that invariant.
+func TestView_ShowSpread_ConsecutivePages_NeverReuseGIFWidget(t *testing.T) {
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	engine := &fakeEngine{pages: testPages(3)}
+	v, _ := newTestView(win, nil, engine, testPage(), func() {})
+
+	seen := make(map[*xwidget.AnimatedGif]bool)
+	for i := 0; i < 4; i++ {
+		v.showSpread(testPage(), nil, false, false, false, false, testGIFBytes(t, 4, 4, 2), nil)
+		if seen[v.pageGIFLeft] {
+			t.Fatalf("iteration %d: v.pageGIFLeft = %p was already used for an earlier page -- widgets must never be reused", i, v.pageGIFLeft)
+		}
+		seen[v.pageGIFLeft] = true
 	}
 }
