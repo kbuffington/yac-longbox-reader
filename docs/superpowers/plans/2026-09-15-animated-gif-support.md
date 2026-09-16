@@ -1135,32 +1135,53 @@ func (v *View) showSpread(left, right image.Image, hasRight, showMore, leftFaile
 // no border-crop -- see the design's border-detection decision) when
 // animBytes is non-nil. Returns the slot's actual failed state, which can
 // differ from the failed argument: a GIF page whose bytes fetched fine
-// but whose frame data doesn't actually decode (a LoadResource error) is
-// also a failure, even though every earlier SetCurrentPage/PeekPage/
-// AnimatedPageBytes call already succeeded -- gif.DecodeConfig's
-// header-only read (see engine/comic's animatedPagePlaceholder) can
-// succeed on data whose frame blocks are later found corrupt.
+// but whose frame data doesn't actually decode (a LoadResource error, or
+// an empty byte slice -- see below) is also a failure, even though every
+// earlier SetCurrentPage/PeekPage/AnimatedPageBytes call already
+// succeeded -- gif.DecodeConfig's header-only read (see engine/comic's
+// animatedPagePlaceholder) can succeed on data whose frame blocks are
+// later found corrupt.
 //
 // pageImg.Image is always set to img, even on the animated path, since
 // pageArea's spread-layout math reads bounds off pageImg regardless of
-// which widget ends up visible (see pagearea.go's activeSlot). Invariant
-// this relies on: img is only ever the bounds-only GIF placeholder (whose
-// At() panics) when animBytes is also non-nil for the same call -- both
-// come from the same IsAnimatedPage(i) check in fetchAnimBytes -- which
-// is why it's safe for cropToContent to run whenever animBytes is nil.
+// which widget ends up visible (see pagearea.go's activeSlot). img is
+// only ever the bounds-only GIF placeholder (whose At() panics if
+// Fyne's render pass actually samples it) when the slot is animated --
+// but animBytes and failed are set independently (AnimatedPageBytes is a
+// second, separate arc.PageBytes read from the one behind the
+// placeholder, and can fail on its own -- see View.fetchAnimBytes), so a
+// failed slot must never call pageImg.Show() even when animBytes is nil:
+// img could still be that placeholder from an animated page whose
+// second read failed.
 func (v *View) showPageSlot(pageImg *canvas.Image, pageGIF *xwidget.AnimatedGif, img image.Image, failed bool, animBytes []byte) bool {
 	pageImg.Image = img
+	if failed {
+		pageGIF.Stop()
+		pageGIF.Hide()
+		pageImg.Hide()
+		return true
+	}
 	if animBytes == nil {
-		if v.detectBorders && !failed {
+		if v.detectBorders {
 			pageImg.Image = cropToContent(img, v.borderSensitive)
 		}
 		pageGIF.Stop()
 		pageGIF.Hide()
 		pageImg.Show()
-		return failed
+		return false
 	}
 
 	pageGIF.Stop()
+	// LoadResource silently no-ops (nil error, pageGIF's internal image
+	// stays nil) for a zero-length resource -- fyne.io/x/fyne's own
+	// LoadResource treats "no content" as "nothing to show," not an
+	// error. Treat it as a failure here too: Start() would otherwise
+	// nil-pointer-panic reading that internal image's bounds.
+	if len(animBytes) == 0 {
+		pageGIF.Hide()
+		pageImg.Hide()
+		return true
+	}
 	if err := pageGIF.LoadResource(fyne.NewStaticResource("page.gif", animBytes)); err != nil {
 		pageGIF.Hide()
 		pageImg.Hide()
@@ -1183,12 +1204,18 @@ func (v *View) showPageSlot(pageImg *canvas.Image, pageGIF *xwidget.AnimatedGif,
 	// Retry shortly after, comfortably past a typical GIF frame delay;
 	// if the first Start() actually succeeded (arriving from a static
 	// page, or this slot's widget was never running), the retry's
-	// Start() is a safe no-op too (also isRunning()-guarded).
+	// Start() is a safe no-op too (also isRunning()-guarded). This is a
+	// single-shot heuristic, not a guarantee -- a GIF whose current frame
+	// has an unusually long delay (well past 200ms) could still lose the
+	// race. Accepted for v1 given real comic-page GIFs are typically fast
+	// frame-rate; Task 11's manual verification step specifically checks
+	// for this, and a second/longer retry is a reasonable follow-up if
+	// that check ever finds it wanting.
 	go func() {
 		time.Sleep(200 * time.Millisecond)
 		v.dispatch(func() { pageGIF.Start() })
 	}()
-	return failed
+	return false // failed is already known false here -- the top-of-function check returned early otherwise
 }
 ```
 
@@ -1315,7 +1342,38 @@ func (v *View) turnToSpreadPlain(target int) {
 }
 ```
 
-- [ ] **Step 7: Update the two direct `showSpread` calls in `view_test.go`**
+- [ ] **Step 7: Stop both GIF widgets when the reader closes**
+
+Nothing else in this task ever calls `Stop()` on `pageGIFLeft`/`pageGIFRight` after construction. `AnimatedGif.Start()`'s background goroutine loops forever for a `LoopCount == 0` GIF (`image/gif`'s "loop forever" default, the common case for real animated GIFs) — leaving the reader (`back()` or `skipComic()`, both funneled through `closeComicThen`) while an animated page is on screen would otherwise leak that goroutine, plus the decoded frame data and the whole `View`/`pageArea` tree it keeps alive, for the rest of the process's life. This is the everyday "read a comic, its GIF page is on screen, press Back" path, not an edge case — given CLAUDE.md's documented low tolerance for exactly this bug class, fix it now rather than deferring to manual QA.
+
+Add to the top of `closeComicThen` (`view.go:1149`), alongside the existing timer-stopping calls:
+
+```go
+func (v *View) closeComicThen(then func()) {
+	v.win.Canvas().SetOnTypedKey(nil)
+	if v.barsHideTimer != nil {
+		v.barsHideTimer.Stop()
+	}
+	if v.cursorHideTimer != nil {
+		v.cursorHideTimer.Stop()
+	}
+	v.pageGIFLeft.Stop()
+	v.pageGIFRight.Stop()
+	v.forceShowCursor()
+	v.worker.Submit(func() (any, error) {
+		return nil, v.state.CloseComic()
+	}, func(_ any, err error) {
+		v.dispatch(func() {
+			if err != nil {
+				dialog.ShowError(err, v.win)
+			}
+			then()
+		})
+	})
+}
+```
+
+- [ ] **Step 8: Update the two direct `showSpread` calls in `view_test.go`**
 
 Besides `view_autodetect.go` (fixed in Task 10), two existing tests in `internal/reader/view_test.go` also call `v.showSpread(...)` directly with the old 6-arg form and must be updated now or the build stays broken after Task 10 too:
 
@@ -1333,12 +1391,12 @@ v.showSpread(testBorderedPage(), testBorderedPage(), false, true, false, false, 
 
 Both just append `, nil, nil` (no animated content in either test) — neither test's assertions change.
 
-- [ ] **Step 8: Run build**
+- [ ] **Step 9: Run build**
 
 Run: `.\verify.ps1`
 Expected: FAIL — `view_autodetect.go`'s two `showSpread` calls still pass the old 6-arg form. Fixed in Task 10; confirm the *only* remaining errors are in `view_autodetect.go` before moving on.
 
-- [ ] **Step 9: Commit**
+- [ ] **Step 10: Commit**
 
 ```bash
 git add internal/reader/view.go internal/reader/view_test.go
@@ -1356,6 +1414,8 @@ A LoadResource decode failure now surfaces as a normal failed slot
 instead of panicking on a nil image in Start(); a reused widget's
 Start() also gets a delayed retry, since it reliably no-ops if the
 previous animation's background goroutine hasn't yet noticed Stop().
+closeComicThen now stops both GIF widgets too, so leaving the reader
+while an animated page is on screen doesn't leak its playback goroutine.
 
 Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01G8fwuThv4xSjnPNBEt3H8P
@@ -1548,6 +1608,24 @@ func TestView_ShowSpread_CorruptGIFBytes_ShowsErrorCard(t *testing.T) {
 		t.Error("pageGIFLeft.Visible() = true, want false when LoadResource failed")
 	}
 }
+
+// TestView_ShowSpread_ConsecutiveAnimatedPages_NoRace exercises exactly
+// the scenario the delayed-retry Start() in showPageSlot targets: two
+// different animated GIFs shown back-to-back on the same reused widget,
+// with no wall-clock gap between Stop() and the next LoadResource()+
+// Start(). This doesn't assert the retry actually lands (Start()'s
+// running state isn't observable from this package -- see the design's
+// manual-verification step for that); it exists to catch a data race or
+// panic under `go test -race`, not to prove playback resumes.
+func TestView_ShowSpread_ConsecutiveAnimatedPages_NoRace(t *testing.T) {
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	engine := &fakeEngine{pages: testPages(3)}
+	v, _ := newTestView(win, nil, engine, testPage(), func() {})
+
+	for i := 0; i < 5; i++ {
+		v.showSpread(testPage(), nil, false, false, false, false, testGIFBytes(t, 4, 4, 3), nil)
+	}
+}
 ```
 
 `testGIFBytes` needs a local copy in `internal/reader` (test helpers aren't shared across packages) -- add it near `testPage()`/`testWidePage()` in `view_test.go`:
@@ -1579,7 +1657,7 @@ Note on `TestView_ShowSpread_CorruptGIFBytes_ShowsErrorCard`'s `corrupt` fixture
 
 - [ ] **Step 2: Run the new tests**
 
-Run: `.\test.ps1 ./internal/reader/... -run "TestView_ShowSpread_AnimatedPage|TestView_ShowSpread_StaticPage|TestView_ShowSpread_CorruptGIFBytes" -v`
+Run: `.\test.ps1 ./internal/reader/... -run "TestView_ShowSpread_AnimatedPage|TestView_ShowSpread_StaticPage|TestView_ShowSpread_CorruptGIFBytes|TestView_ShowSpread_ConsecutiveAnimatedPages" -v`
 Expected: PASS
 
 - [ ] **Step 3: Full repo verification, including race detector**
@@ -1596,6 +1674,11 @@ git add internal/reader/view_test.go
 git commit -m "$(cat <<'EOF'
 internal/reader: add showSpread animated-page end-to-end tests
 
+Covers the static/animated slot toggle, a corrupt-GIF LoadResource
+failure surfacing as a normal failed slot instead of panicking, and a
+consecutive-animated-page sequence under -race (targets the delayed-
+retry Start() mitigation for a reused, still-playing widget).
+
 Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01G8fwuThv4xSjnPNBEt3H8P
 EOF
@@ -1609,6 +1692,7 @@ The user has said they'll do this step themselves. For reference, it needs:
 2. A test library containing a `.cbz`/`.cbr` with at least one real animated `.gif` page.
 3. `.\run-gui.ps1`, open that comic, confirm the GIF page actually plays and loops (a screenshot can't show animation — this needs eyes-on).
 4. Navigate rapidly back and forth across consecutive GIF pages (rapid key-repeat). This specifically exercises `showPageSlot`'s delayed-retry `Start()` (Task 9 Step 4) — confirm each animated page actually ends up animating (not frozen on its first frame after the retry lands ~200ms later) and that nothing glitches or crashes.
+5. Open a comic, navigate to an animated GIF page, then press Back to return to the Library view. Repeat this a handful of times, then check the process's goroutine count hasn't climbed (e.g. via the pprof setup in `docs/superpowers/specs/`'s referenced debugging notes, or simply watching Task Manager's handle/thread count stay flat across repeats) — confirms Task 9 Step 7's `closeComicThen` fix actually stops each animated page's playback goroutine on exit rather than leaking it.
 5. Confirm a static (non-animated) `.gif` page also displays correctly (single frame, no crash) and that switching between a GIF page and a regular jpg/png page looks right in both directions, including in two-page spread mode.
 
 ---
