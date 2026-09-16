@@ -1211,9 +1211,28 @@ func (v *View) showPageSlot(pageImg *canvas.Image, pageGIF *xwidget.AnimatedGif,
 	// frame-rate; Task 11's manual verification step specifically checks
 	// for this, and a second/longer retry is a reasonable follow-up if
 	// that check ever finds it wanting.
+	//
+	// The retry checks Visible() before calling Start() -- without that
+	// guard, a Stop() that actually lands (the goroutine really exits,
+	// isRunning() flips back to false) just before this retry fires would
+	// have the retry resurrect a fresh playback goroutine regardless of
+	// whether anything still wants this widget showing. That matters most
+	// right after closeComicThen (see Task 9 Step 7): Stop() there is the
+	// same fire-and-forget call, so it can easily still be "pending" when
+	// the user backs out, only to actually succeed a moment later --
+	// exactly when this retry would otherwise fire and leak a new
+	// goroutine on a widget whose View has already been handed off.
+	// closeComicThen also Hide()s both widgets for this reason, so the
+	// retry sees Visible()==false and skips. In the legitimate two-GIFs-
+	// in-a-row case this guards nothing unwanted: the slot is still
+	// Show()n by the time its own retry fires.
 	go func() {
 		time.Sleep(200 * time.Millisecond)
-		v.dispatch(func() { pageGIF.Start() })
+		v.dispatch(func() {
+			if pageGIF.Visible() {
+				pageGIF.Start()
+			}
+		})
 	}()
 	return false // failed is already known false here -- the top-of-function check returned early otherwise
 }
@@ -1346,6 +1365,10 @@ func (v *View) turnToSpreadPlain(target int) {
 
 Nothing else in this task ever calls `Stop()` on `pageGIFLeft`/`pageGIFRight` after construction. `AnimatedGif.Start()`'s background goroutine loops forever for a `LoopCount == 0` GIF (`image/gif`'s "loop forever" default, the common case for real animated GIFs) — leaving the reader (`back()` or `skipComic()`, both funneled through `closeComicThen`) while an animated page is on screen would otherwise leak that goroutine, plus the decoded frame data and the whole `View`/`pageArea` tree it keeps alive, for the rest of the process's life. This is the everyday "read a comic, its GIF page is on screen, press Back" path, not an edge case — given CLAUDE.md's documented low tolerance for exactly this bug class, fix it now rather than deferring to manual QA.
 
+`closeComicThen` must also `Hide()` both widgets here, not just `Stop()` them — `showPageSlot`'s delayed-retry `Start()` (Step 4 above) checks `pageGIF.Visible()` before resurrecting a widget specifically so that a `Stop()` landing successfully (goroutine actually exits, `isRunning()` flips back to `false`) just before a pending retry fires doesn't get followed by that retry calling `Start()` again on a widget whose `View` has already been torn down -- see Step 4's comment for why `Stop()` alone can't prevent this (it's fire-and-forget, and a retry that lands *after* `Stop()` has actually taken effect is exactly the case the retry exists to handle for a still-open reader). `Hide()`-ing here is what tells that same retry the slot is no longer active, regardless of timing.
+
+Also amend `closeComicThen`'s existing doc comment (`view.go:1138-1148`, directly above the function) to add a sentence noting it now stops/hides both GIF widgets too, alongside its existing description of clearing the key handler and stopping the bars-hide timer.
+
 Add to the top of `closeComicThen` (`view.go:1149`), alongside the existing timer-stopping calls:
 
 ```go
@@ -1358,7 +1381,9 @@ func (v *View) closeComicThen(then func()) {
 		v.cursorHideTimer.Stop()
 	}
 	v.pageGIFLeft.Stop()
+	v.pageGIFLeft.Hide()
 	v.pageGIFRight.Stop()
+	v.pageGIFRight.Hide()
 	v.forceShowCursor()
 	v.worker.Submit(func() (any, error) {
 		return nil, v.state.CloseComic()
@@ -1414,8 +1439,11 @@ A LoadResource decode failure now surfaces as a normal failed slot
 instead of panicking on a nil image in Start(); a reused widget's
 Start() also gets a delayed retry, since it reliably no-ops if the
 previous animation's background goroutine hasn't yet noticed Stop().
-closeComicThen now stops both GIF widgets too, so leaving the reader
-while an animated page is on screen doesn't leak its playback goroutine.
+closeComicThen now stops and hides both GIF widgets too, so leaving the
+reader while an animated page is on screen doesn't leak its playback
+goroutine -- the delayed retry above also checks Visible() before
+resurrecting a widget, so a Stop() that lands just after the reader has
+already closed can't undo this by restarting a new goroutine on it.
 
 Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01G8fwuThv4xSjnPNBEt3H8P
@@ -1692,7 +1720,7 @@ The user has said they'll do this step themselves. For reference, it needs:
 2. A test library containing a `.cbz`/`.cbr` with at least one real animated `.gif` page.
 3. `.\run-gui.ps1`, open that comic, confirm the GIF page actually plays and loops (a screenshot can't show animation — this needs eyes-on).
 4. Navigate rapidly back and forth across consecutive GIF pages (rapid key-repeat). This specifically exercises `showPageSlot`'s delayed-retry `Start()` (Task 9 Step 4) — confirm each animated page actually ends up animating (not frozen on its first frame after the retry lands ~200ms later) and that nothing glitches or crashes.
-5. Open a comic, navigate to an animated GIF page, then press Back to return to the Library view. Repeat this a handful of times, then check the process's goroutine count hasn't climbed (e.g. via the pprof setup in `docs/superpowers/specs/`'s referenced debugging notes, or simply watching Task Manager's handle/thread count stay flat across repeats) — confirms Task 9 Step 7's `closeComicThen` fix actually stops each animated page's playback goroutine on exit rather than leaking it.
+5. Open a comic, navigate to an animated GIF page, then press Back **immediately** (not after a pause) to return to the Library view — this specific timing is what exercises the interaction between `closeComicThen`'s `Stop()`/`Hide()` and `showPageSlot`'s pending delayed retry (Task 9 Steps 4 and 7), not just the leak fix in isolation. Repeat this a handful of times, then check the process's goroutine count hasn't climbed (e.g. via the pprof setup referenced in this codebase's debugging notes, or simply watching Task Manager's handle/thread count stay flat across repeats) — confirms an animated page's playback goroutine is actually gone after backing out, and doesn't get silently resurrected a moment later by the retry.
 5. Confirm a static (non-animated) `.gif` page also displays correctly (single frame, no crash) and that switching between a GIF page and a regular jpg/png page looks right in both directions, including in two-page spread mode.
 
 ---
