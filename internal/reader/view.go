@@ -420,8 +420,22 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 		// Single-page mode keeps this instant, zero-round-trip path:
 		// firstPage was already fetched by enginestate.State.OpenComic
 		// before this View was constructed (see this func's own doc
-		// comment), so there's nothing left to fetch.
-		v.showSpread(opts.FirstPage, nil, false, false, opts.FirstPageFailed, false)
+		// comment), so there's nothing left to fetch for the static case.
+		// The animated-bytes fetch below is a small synchronous exception
+		// (same accepted one-time-UI-thread-cost precedent as border
+		// detection's crop in this same call) -- a failure here folds into
+		// firstFailed, routing to the same inline error card.
+		firstFailed := opts.FirstPageFailed
+		var firstAnimBytes []byte
+		if !firstFailed && v.state.IsAnimatedPage(v.state.CurrentPage()) {
+			b, err := v.state.AnimatedPageBytes(v.state.CurrentPage())
+			if err != nil {
+				firstFailed = true
+			} else {
+				firstAnimBytes = b
+			}
+		}
+		v.showSpread(opts.FirstPage, nil, false, false, firstFailed, false, firstAnimBytes, nil)
 	} else {
 		// Two-page modes route the initial render through the same
 		// worker round trip every other navigation uses, so a resumed
@@ -513,29 +527,26 @@ func (v *View) typedKey(e *fyne.KeyEvent) {
 }
 
 // showSpread displays left (and right, if hasRight -- or the "more"
-// indicator instead of right, if showMore). Setting .Image directly
-// rather than .Resource is what actually skips canvas.Image.Refresh()'s
-// own image.Decode call -- the whole point of prefetching decoded pixels
-// instead of raw bytes is wasted if Fyne just re-decodes them here
-// anyway. pageArea.Refresh() (not just the two images' own Refresh) is
-// what makes pageSpreadLayout recompute for right's new Visible() state
-// -- same reasoning as showBars' v.barsLayer.Refresh() call: a child's
-// own Show()/Hide() doesn't itself trigger its parent container's
-// Layout.
-func (v *View) showSpread(left, right image.Image, hasRight, showMore, leftFailed, rightFailed bool) {
-	if v.detectBorders && !leftFailed {
-		left = cropToContent(left, v.borderSensitive)
-	}
-	v.pageImageLeft.Image = left
+// indicator instead of right, if showMore). leftAnimBytes/rightAnimBytes
+// are non-nil exactly when that slot is an animated GIF page (see
+// View.fetchAnimBytes) -- showPageSlot routes each slot to either the
+// static canvas.Image (setting .Image directly, which skips
+// canvas.Image.Refresh()'s own image.Decode call -- the whole point of
+// prefetching decoded pixels instead of raw bytes is wasted if Fyne just
+// re-decodes them here anyway) or the AnimatedGif widget. pageArea.Refresh()
+// (not just the child widgets' own Refresh) is what makes pageSpreadLayout
+// recompute for right's new Visible() state -- same reasoning as showBars'
+// v.barsLayer.Refresh() call: a child's own Show()/Hide() doesn't itself
+// trigger its parent container's Layout.
+func (v *View) showSpread(left, right image.Image, hasRight, showMore, leftFailed, rightFailed bool, leftAnimBytes, rightAnimBytes []byte) {
+	leftFailed = v.showPageSlot(v.pageImageLeft, v.pageGIFLeft, left, leftFailed, leftAnimBytes)
 	if hasRight {
-		if v.detectBorders && !rightFailed {
-			right = cropToContent(right, v.borderSensitive)
-		}
-		v.pageImageRight.Image = right
-		v.pageImageRight.Show()
+		rightFailed = v.showPageSlot(v.pageImageRight, v.pageGIFRight, right, rightFailed, rightAnimBytes)
 	} else {
 		v.pageImageRight.Image = nil
 		v.pageImageRight.Hide()
+		v.pageGIFRight.Stop()
+		v.pageGIFRight.Hide()
 	}
 	v.pageArea.ShowMoreIndicator(showMore)
 	v.pageArea.SetLoadErrors(leftFailed, rightFailed)
@@ -544,6 +555,129 @@ func (v *View) showSpread(left, right image.Image, hasRight, showMore, leftFaile
 	v.progressRing.SetProgress(float64(v.state.CurrentPage()+1) / float64(v.state.PageCount()))
 	v.progressRing.SetPage(v.state.CurrentPage())
 	v.syncContinueIndicator()
+}
+
+// showPageSlot displays one spread slot: a static image (img, optionally
+// border-cropped) when animBytes is nil, or an animated GIF (raw bytes,
+// no border-crop -- see the design's border-detection decision) when
+// animBytes is non-nil. Returns the slot's actual failed state, which can
+// differ from the failed argument: a GIF page whose bytes fetched fine
+// but whose frame data doesn't actually decode (a LoadResource error, or
+// an empty byte slice -- see below) is also a failure, even though every
+// earlier SetCurrentPage/PeekPage/AnimatedPageBytes call already
+// succeeded -- gif.DecodeConfig's header-only read (see engine/comic's
+// animatedPagePlaceholder) can succeed on data whose frame blocks are
+// later found corrupt.
+//
+// pageImg.Image is always set to img, even on the animated path, since
+// pageArea's spread-layout math reads bounds off pageImg regardless of
+// which widget ends up visible (see pagearea.go's activeSlot). img is
+// only ever the bounds-only GIF placeholder (whose At() panics if
+// Fyne's render pass actually samples it) when the slot is animated --
+// but animBytes and failed are set independently (AnimatedPageBytes is a
+// second, separate arc.PageBytes read from the one behind the
+// placeholder, and can fail on its own -- see View.fetchAnimBytes), so a
+// failed slot must never call pageImg.Show() even when animBytes is nil:
+// img could still be that placeholder from an animated page whose
+// second read failed.
+func (v *View) showPageSlot(pageImg *canvas.Image, pageGIF *xwidget.AnimatedGif, img image.Image, failed bool, animBytes []byte) bool {
+	pageImg.Image = img
+	if failed {
+		pageGIF.Stop()
+		pageGIF.Hide()
+		pageImg.Hide()
+		return true
+	}
+	if animBytes == nil {
+		if v.detectBorders {
+			pageImg.Image = cropToContent(img, v.borderSensitive)
+		}
+		pageGIF.Stop()
+		pageGIF.Hide()
+		pageImg.Show()
+		return false
+	}
+
+	pageGIF.Stop()
+	// LoadResource silently no-ops (nil error, pageGIF's internal image
+	// stays nil) for a zero-length resource -- fyne.io/x/fyne's own
+	// LoadResource treats "no content" as "nothing to show," not an
+	// error. Treat it as a failure here too: Start() would otherwise
+	// nil-pointer-panic reading that internal image's bounds.
+	if len(animBytes) == 0 {
+		pageGIF.Hide()
+		pageImg.Hide()
+		return true
+	}
+	if err := pageGIF.LoadResource(fyne.NewStaticResource("page.gif", animBytes)); err != nil {
+		pageGIF.Hide()
+		pageImg.Hide()
+		return true
+	}
+	pageImg.Hide()
+	pageGIF.Show()
+	pageGIF.Start()
+	// Start() is a no-op if this widget's previous animation (the same
+	// instance is reused across navigations -- see the design's "widgets
+	// are reused" decision) hasn't yet noticed the Stop() call above and
+	// exited its background goroutine. That goroutine only checks
+	// isStopping() once per frame, right before drawing it (see
+	// fyne.io/x/fyne's AnimatedGif.Start()), so a same-tick Stop()-then-
+	// Start() on a still-playing widget reliably loses that race -- it's
+	// not the rare timing window the design doc's "Known risk" section
+	// describes, it's the deterministic common case for consecutive
+	// animated-page navigation, and left unaddressed it would freeze
+	// every animated-to-animated page turn on the new GIF's first frame.
+	// Retry shortly after, comfortably past a typical GIF frame delay;
+	// if the first Start() actually succeeded (arriving from a static
+	// page, or this slot's widget was never running), the retry's
+	// Start() is a safe no-op too (also isRunning()-guarded). This is a
+	// single-shot heuristic, not a guarantee -- a GIF whose current frame
+	// has an unusually long delay (well past 200ms) could still lose the
+	// race. Accepted for v1 given real comic-page GIFs are typically fast
+	// frame-rate; manual verification specifically checks for this, and a
+	// second/longer retry is a reasonable follow-up if that check ever
+	// finds it wanting.
+	//
+	// The retry checks Visible() before calling Start() -- without that
+	// guard, a Stop() that actually lands (the goroutine really exits,
+	// isRunning() flips back to false) just before this retry fires would
+	// have the retry resurrect a fresh playback goroutine regardless of
+	// whether anything still wants this widget showing. That matters most
+	// right after closeComicThen: Stop() there is the same fire-and-forget
+	// call, so it can easily still be "pending" when the user backs out,
+	// only to actually succeed a moment later -- exactly when this retry
+	// would otherwise fire and leak a new goroutine on a widget whose View
+	// has already been handed off. closeComicThen also Hide()s both
+	// widgets for this reason, so the retry sees Visible()==false and
+	// skips. In the legitimate two-GIFs-in-a-row case this guards nothing
+	// unwanted: the slot is still Show()n by the time its own retry fires.
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		v.dispatch(func() {
+			if pageGIF.Visible() {
+				pageGIF.Start()
+			}
+		})
+	}()
+	return false // failed is already known false here -- the top-of-function check returned early otherwise
+}
+
+// fetchAnimBytes returns page i's raw GIF bytes if it's an animated
+// page, or (nil, nil) for a static one. Called from every worker-
+// goroutine closure that resolves a spread (turnToSpreadPlain,
+// turnToSpreadAuto, resolveFromAndShow), alongside the existing
+// SetCurrentPage/PeekPage calls, so the archive fetch (including a .cbr
+// page's full non-solid-archive rescan, see engine/archive/rar.go) stays
+// off the UI goroutine like every other Engine round trip in this file --
+// AnimatedGif.LoadResource's own decode, called later from showPageSlot
+// on the UI goroutine, can't be avoided the same way (see the design
+// doc's Error handling/Threading section).
+func (v *View) fetchAnimBytes(i int) ([]byte, error) {
+	if !v.state.IsAnimatedPage(i) {
+		return nil, nil
+	}
+	return v.state.AnimatedPageBytes(i)
 }
 
 // showBars shows both the top bar and the progress bar (plus the page
@@ -1020,9 +1154,10 @@ func (v *View) turnToSpread(target int) {
 // path uses spread.go's spreadResolution instead (see
 // view_autodetect.go).
 type spreadResult struct {
-	left, right             image.Image
-	hasRight                bool
-	leftFailed, rightFailed bool
+	left, right                   image.Image
+	hasRight                      bool
+	leftFailed, rightFailed       bool
+	leftAnimBytes, rightAnimBytes []byte
 }
 
 // turnToSpreadPlain is today's unmodified resolution: pure
@@ -1049,7 +1184,14 @@ func (v *View) turnToSpreadPlain(target int) {
 			}
 			leftFailed = true
 		}
+		leftAnimBytes, err := v.fetchAnimBytes(left)
+		if err != nil {
+			leftFailed = true
+			leftAnimBytes = nil
+		}
+
 		var rightImg image.Image
+		var rightAnimBytes []byte
 		rightFailed := false
 		if hasRight {
 			rightImg, err = v.state.PeekPage(right)
@@ -1059,11 +1201,17 @@ func (v *View) turnToSpreadPlain(target int) {
 				}
 				rightFailed = true
 			}
+			rightAnimBytes, err = v.fetchAnimBytes(right)
+			if err != nil {
+				rightFailed = true
+				rightAnimBytes = nil
+			}
 		}
 		if err := v.syncCurrentPageForSpread(target, left, right, hasRight, total); err != nil {
 			return nil, err
 		}
-		return spreadResult{left: leftImg, right: rightImg, hasRight: hasRight, leftFailed: leftFailed, rightFailed: rightFailed}, nil
+		return spreadResult{left: leftImg, right: rightImg, hasRight: hasRight, leftFailed: leftFailed, rightFailed: rightFailed,
+			leftAnimBytes: leftAnimBytes, rightAnimBytes: rightAnimBytes}, nil
 	}, func(result any, err error) {
 		v.dispatch(func() {
 			v.busy = false
@@ -1072,7 +1220,7 @@ func (v *View) turnToSpreadPlain(target int) {
 				return
 			}
 			res := result.(spreadResult)
-			v.showSpread(res.left, res.right, res.hasRight, false, res.leftFailed, res.rightFailed)
+			v.showSpread(res.left, res.right, res.hasRight, false, res.leftFailed, res.rightFailed, res.leftAnimBytes, res.rightAnimBytes)
 		})
 	})
 }
@@ -1155,14 +1303,18 @@ func (v *View) seekPage(page int) {
 // closeComicThen clears the key handler and stops the bars-hide timer
 // (before the async close, so the Reader stops responding to navigation
 // input the instant an exit path is chosen, not after a round trip to
-// the worker goroutine), closes the current comic, then calls then
-// regardless of whether that close reported an error (Engine.CloseComic
-// clears its session either way -- see enginestate.State.CloseComic --
-// so there's always a clean slate to proceed from; a close failure just
-// means the final checkpoint may not have made it to library.ydb, which
-// dialog.ShowError surfaces without blocking navigation) -- shared by
-// back() (returns to the Library view) and skipComic() (opens a
-// neighboring comic instead).
+// the worker goroutine), stops and hides both animated-GIF widgets (an
+// animated page's playback goroutine otherwise loops forever for a
+// LoopCount==0 GIF and never exits on its own -- see showPageSlot's
+// delayed-retry Start(), which also checks Visible() specifically so a
+// Stop() landing after this point can't have that retry resurrect a new
+// one), closes the current comic, then calls then regardless of whether
+// that close reported an error (Engine.CloseComic clears its session
+// either way -- see enginestate.State.CloseComic -- so there's always a
+// clean slate to proceed from; a close failure just means the final
+// checkpoint may not have made it to library.ydb, which dialog.ShowError
+// surfaces without blocking navigation) -- shared by back() (returns to
+// the Library view) and skipComic() (opens a neighboring comic instead).
 func (v *View) closeComicThen(then func()) {
 	v.win.Canvas().SetOnTypedKey(nil)
 	if v.barsHideTimer != nil {
@@ -1171,6 +1323,10 @@ func (v *View) closeComicThen(then func()) {
 	if v.cursorHideTimer != nil {
 		v.cursorHideTimer.Stop()
 	}
+	v.pageGIFLeft.Stop()
+	v.pageGIFLeft.Hide()
+	v.pageGIFRight.Stop()
+	v.pageGIFRight.Hide()
 	v.forceShowCursor()
 	v.worker.Submit(func() (any, error) {
 		return nil, v.state.CloseComic()

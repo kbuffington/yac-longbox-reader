@@ -516,7 +516,7 @@ func TestView_ShowSpread_LoadErrors_DrivePageAreaCard(t *testing.T) {
 	engine := &fakeEngine{pages: testPages(3)}
 	v, _ := newTestView(win, nil, engine, testPage(), func() {})
 
-	v.showSpread(nil, testPage(), true, false, true, false)
+	v.showSpread(nil, testPage(), true, false, true, false, nil, nil)
 
 	if !v.pageArea.leftError.Visible() || v.pageArea.rightError.Visible() {
 		t.Errorf("leftError.Visible()=%v rightError.Visible()=%v, want true, false",
@@ -918,7 +918,7 @@ func TestView_ShowSpread_ShowMoreCase_RightStaysHiddenWhenDetectBordersOn(t *tes
 	v, _ := newTestViewWithDetectBorders(win, worker, engine, testBorderedPage(), true, nil)
 	win.SetContent(v.CanvasObject())
 
-	v.showSpread(testBorderedPage(), testBorderedPage(), false, true, false, false)
+	v.showSpread(testBorderedPage(), testBorderedPage(), false, true, false, false, nil, nil)
 
 	if v.pageImageRight.Image != nil {
 		t.Error("pageImageRight.Image != nil for the showMore case, want nil (right is deferred, never displayed)")
