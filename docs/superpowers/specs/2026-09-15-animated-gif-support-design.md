@@ -44,11 +44,16 @@ replacing it) for GIF pages too — see API shape below.
 - New GIF-detection helper (extension-based, same pattern as `archive/imagefilter.go`'s `isImageName`):
   checks `archive.Page.Name` for a `.gif` suffix, case-insensitive.
 - `pageImage`'s equivalent, for a GIF-classified index: skips `s.cache.Get`/`Put` and the full
-  `image.Decode` path entirely. Instead reads just the GIF header via `image.DecodeConfig` (cheap — no
-  pixel decode) and returns a minimal placeholder `image.Image` whose `Bounds()` reflect that header's
-  width/height. This placeholder's `At`/`ColorModel` are never meant to be called for real pixel data —
-  documented clearly in its doc comment — it exists solely so `isWidePage` and the spread-layout math
-  keep working unmodified against a page they don't know is a GIF.
+  `image.Decode` path entirely. Instead reads just the GIF header via `image/gif`'s own
+  `gif.DecodeConfig`, called directly against that package (not the generic `image.Decode`/
+  `image.DecodeConfig` registry dispatch, which has no GIF decoder registered — this codebase
+  blank-imports only `image/jpeg`/`image/png` today, per the Goal section above, and this design adds
+  no blank `image/gif` import since every GIF-classified page bypasses the generic registry entirely).
+  `gif.DecodeConfig` is cheap — header only, no pixel decode — and its result becomes a minimal
+  placeholder `image.Image` whose `Bounds()` reflect that header's width/height. This placeholder's
+  `At`/`ColorModel` are never meant to be called for real pixel data — documented clearly in its doc
+  comment — it exists solely so `isWidePage` and the spread-layout math keep working unmodified against
+  a page they don't know is a GIF.
 - `Session.prefetchForward` excludes GIF-classified indices from the page list it hands to
   `Prefetcher.Ahead` — no wasted background decode, no frame buffer retained in the LRU. No change to
   `engine/cache` itself (`LRU`/`Prefetcher` stay exactly as they are; they're just never asked to handle
@@ -61,7 +66,16 @@ replacing it) for GIF pages too — see API shape below.
     `.cbr` archive this re-pays the already-documented `rarArchive.PageBytes` full-rescan cost
     (`engine/archive/rar.go`) on every display, including revisits — accepted for the same reason that
     limitation was originally accepted (non-solid archives, "revisit only if profiling shows
-    otherwise"), and inherently rarer here since it only affects `.gif` pages specifically.
+    otherwise"), and inherently rarer here since it only affects `.gif` pages specifically. Both
+    methods are only ever intended to be called for an index where `IsAnimatedPage` is true; behavior
+    on a non-GIF index is not part of the contract (in practice `AnimatedPageBytes` would just return
+    that page's raw bytes regardless, since `arc.PageBytes` doesn't care about content type — but
+    callers shouldn't rely on that).
+- `internal/reader`'s `Engine` interface (`view.go`), its `enginestate.State` pass-through
+  implementation, and the `fakeEngine` test double in `view_test.go` all need `IsAnimatedPage`/
+  `AnimatedPageBytes` added to reach these two new `Session` methods — mechanical 1:1 pass-throughs,
+  matching `enginestate.State`'s existing method shapes, but a real edit in three places beyond
+  `engine/comic` itself.
 
 ### API shape
 
@@ -86,9 +100,14 @@ approach (unchanged signatures + two new opt-in methods) keeps that diff minimal
   *xwidget.AnimatedGif`, alongside the existing `left`, `right *canvas.Image`. Each pair is stacked in
   the same layout cell; exactly one of the pair is visible at a time per slot, toggled the same way
   `leftError`/`rightError` already toggle opposite the page images (`SetLoadErrors`). `pageSpreadLayout`
-  keeps computing position/size from the placeholder-or-real `image.Image` bounds already carried by
-  `left`/`right` (unchanged math), and applies that same `Move`/`Resize` to whichever of the two widgets
-  for that slot is actually visible.
+  keeps computing each slot's position/size from the placeholder-or-real `image.Image` bounds already
+  carried by `left`/`right` — the aspect-ratio math itself (`layoutBalancedSpread`/
+  `naturalWidthAtHeight`/`layoutFlushAgainstSeam`) is unchanged. What does need real rework:
+  `pageSpreadLayout.Layout`'s four existing branches (moreIcon-visible, right-hidden, error-visible,
+  balanced-spread) each currently `Move`/`Resize` the slot's `*canvas.Image` directly by name; every
+  branch needs to apply that same computed position/size to whichever of that slot's two widgets
+  (`left` vs. `leftGIF`, `right` vs. `rightGIF`) is actually visible instead. This is a widget-generic
+  positioning change threaded through all four branches, not a one-line swap.
 - New `pageArea` method (name TBD at implementation time, e.g. `SetAnimated(leftGIF, rightGIF bool)`)
   to toggle which widget is visible per slot, called from `View.showSpread` alongside the existing
   `SetLoadErrors` call.
