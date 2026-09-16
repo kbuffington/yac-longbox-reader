@@ -14,6 +14,7 @@ require (
 
 require (
 	fyne.io/systray v1.12.2 // indirect
+	fyne.io/x/fyne v0.0.0-20260712112324-6989f2f174fb // indirect
 	github.com/BurntSushi/toml v1.6.0 // indirect
 	github.com/FyshOS/fancyfs v0.0.1 // indirect
 	github.com/akavel/rsrc v0.10.2 // indirect
