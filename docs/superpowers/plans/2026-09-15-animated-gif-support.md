@@ -890,7 +890,7 @@ func newTestPageArea(t *testing.T, left, right *canvas.Image, bgColor color.Colo
 }
 ```
 
-Then replace every existing call. All 29 existing call sites match one of two exact patterns; use your editor's find-and-replace (both replacements add `t, ` as the new first argument and switch the function name):
+Then replace every existing call. All 28 existing call sites match one of two exact patterns; use your editor's find-and-replace (both replacements add `t, ` as the new first argument and switch the function name):
 
 - `newPageArea(left, right, color.Black, func(zone tapZone) {` → `newTestPageArea(t, left, right, color.Black, func(zone tapZone) {`
 - `newPageArea(left, right, color.Black, func(tapZone) {})` → `newTestPageArea(t, left, right, color.Black, func(tapZone) {})`
@@ -1112,9 +1112,9 @@ Replace `view.go:498-530`:
 // v.barsLayer.Refresh() call: a child's own Show()/Hide() doesn't itself
 // trigger its parent container's Layout.
 func (v *View) showSpread(left, right image.Image, hasRight, showMore, leftFailed, rightFailed bool, leftAnimBytes, rightAnimBytes []byte) {
-	v.showPageSlot(v.pageImageLeft, v.pageGIFLeft, left, leftFailed, leftAnimBytes)
+	leftFailed = v.showPageSlot(v.pageImageLeft, v.pageGIFLeft, left, leftFailed, leftAnimBytes)
 	if hasRight {
-		v.showPageSlot(v.pageImageRight, v.pageGIFRight, right, rightFailed, rightAnimBytes)
+		rightFailed = v.showPageSlot(v.pageImageRight, v.pageGIFRight, right, rightFailed, rightAnimBytes)
 	} else {
 		v.pageImageRight.Image = nil
 		v.pageImageRight.Hide()
@@ -1133,15 +1133,22 @@ func (v *View) showSpread(left, right image.Image, hasRight, showMore, leftFaile
 // showPageSlot displays one spread slot: a static image (img, optionally
 // border-cropped) when animBytes is nil, or an animated GIF (raw bytes,
 // no border-crop -- see the design's border-detection decision) when
-// animBytes is non-nil. pageImg.Image is always set to img, even on the
-// animated path, since pageArea's spread-layout math reads bounds off
-// pageImg regardless of which widget ends up visible (see pagearea.go's
-// activeSlot). Invariant this relies on: img is only ever the bounds-only
-// GIF placeholder (see engine/comic's animatedPageBounds, whose At()
-// panics) when animBytes is also non-nil for the same call -- both come
-// from the same IsAnimatedPage(i) check in fetchAnimBytes -- which is why
-// it's safe for cropToContent to run whenever animBytes is nil.
-func (v *View) showPageSlot(pageImg *canvas.Image, pageGIF *xwidget.AnimatedGif, img image.Image, failed bool, animBytes []byte) {
+// animBytes is non-nil. Returns the slot's actual failed state, which can
+// differ from the failed argument: a GIF page whose bytes fetched fine
+// but whose frame data doesn't actually decode (a LoadResource error) is
+// also a failure, even though every earlier SetCurrentPage/PeekPage/
+// AnimatedPageBytes call already succeeded -- gif.DecodeConfig's
+// header-only read (see engine/comic's animatedPagePlaceholder) can
+// succeed on data whose frame blocks are later found corrupt.
+//
+// pageImg.Image is always set to img, even on the animated path, since
+// pageArea's spread-layout math reads bounds off pageImg regardless of
+// which widget ends up visible (see pagearea.go's activeSlot). Invariant
+// this relies on: img is only ever the bounds-only GIF placeholder (whose
+// At() panics) when animBytes is also non-nil for the same call -- both
+// come from the same IsAnimatedPage(i) check in fetchAnimBytes -- which
+// is why it's safe for cropToContent to run whenever animBytes is nil.
+func (v *View) showPageSlot(pageImg *canvas.Image, pageGIF *xwidget.AnimatedGif, img image.Image, failed bool, animBytes []byte) bool {
 	pageImg.Image = img
 	if animBytes == nil {
 		if v.detectBorders && !failed {
@@ -1150,12 +1157,38 @@ func (v *View) showPageSlot(pageImg *canvas.Image, pageGIF *xwidget.AnimatedGif,
 		pageGIF.Stop()
 		pageGIF.Hide()
 		pageImg.Show()
-		return
+		return failed
 	}
-	pageGIF.LoadResource(fyne.NewStaticResource("page.gif", animBytes))
+
+	pageGIF.Stop()
+	if err := pageGIF.LoadResource(fyne.NewStaticResource("page.gif", animBytes)); err != nil {
+		pageGIF.Hide()
+		pageImg.Hide()
+		return true
+	}
 	pageImg.Hide()
 	pageGIF.Show()
 	pageGIF.Start()
+	// Start() is a no-op if this widget's previous animation (the same
+	// instance is reused across navigations -- see the design's "widgets
+	// are reused" decision) hasn't yet noticed the Stop() call above and
+	// exited its background goroutine. That goroutine only checks
+	// isStopping() once per frame, right before drawing it (see
+	// fyne.io/x/fyne's AnimatedGif.Start()), so a same-tick Stop()-then-
+	// Start() on a still-playing widget reliably loses that race -- it's
+	// not the rare timing window the design doc's "Known risk" section
+	// describes, it's the deterministic common case for consecutive
+	// animated-page navigation, and left unaddressed it would freeze
+	// every animated-to-animated page turn on the new GIF's first frame.
+	// Retry shortly after, comfortably past a typical GIF frame delay;
+	// if the first Start() actually succeeded (arriving from a static
+	// page, or this slot's widget was never running), the retry's
+	// Start() is a safe no-op too (also isRunning()-guarded).
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		v.dispatch(func() { pageGIF.Start() })
+	}()
+	return failed
 }
 ```
 
@@ -1282,15 +1315,33 @@ func (v *View) turnToSpreadPlain(target int) {
 }
 ```
 
-- [ ] **Step 7: Run build**
+- [ ] **Step 7: Update the two direct `showSpread` calls in `view_test.go`**
+
+Besides `view_autodetect.go` (fixed in Task 10), two existing tests in `internal/reader/view_test.go` also call `v.showSpread(...)` directly with the old 6-arg form and must be updated now or the build stays broken after Task 10 too:
+
+`view_test.go:503`, inside `TestView_ShowSpread_LoadErrors_DrivePageAreaCard`:
+
+```go
+v.showSpread(nil, testPage(), true, false, true, false, nil, nil)
+```
+
+`view_test.go:905`, inside `TestView_ShowSpread_ShowMoreCase_RightStaysHiddenWhenDetectBordersOn`:
+
+```go
+v.showSpread(testBorderedPage(), testBorderedPage(), false, true, false, false, nil, nil)
+```
+
+Both just append `, nil, nil` (no animated content in either test) — neither test's assertions change.
+
+- [ ] **Step 8: Run build**
 
 Run: `.\verify.ps1`
 Expected: FAIL — `view_autodetect.go`'s two `showSpread` calls still pass the old 6-arg form. Fixed in Task 10; confirm the *only* remaining errors are in `view_autodetect.go` before moving on.
 
-- [ ] **Step 8: Commit**
+- [ ] **Step 9: Commit**
 
 ```bash
-git add internal/reader/view.go
+git add internal/reader/view.go internal/reader/view_test.go
 git commit -m "$(cat <<'EOF'
 internal/reader: View routes animated GIF pages to AnimatedGif widgets
 
@@ -1301,6 +1352,10 @@ closure (turnToSpreadPlain here; view_autodetect.go next), keeping the
 archive read off the UI goroutine -- only the widget's own decode+first
 paint, which fyne-x performs synchronously inside LoadResource, remains
 on the UI thread by third-party design (see the spec's Threading note).
+A LoadResource decode failure now surfaces as a normal failed slot
+instead of panicking on a nil image in Start(); a reused widget's
+Start() also gets a delayed retry, since it reliably no-ops if the
+previous animation's background goroutine hasn't yet noticed Stop().
 
 Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01G8fwuThv4xSjnPNBEt3H8P
@@ -1431,16 +1486,15 @@ EOF
 
 - [ ] **Step 1: Write an end-to-end test using `fakeEngine`'s new fields**
 
+These follow `TestView_ShowSpread_LoadErrors_DrivePageAreaCard`'s existing construction pattern (`view_test.go:498-509`): `newTestView(win, worker, state, firstPage, onBack) (*View, chan func())`, with a plain `test.NewTempWindow(t, widget.NewLabel(""))` window and a `nil` worker (these tests call `showSpread` directly, never going through `v.worker.Submit`).
+
 ```go
 func TestView_ShowSpread_AnimatedPage_StartsGIFWidgetAndHidesStaticImage(t *testing.T) {
-	engine := &fakeEngine{
-		pages:     testPages(3),
-		animated:  map[int]bool{1: true},
-		animBytes: map[int][]byte{1: testGIFBytes(t, 8, 8, 2)}, // see Step 2 for testGIFBytes here
-	}
-	v := newTestView(t, engine, Options{})
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	engine := &fakeEngine{pages: testPages(3)}
+	v, _ := newTestView(win, nil, engine, testPage(), func() {})
 
-	v.showSpread(engine.pages[1], nil, false, false, false, false, engine.animBytes[1], nil)
+	v.showSpread(testPage(), nil, false, false, false, false, testGIFBytes(t, 8, 8, 2), nil)
 
 	if !v.pageGIFLeft.Visible() {
 		t.Error("pageGIFLeft.Visible() = false, want true for an animated page")
@@ -1448,22 +1502,50 @@ func TestView_ShowSpread_AnimatedPage_StartsGIFWidgetAndHidesStaticImage(t *test
 	if v.pageImageLeft.Visible() {
 		t.Error("pageImageLeft.Visible() = true, want false while pageGIFLeft is showing")
 	}
+	if v.pageArea.leftError.Visible() {
+		t.Error("leftError.Visible() = true, want false for valid GIF data")
+	}
 }
 
 func TestView_ShowSpread_StaticPage_HidesGIFWidget(t *testing.T) {
+	win := test.NewTempWindow(t, widget.NewLabel(""))
 	engine := &fakeEngine{pages: testPages(3)}
-	v := newTestView(t, engine, Options{})
+	v, _ := newTestView(win, nil, engine, testPage(), func() {})
 
 	// First show an animated page, then a static one -- pageGIFLeft must
 	// end up hidden and stopped, not left showing a stale frame.
-	v.showSpread(engine.pages[0], nil, false, false, false, false, testGIFBytes(t, 4, 4, 2), nil)
-	v.showSpread(engine.pages[1], nil, false, false, false, false, nil, nil)
+	v.showSpread(testPage(), nil, false, false, false, false, testGIFBytes(t, 4, 4, 2), nil)
+	v.showSpread(testPage(), nil, false, false, false, false, nil, nil)
 
 	if v.pageGIFLeft.Visible() {
 		t.Error("pageGIFLeft.Visible() = true, want false after switching to a static page")
 	}
 	if !v.pageImageLeft.Visible() {
 		t.Error("pageImageLeft.Visible() = false, want true for a static page")
+	}
+}
+
+// TestView_ShowSpread_CorruptGIFBytes_ShowsErrorCard covers
+// showPageSlot's LoadResource error path: gif.DecodeConfig (the header
+// read behind IsAnimatedPage/the placeholder) can succeed on data whose
+// frame blocks are later found corrupt by gif.DecodeAll (which
+// LoadResource calls internally) -- that must surface as a normal failed
+// slot, not panic.
+func TestView_ShowSpread_CorruptGIFBytes_ShowsErrorCard(t *testing.T) {
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	engine := &fakeEngine{pages: testPages(3)}
+	v, _ := newTestView(win, nil, engine, testPage(), func() {})
+
+	validHeader := testGIFBytes(t, 8, 8, 1)
+	corrupt := validHeader[:len(validHeader)-4] // truncate past the header, into frame data
+
+	v.showSpread(testPage(), nil, false, false, false, false, corrupt, nil)
+
+	if !v.pageArea.leftError.Visible() {
+		t.Error("leftError.Visible() = false, want true for corrupt GIF frame data")
+	}
+	if v.pageGIFLeft.Visible() {
+		t.Error("pageGIFLeft.Visible() = true, want false when LoadResource failed")
 	}
 }
 ```
@@ -1493,11 +1575,11 @@ func testGIFBytes(t *testing.T, w, h, frames int) []byte {
 
 Add `"bytes"` and `"image/gif"` to `view_test.go`'s imports.
 
-Check `newTestView`'s exact signature before writing the calls above (`view_test.go:148` onward) and adjust the `newTestView(t, engine, Options{})` call in the two new tests to match it exactly -- it's referenced here by role, not copied verbatim, since this plan didn't need its full body for the rest of the design.
+Note on `TestView_ShowSpread_CorruptGIFBytes_ShowsErrorCard`'s `corrupt` fixture: truncating 4 bytes off the end of a valid 1-frame GIF is expected to leave `gif.DecodeConfig`'s header-only read (which only consumes the logical screen descriptor + global color table, near the very start of the file) succeeding while `gif.DecodeAll` (which must read through to the trailer byte) fails on the now-incomplete data. If it doesn't reliably fail with this exact truncation amount when you run it, truncate further (e.g. `[:len(validHeader)-20]`) until `LoadResource` actually returns an error -- the point of the test is exercising the error path, not the specific byte count.
 
 - [ ] **Step 2: Run the new tests**
 
-Run: `.\test.ps1 ./internal/reader/... -run "TestView_ShowSpread_AnimatedPage|TestView_ShowSpread_StaticPage" -v`
+Run: `.\test.ps1 ./internal/reader/... -run "TestView_ShowSpread_AnimatedPage|TestView_ShowSpread_StaticPage|TestView_ShowSpread_CorruptGIFBytes" -v`
 Expected: PASS
 
 - [ ] **Step 3: Full repo verification, including race detector**
@@ -1505,7 +1587,7 @@ Expected: PASS
 Run: `.\verify.ps1`
 Expected: clean build, vet, gofmt, all tests pass
 Run: `.\verify.ps1 -Race`
-Expected: clean under `-race` — pay particular attention to any failure touching `pageGIFLeft`/`pageGIFRight`, since the spec's "Known risk" section flags `xwidget.AnimatedGif.Stop()` as fire-and-forget; a race here would be the first concrete signal that risk needs a real mitigation rather than remaining an accepted trade-off.
+Expected: clean under `-race`. Note that `showPageSlot`'s delayed-retry `Start()` (Task 9 Step 4) spawns a real goroutine reading `pageGIF` and calling `v.dispatch` -- if a GIF page is navigated away from and a *different* comic is opened within that same 200ms window, confirm the retry doesn't touch a `View` that's since been torn down. This is unlikely to be exercised by the automated suite (nothing in it holds a View open across a real 200ms wall-clock gap); treat any `-race` finding here as a real bug to fix, not noise.
 
 - [ ] **Step 4: Commit**
 
@@ -1526,7 +1608,7 @@ The user has said they'll do this step themselves. For reference, it needs:
 1. `.\build-gui.ps1`
 2. A test library containing a `.cbz`/`.cbr` with at least one real animated `.gif` page.
 3. `.\run-gui.ps1`, open that comic, confirm the GIF page actually plays and loops (a screenshot can't show animation — this needs eyes-on).
-4. Navigate rapidly back and forth across consecutive GIF pages (rapid key-repeat) to probe the `Stop()`/`LoadResource()` race flagged in the spec's Error handling section — watch for a glitched frame, a stuck animation, or a crash.
+4. Navigate rapidly back and forth across consecutive GIF pages (rapid key-repeat). This specifically exercises `showPageSlot`'s delayed-retry `Start()` (Task 9 Step 4) — confirm each animated page actually ends up animating (not frozen on its first frame after the retry lands ~200ms later) and that nothing glitches or crashes.
 5. Confirm a static (non-animated) `.gif` page also displays correctly (single frame, no crash) and that switching between a GIF page and a regular jpg/png page looks right in both directions, including in two-page spread mode.
 
 ---
