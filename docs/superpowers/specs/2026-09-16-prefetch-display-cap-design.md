@@ -198,6 +198,14 @@ clearing it is sufficient to make prefetch redo affected pages — no new API ne
 - `View` gains a `resizeDebounceTimer *time.Timer` field (same shape as the existing
   `barsHideTimer`/`cursorHideTimer` fields) and wires `v.pageArea.SetOnSizeChanged(v.onPageAreaResized)`
   in `newView`, alongside the other `pageArea` callback wiring (`SetOnScrolled`, `SetOnMouseActivity`).
+  `closeComicThen` (`view.go:1296` onward) must also `Stop()` `resizeDebounceTimer`, exactly like it
+  already does for `barsHideTimer`/`cursorHideTimer` -- without this, resizing the window and then
+  immediately backing out of the comic within the debounce window leaves the timer pending; it fires
+  after `CloseComic` has already cleared `enginestate.State`'s session (`state.go:240`), and
+  `SetDisplayCap`'s pass-through has no nil-guard (by this codebase's own established convention --
+  `Session` methods assume an open comic is the caller's responsibility, same as `NextPage`/`PeekPage`/
+  etc.), so the stale callback panics on a nil session. This is a real, easily-reachable bug if missed,
+  not a hypothetical -- guard it the same way the other two timers already are.
 - New `View` method:
 
   ```go
@@ -224,11 +232,17 @@ clearing it is sufficient to make prefetch redo affected pages — no new API ne
   `time.AfterFunc`'s own callback already runs on its own goroutine (not the UI goroutine), so it's
   wrapped in `v.dispatch` (`fyne.Do` in production) before touching `v.state` -- matching this file's
   existing rule that `Engine`/Fyne-object access happens on the UI goroutine.
-- `newView` also calls `v.onPageAreaResized(win.Canvas().Size())` once directly (not debounced) right
-  after constructing `pageArea`, so the very first batch of prefetched pages -- fetched before the user
-  has ever resized the window -- already benefits from the cap instead of decoding at full resolution
-  and only getting capped after the first resize.
-- `Engine` interface (`view.go:84-95`) gains `SetDisplayCap(w, h int)`; `enginestate.State` gains the
+- `newView` also calls `v.onPageAreaResized(win.Canvas().Size())` once, right after constructing
+  `pageArea` -- through the same debounced path as any other resize, not a separate immediate-apply
+  case. This does **not** make the very first batch of prefetched pages benefit from the cap: per the
+  `Engine` interface's own doc comment ("Opening the comic... happens before a View is constructed"),
+  `enginestate.State.OpenComic` has already called `Session.Open`, which has already run its own initial
+  `prefetchForward` -- uncapped, since `displayCap` starts at its zero/uncapped value -- before `View`
+  or `pageArea` exist at all. What this bootstrap call actually does is guarantee the cap gets set for
+  the first time ~`resizeDebounceDelay` after every comic opens (not only after a real user-initiated
+  resize), which clears that already-uncapped initial prefetch and redoes it at the correct cap. This is
+  a real, fixed, one-time cost paid on every comic open, not just on genuine resizes -- see Performance.
+- `Engine` interface (`view.go:85-96`) gains `SetDisplayCap(w, h int)`; `enginestate.State` gains the
   matching pass-through (`return s.session.SetDisplayCap(w, h)`, alongside its other pass-throughs); the
   `fakeEngine` test double in `view_test.go` gains a field recording the last call's `w, h` for tests to
   assert against.
@@ -241,22 +255,28 @@ clearing it is sufficient to make prefetch redo affected pages — no new API ne
   that file's comment states it switched away from CatmullRom specifically to speed up caching, for a
   much smaller/less frequent workload (small cover thumbnails) than this one (potentially every page in
   a comic, at up to `lookahead` pages ahead of the reader at all times).
-- Clearing the whole cache on a genuine resize is a real, if infrequent, cost -- an active reader mostly
-  doesn't resize the window mid-session, and when they do, the debounce means it happens at most once
-  per resize gesture, not once per frame dragged.
+- Clearing the whole cache happens at most once per resize gesture (not once per frame dragged, thanks
+  to the debounce) for actual mid-session resizes, which an active reader mostly doesn't do -- but it
+  also happens once, unavoidably, on every comic open (see the bootstrap-call note above): the engine's
+  own initial prefetch runs uncapped before `View` exists, so the first `SetDisplayCap` call always finds
+  a real change to apply and clears it. That's a fixed, small, one-time cost per comic (not per page, not
+  per resize) -- accepted as simpler than threading the window size into `Session.Open` itself just to
+  avoid one redundant prefetch pass; revisit only if profiling shows it's actually worth avoiding.
 
 ## Testing
 
 - `engine/cache`: `LRU.Clear()` -- populate a few entries, clear, confirm `Get` misses all of them and a
   subsequent `Put` succeeds normally (capacity/LRU-ordering behavior unaffected by having been cleared).
-- `engine/comic`: `downscaleToFit` -- table-driven, mirroring `scaleToFit`'s own test shape in
-  `internal/library`: already-fits (returned unchanged, same underlying pixels -- not a copy), width-
-  bound, height-bound, both dimensions exceeded together, and a degenerate 1x1-result edge case. A
-  `Session`-level test confirming `SetDisplayCap` actually caps subsequently-prefetched pages (poll the
-  cache, per the existing `engine/comic` prefetch-test pattern) while a directly-fetched (on-demand miss)
-  page stays full resolution -- directly exercising the new asymmetry. A test confirming a no-op
-  `SetDisplayCap` call (same w,h as current) does not clear the cache (assert a previously-cached page
-  is still present immediately after, with no timing race to account for).
+- `engine/comic`: `downscaleToFit` -- table-driven covering the same cases `internal/library/
+  coverloader.go`'s `scaleToFit` exercises (as separate named tests there, in `coverloader_test.go`):
+  already-fits (returned unchanged, same underlying pixels -- not a copy), width-bound, height-bound,
+  both dimensions exceeded together, and a degenerate 1x1-result edge case. A `Session`-level test
+  confirming `SetDisplayCap` actually caps subsequently-prefetched pages (poll the cache with a
+  deadline loop, matching `engine/cache/prefetch_test.go`'s `TestPrefetcher_Ahead_PopulatesCache`)
+  while a directly-fetched (on-demand miss) page stays full resolution -- directly exercising the new
+  asymmetry. A test confirming a no-op `SetDisplayCap` call (same w,h as current) does not clear the
+  cache (assert a previously-cached page is still present immediately after, with no timing race to
+  account for).
 - `internal/reader`: `pageArea.Resize` firing `onSizeChanged` only on an actual size change, not on a
   same-size `Resize` call (e.g. layout re-running without the window itself resizing). A `View`-level
   test with `resizeDebounceDelay` shrunk (matching `progressBarHideDelay`/`scrollPageTurnCooldown`'s
