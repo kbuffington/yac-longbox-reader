@@ -227,6 +227,7 @@ func (s *State) CurrentPage() int                          { return s.session.Cu
 func (s *State) MarkRead() error                           { return s.session.MarkRead() }
 func (s *State) IsAnimatedPage(i int) bool                 { return s.session.IsAnimatedPage(i) }
 func (s *State) AnimatedPageBytes(i int) ([]byte, error)   { return s.session.AnimatedPageBytes(i) }
+func (s *State) SetDisplayCap(w, h int)                    { s.session.SetDisplayCap(w, h) }
 
 // CloseComic closes the currently open comic (no-op if none open),
 // checkpoints to library.ydb, bumps folder_resume up the ancestor chain,

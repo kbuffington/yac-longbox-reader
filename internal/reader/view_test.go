@@ -92,6 +92,13 @@ type fakeEngine struct {
 	animated     map[int]bool
 	animBytes    map[int][]byte
 	animBytesErr error
+
+	// setDisplayCapCalls/lastDisplayCapW/lastDisplayCapH record
+	// SetDisplayCap's call count and most recent arguments, for tests
+	// asserting on View's resize-debounce wiring.
+	setDisplayCapCalls int
+	lastDisplayCapW    int
+	lastDisplayCapH    int
 }
 
 func (f *fakeEngine) IsAnimatedPage(i int) bool { return f.animated[i] }
@@ -159,6 +166,12 @@ func (f *fakeEngine) MarkRead() error {
 func (f *fakeEngine) CloseComic() error {
 	f.closeCalled = true
 	return f.closeErr
+}
+
+func (f *fakeEngine) SetDisplayCap(w, h int) {
+	f.setDisplayCapCalls++
+	f.lastDisplayCapW = w
+	f.lastDisplayCapH = h
 }
 
 // newTestView builds a View wired to a channel-based dispatch, same
@@ -3646,6 +3659,74 @@ func TestView_ScrollAgain_AfterCooldown_IsProcessed(t *testing.T) {
 
 	if engine.current != 2 {
 		t.Errorf("engine.current = %d, want 2 (a scroll after the cooldown elapsed should turn another page)", engine.current)
+	}
+}
+
+// TestView_RapidResizes_CollapseToSingleSetDisplayCap confirms the
+// debounce actually collapses a burst of resizes (e.g. a drag-resize)
+// into one Engine.SetDisplayCap call carrying only the final settled
+// size, not one call per intermediate frame.
+func TestView_RapidResizes_CollapseToSingleSetDisplayCap(t *testing.T) {
+	original := resizeDebounceDelay
+	resizeDebounceDelay = 20 * time.Millisecond
+	defer func() { resizeDebounceDelay = original }()
+
+	_ = test.NewApp()
+	worker := engineworker.New()
+	defer worker.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	engine := &fakeEngine{pages: testPages(3)}
+	v, pending := newTestView(win, worker, engine, testPage(), func() {})
+
+	v.pageArea.Resize(fyne.NewSize(300, 200))
+	v.pageArea.Resize(fyne.NewSize(310, 205))
+	v.pageArea.Resize(fyne.NewSize(320, 210))
+
+	drainOne(t, pending)
+
+	if engine.setDisplayCapCalls != 1 {
+		t.Fatalf("SetDisplayCap called %d times, want 1 (rapid resizes must collapse into one)", engine.setDisplayCapCalls)
+	}
+	if engine.lastDisplayCapW != 320 || engine.lastDisplayCapH != 210 {
+		t.Errorf("SetDisplayCap(%d, %d), want (320, 210) (the final settled size)", engine.lastDisplayCapW, engine.lastDisplayCapH)
+	}
+}
+
+// TestView_CloseComicThen_StopsResizeDebounceTimer is the regression
+// test for a real, easily-reachable bug: without stopping
+// resizeDebounceTimer, resizing the window and then immediately backing
+// out of the comic within the debounce window leaves the timer pending.
+// It fires after CloseComic has already cleared enginestate.State's
+// session, and SetDisplayCap's pass-through has no nil-guard (matching
+// this codebase's established convention that Session methods assume an
+// open comic is the caller's responsibility) -- so the stale callback
+// would panic on a nil session if closeComicThen didn't Stop() it, the
+// same way it already stops barsHideTimer/cursorHideTimer.
+func TestView_CloseComicThen_StopsResizeDebounceTimer(t *testing.T) {
+	original := resizeDebounceDelay
+	resizeDebounceDelay = 20 * time.Millisecond
+	defer func() { resizeDebounceDelay = original }()
+
+	_ = test.NewApp()
+	worker := engineworker.New()
+	defer worker.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	engine := &fakeEngine{pages: testPages(3)}
+	v, pending := newTestView(win, worker, engine, testPage(), func() {})
+
+	v.pageArea.Resize(fyne.NewSize(300, 200)) // schedules a pending debounce timer
+
+	v.closeComicThen(func() {})
+	drainOne(t, pending) // the CloseComic dispatch itself
+
+	// Long enough for the debounce timer to have fired if it wasn't
+	// stopped -- if it fires, onPageAreaResized's v.dispatch lands here.
+	time.Sleep(resizeDebounceDelay + 20*time.Millisecond)
+
+	select {
+	case <-pending:
+		t.Fatal("resizeDebounceTimer fired after closeComicThen -- must be stopped, else a stale SetDisplayCap call could panic on a nil session")
+	default:
 	}
 }
 

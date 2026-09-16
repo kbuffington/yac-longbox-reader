@@ -75,6 +75,14 @@ const (
 // another.
 var scrollPageTurnCooldown = 333 * time.Millisecond
 
+// resizeDebounceDelay is how long a window resize must settle before
+// onPageAreaResized actually pushes the new size down to the Engine --
+// a drag-resize fires many Resize calls in quick succession, and
+// clearing+re-prefetching the whole page cache on every single one
+// would be wasteful and could visibly stall the UI. A var, not a
+// const, so tests can shrink it instead of actually waiting.
+var resizeDebounceDelay = 300 * time.Millisecond
+
 // Engine is the subset of *enginestate.State the Reader view needs.
 // Opening the comic (enginestate.State.OpenComic) happens before a View
 // is constructed -- see New's firstPage parameter -- so that a failure to
@@ -93,6 +101,7 @@ type Engine interface {
 	CloseComic() error
 	IsAnimatedPage(i int) bool
 	AnimatedPageBytes(i int) ([]byte, error)
+	SetDisplayCap(w, h int)
 }
 
 // View is the comic-reading screen.
@@ -198,6 +207,7 @@ type View struct {
 	continuePrevIndicator *continueIndicator
 	barsLayer             *fyne.Container
 	barsHideTimer         *time.Timer
+	resizeDebounceTimer   *time.Timer
 	barsAnimation         *fyne.Animation
 	// barsSlideProgress is topBar/progressBar's current slide position,
 	// 0 (fully hidden) to 1 (fully shown).
@@ -381,6 +391,8 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	v.pageArea = newPageArea(v.pageImageLeft, v.pageImageRight, v.pageGIFLeft, v.pageGIFRight, backgroundColor(!opts.BackgroundBlack), v.pageAreaTapped)
 	v.pageArea.SetOnScrolled(v.pageAreaScrolled)
 	v.pageArea.SetOnMouseActivity(v.showCursor)
+	v.pageArea.SetOnSizeChanged(v.onPageAreaResized)
+	v.onPageAreaResized(win.Canvas().Size())
 
 	// pageArea is the sole layer that determines the window's content
 	// size: both fading bars float over it as a single barsSlideLayout
@@ -902,6 +914,25 @@ func (v *View) pageAreaScrolled(deltaY float32) {
 	}
 }
 
+// onPageAreaResized is pageArea's onSizeChanged callback -- called
+// whenever the reader window's content size actually changes (see
+// pageArea.Resize). Debounced: only the last size within
+// resizeDebounceDelay of quiet actually reaches the Engine via
+// Engine.SetDisplayCap, so a drag-resize doesn't clear+re-prefetch the
+// whole page cache on every intermediate frame. time.AfterFunc's own
+// callback runs on its own goroutine, not the UI goroutine, so it's
+// wrapped in v.dispatch before touching v.state.
+func (v *View) onPageAreaResized(size fyne.Size) {
+	if v.resizeDebounceTimer != nil {
+		v.resizeDebounceTimer.Stop()
+	}
+	v.resizeDebounceTimer = time.AfterFunc(resizeDebounceDelay, func() {
+		v.dispatch(func() {
+			v.state.SetDisplayCap(int(size.Width), int(size.Height))
+		})
+	})
+}
+
 // openReadingSettings shows the Reading Settings dialog (the settings
 // cog's only action -- see topbar.go), seeded with the current settings
 // state and wired to apply changes immediately via
@@ -1299,6 +1330,9 @@ func (v *View) closeComicThen(then func()) {
 	}
 	if v.cursorHideTimer != nil {
 		v.cursorHideTimer.Stop()
+	}
+	if v.resizeDebounceTimer != nil {
+		v.resizeDebounceTimer.Stop()
 	}
 	v.pageGIFLeft.Stop()
 	v.pageGIFLeft.Hide()
