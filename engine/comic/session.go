@@ -195,13 +195,14 @@ func retryOnBusy(write func() error) error {
 }
 
 func openArchive(path string) (archive.Archive, error) {
+	if !archive.IsComicArchive(path) {
+		return nil, fmt.Errorf("unsupported comic archive type: %s", path)
+	}
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".cbz":
 		return archive.OpenZip(path)
-	case ".cbr":
+	default: // ".cbr", guaranteed by IsComicArchive above
 		return archive.OpenRar(path)
-	default:
-		return nil, fmt.Errorf("unsupported comic archive type: %s", path)
 	}
 }
 
