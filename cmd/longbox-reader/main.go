@@ -81,6 +81,7 @@ func (a *application) openLibrary(dir, name string) {
 	a.libraryView = library.New(a.win, a.worker, a.state, library.Options{
 		OnSettings:               a.openSettings,
 		OnOpenComic:              a.onOpenComic,
+		OnOpenUnindexedComic:     a.onOpenUnindexedComic,
 		InitialFolderPath:        a.cfg.LastFolderPath,
 		OnFolderChanged:          a.onFolderChanged,
 		HideDuplicateSeriesNames: a.cfg.HideDuplicateSeriesNames,
@@ -521,6 +522,73 @@ func (a *application) openComicInReader(c yacreader.Comic, landOnLastPageIfRead 
 			})
 			a.win.SetContent(view.CanvasObject())
 			a.win.SetTitle(windowTitleForComic(c))
+			applyTitleBarDarkMode(a.cfg.ReaderBackgroundBlack)
+		})
+	})
+}
+
+// onOpenUnindexedComic is library.Options.OnOpenUnindexedComic's handler --
+// tapping a tile for a comic engine/localscan found that library.ydb
+// hasn't indexed yet. Deliberately simpler than openComicInReader (and
+// not split into two functions the way onOpenComic/openComicInReader
+// are): no c.Read/landOnLastPageIfRead handling (nothing to read from),
+// no NeighboringComic-based skip-to-next/previous-comic wiring (there's
+// no yacreader.Comic list an unindexed file belongs to) -- so there's no
+// second caller needing a shared helper with varying behavior. Reading
+// preferences (background color, page mode, spread/border detection,
+// etc.) still come from a.cfg like any other comic.
+func (a *application) onOpenUnindexedComic(folderPath, fileName string) {
+	title := stripKnownExtension(fileName)
+
+	loading := reader.NewLoading(title, "", a.win, a.cfg.ReaderBackgroundBlack, fyne.Do)
+	a.win.SetContent(loading.CanvasObject())
+	applyTitleBarDarkMode(a.cfg.ReaderBackgroundBlack)
+
+	a.worker.Submit(func() (any, error) {
+		img, err := a.state.OpenUnindexedComic(folderPath, fileName)
+		if err != nil && !errors.Is(err, comic.ErrPageLoadFailed) {
+			return nil, err
+		}
+		return img, err
+	}, func(result any, err error) {
+		fyne.Do(func() {
+			loading.Stop()
+			if err != nil && !errors.Is(err, comic.ErrPageLoadFailed) {
+				a.backToLibrary()
+				dialog.ShowError(err, a.win)
+				return
+			}
+			firstPage, _ := result.(image.Image)
+			view := reader.New(a.win, a.worker, a.state, reader.Options{
+				Title:                        title,
+				CoverPath:                    "",
+				FirstPage:                    firstPage,
+				FirstPageFailed:              errors.Is(err, comic.ErrPageLoadFailed),
+				Read:                         false,
+				OnBack:                       a.backToLibrary,
+				BackgroundBlack:              a.cfg.ReaderBackgroundBlack,
+				OnBackgroundColorChanged:     a.onReaderBackgroundColorChanged,
+				PageMode:                     reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode),
+				OnPageDisplayModeChanged:     a.onReaderPageDisplayModeChanged,
+				AutoDetectSpreads:            a.cfg.ReaderSpreadAutoDetect,
+				OnSpreadAutoDetectChanged:    a.onReaderSpreadAutoDetectChanged,
+				DetectBorders:                a.cfg.ReaderDetectBorders,
+				OnDetectBordersChanged:       a.onReaderDetectBordersChanged,
+				BorderSensitive:              a.cfg.ReaderBorderDetectionSensitive,
+				OnBorderSensitivityChanged:   a.onReaderBorderSensitivityChanged,
+				ShowProgressRing:             a.cfg.ReaderShowProgressRing,
+				OnShowProgressRingChanged:    a.onReaderShowProgressRingChanged,
+				ShowPageNumber:               a.cfg.ReaderShowPageNumber,
+				OnShowPageNumberChanged:      a.onReaderShowPageNumberChanged,
+				ContinueToNextIssue:          a.cfg.ReaderContinueToNextIssue,
+				OnContinueToNextIssueChanged: a.onReaderContinueToNextIssueChanged,
+				HasPreviousComic:             false,
+				HasNextComic:                 false,
+				OnToggleFullScreen:           a.toggleFullScreen,
+				OnSetCursorVisible:           setSystemCursorVisible,
+			})
+			a.win.SetContent(view.CanvasObject())
+			a.win.SetTitle(title + " - " + appTitle)
 			applyTitleBarDarkMode(a.cfg.ReaderBackgroundBlack)
 		})
 	})
