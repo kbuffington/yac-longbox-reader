@@ -36,14 +36,23 @@ metadata and immediately close again."
 // paying for a full Session (its decode cache/prefetch workers) or for
 // decoding any actual page pixels. Listing an archive's entries (what
 // Pages() reports) never decodes page data itself, in either OpenZip or
-// OpenRar.
+// OpenRar. Errors on zero readable pages, matching Open/OpenUntracked's
+// own "no readable pages in archive" check -- an empty archive is treated
+// the same way here as it would be if actually opened for reading, so
+// ScanFolder drops it from the scan the same way it drops a file whose
+// hash it couldn't compute (see Non-goals), rather than reporting a
+// misleading NumPages of 0.
 func PageCount(path string) (int, error) {
 	arc, err := openArchive(path)
 	if err != nil {
 		return 0, err
 	}
 	defer arc.Close()
-	return len(arc.Pages()), nil
+	n := len(arc.Pages())
+	if n == 0 {
+		return 0, fmt.Errorf("no readable pages in archive: %s", path)
+	}
+	return n, nil
 }
 
 // DecodeCoverPage opens path just long enough to decode its first page's
@@ -187,9 +196,14 @@ func (s *State) OpenUnindexedComic(folderPath, fileName, hash string) (image.Ima
 	}
 	s.session = sess
 	s.sessionSkipFolderResume = true
+	s.sessionFolderID, s.sessionHash = 0, "" // kept from today's OpenUnindexedComic: stale values from a prior OpenComic must never be read
 	return img, err
 }
 ```
+
+That reset line is unchanged from the current implementation, kept deliberately even though
+`sessionSkipFolderResume` already gates `CloseComic` from reading these fields at all when set — defensive
+insurance against a future `CloseComic` change that reads them unconditionally.
 
 `State`'s `sessionUntracked` field is renamed `sessionSkipFolderResume` and its doc comment corrected — it no
 longer means "no progress tracking" (progress *is* tracked now), just that `CloseComic` shouldn't bump the
@@ -227,16 +241,33 @@ type UnindexedComic struct {
 `buildItems`' loop building these from `scan.Files` copies all of `ScannedFile`'s fields across (currently
 just `Name`).
 
-**Selection identity switches to the real hash.** `keyOf`'s `unindexedComic` case currently builds a synthetic
-`childFolderPath(FolderPath, Name)` string specifically to avoid colliding with a real comic's hash-based key.
-Now that every listed unindexed comic already has its real (YACReaderLibrary-format) hash, that's a better
-identity than the synthetic string: it's still guaranteed unique, and it's the *same* value the comic keeps
-once actually indexed, so a selection survives that transition instead of silently resetting.
+**`comicEntry.read()` now reflects real progress**, so "Unread first" sorting treats a read-and-tracked
+unindexed comic the same as a read real one (today it unconditionally returns `false` for every unindexed
+comic, which would otherwise leave a fully-read one sorted to the top under "Unread first" — the opposite of
+every other read comic's placement):
 
 ```go
-case item.unindexedComic != nil:
-	return selectedItemKey{hash: item.unindexedComic.Hash}
+func (e comicEntry) read() bool {
+	if e.real != nil {
+		return e.real.Read
+	}
+	return e.unindexed.Read // zero value (false) when HasProgress is false, same effect as before
+}
 ```
+
+**Selection identity is unchanged** — `keyOf`'s `unindexedComic` case keeps building its synthetic
+`childFolderPath(FolderPath, Name)` string, exactly as the prior design left it. It's tempting to switch this
+to the item's real computed hash instead (the same value the comic keeps once actually indexed, so a
+selection would survive that transition), but the prior design's own Non-goals already accepts that a file
+renamed on disk after being indexed can appear as a new unindexed entry "alongside the now-stale indexed one,"
+with no reconciliation — and `ComputeHash` is purely content-based (first 512KiB + size), so that renamed
+file's freshly-computed hash is *identical* to the still-present stale real comic's hash. Keying selection
+identity by hash would mean two distinct grid entries momentarily sharing one `selectedItemKey`, which
+`findItemIndex` doesn't treat as an error (it just returns the first match) but could resolve a remembered
+selection to the wrong of the two tiles. The synthetic path-string key has no such collision risk (see the
+existing "a real comic hash and a path-like string can never collide" reasoning), so it stays. This is a
+narrower, deliberately-not-fixed instance of the same already-accepted rename non-goal — see Non-goals below
+for the parallel cover-cache consequence.
 
 **`coverLoader`** (`coverloader.go`) gets a second decode path alongside the existing disk-file one, sharing
 the same dedup/semaphore machinery via an extracted `loadWith`:
@@ -353,9 +384,16 @@ case item.unindexedComic != nil:
 	}
 	status, fraction, visible := unindexedStatusText, 0.0, false
 	if uc.HasProgress {
-		if uc.Read {
+		switch {
+		case uc.Read:
 			status, fraction, visible = "Read", 1, true
-		} else {
+		case uc.NumPages <= 0:
+			// Shouldn't happen -- ScanFolder drops any file whose PageCount
+			// failed (see engine/comic.PageCount) -- guarded the same way
+			// progressFraction guards a real comic's NumPages<=0 to avoid
+			// dividing by zero.
+			status, visible = fmt.Sprintf("Page %d", uc.CurrentPage+1), true
+		default:
 			status = fmt.Sprintf("Page %d of %d", uc.CurrentPage+1, uc.NumPages)
 			fraction, visible = float64(uc.CurrentPage+1)/float64(uc.NumPages), true
 		}
@@ -396,13 +434,22 @@ initial-Read display; matches today's behavior).
 - No "Mark read"/"Clear progress" grid actions on unindexed tiles.
 - No concurrency in `ScanFolder`'s per-file hash+page-count loop — sequential, same "revisit only if profiling
   shows otherwise" spirit as other accepted-cost notes in this codebase.
-- A corrupt/unreadable unindexed archive (hash or page-count computation fails) simply doesn't appear in that
-  scan pass, rather than appearing as a broken tile the way a real comic with a missing cover file does.
+- A corrupt/unreadable/zero-page unindexed archive (hash computation fails, or `PageCount` errors on it —
+  including a genuinely empty archive, which `PageCount` now explicitly rejects the same way `Open`/
+  `OpenUntracked` already do) simply doesn't appear in that scan pass, rather than appearing as a broken tile
+  the way a real comic with a missing cover file does.
 - No caching of computed hashes/page-counts across scans of the same folder — re-browsing a folder recomputes
   both for every unindexed file in it every time, same lazy-rescan cost model the prior design already
   accepted for the scan itself.
 - Still no skip-to-next/previous-comic buttons in the Reader for an unindexed comic, no `HasBeenOpened`-style
   distinct "opened but on page 1" signal beyond what `HasProgress` already implies.
+- No reconciliation for the (already-accepted, from the prior design) renamed-file edge case where an
+  unindexed file's content hash happens to equal a still-present stale real comic's hash — `keyOf` avoids the
+  selection-identity consequence of this (see above), but `coverLoader`'s `pending`/cache maps are still keyed
+  purely by hash across both `load` and `loadArchiveCover`, so in this narrow, already-non-goaled scenario
+  whichever of the two decode paths starts first "wins" and the other's caller briefly sees that source's
+  result instead of its own. Self-corrects on the next redraw once the in-flight decode finishes and both
+  tiles' `coverHash` checks re-run.
 
 ## Testing
 
@@ -418,8 +465,10 @@ initial-Read display; matches today's behavior).
   by reading the local `progress.Store` row back), `CloseComic` still doesn't bump folder-resume, and a
   second `OpenComic`/`OpenUnindexedComic` for the same hash after "indexing" (a fake real `Open` call) adopts
   the previously-local progress instead of a fresh library.ydb default.
-- `internal/library`: `buildItems` carries `Hash`/`NumPages`/`HasProgress`/etc. through from scan results;
-  `keyOf` uses the real hash for an unindexed comic; `updateItem` table-driven cases for
-  `HasProgress=false` (placeholder), `HasProgress=true, Read=false` ("Page N of M" + fraction), and
-  `HasProgress=true, Read=true` (full bar); `coverLoader`'s `loadArchiveCover`/`loadWith` refactor tested with
-  an injected fake `decodeArchive`, including the in-flight-dedup case already covered for `load`.
+- `internal/library`: `buildItems` carries `Hash`/`NumPages`/`HasProgress`/etc. through from scan results, and
+  a read-and-tracked unindexed comic sorts after unread ones under "Unread first" (`comicEntry.read()`);
+  `keyOf` still returns the synthetic path-string key for an unindexed comic (unchanged from the prior
+  design); `updateItem` table-driven cases for `HasProgress=false` (placeholder), `HasProgress=true,
+  Read=false` ("Page N of M" + fraction), `HasProgress=true, Read=true` (full bar), and (defensively)
+  `HasProgress=true, NumPages<=0`; `coverLoader`'s `loadArchiveCover`/`loadWith` refactor tested with an
+  injected fake `decodeArchive`, including the in-flight-dedup case already covered for `load`.
