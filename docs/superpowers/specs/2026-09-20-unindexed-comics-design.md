@@ -102,6 +102,12 @@ func Scan(dirPath string, knownDirs, knownFiles map[string]bool) (Result, error)
 No recursion: the caller (Library view) drives depth by scanning again each time it descends into a folder
 — real or synthetic — matching the existing lazy per-folder browsing model instead of one big upfront walk.
 
+`knownDirs`/`knownFiles` matching is an exact, case-sensitive string comparison. On Windows (NTFS is
+case-insensitive but case-preserving) a `library.ydb` `fileName` that differs from the on-disk name only in
+case would false-positive as "unindexed" — accepted as a non-issue in practice, since both names originate
+from the same filesystem and YACReaderLibrary's own scan already recorded whatever casing was actually on
+disk at scan time.
+
 ## engine/comic: OpenUntracked
 
 `Session.Open` requires a hash to key progress/write-back on; an unindexed comic has neither, so it needs a
@@ -266,8 +272,32 @@ type gridItem struct {
 }
 ```
 
-`keyOf`/`selectedItemKey` get a matching case (identity by `FolderPath+Name` string, since there's no
-stable ID/hash) so selection survives a grid rebuild the same way real items' does.
+**Folder identity switches from ID to Path.** Every synthetic `Node` has `ID == 0` (there's no row to draw a
+real ID from), so *two or more* unindexed folders in the same listing — a scenario this design explicitly
+targets — would collide under today's ID-based identity: `selectedItemKey{isFolder: true, folderID:
+item.folder.ID}` (view.go's `keyOf`) and `folderChildMemory map[int64]int64` (`v.folderChildMemory[current.ID]
+= n.ID`, consulted by `restoreRememberedChild`) both assume a folder's ID uniquely identifies it. `Path` is
+already this codebase's durable folder identity where ID isn't reliable enough — the exact reasoning
+`docs/superpowers/specs/2026-08-30-folder-aware-next-unread-design.md`'s `folder_resume` table gives for
+keying folders by `(library_dir, folder_path)` instead of YACReaderLibrary's internal ID — and unlike ID,
+`Path` is always unique per folder, real or synthetic. So folder identity switches to `Path` everywhere it's
+used for identity (not for DB access, which real folders still use `ID` for as today):
+
+- `selectedItemKey`'s `folderID int64` field becomes `folderPath string`; `keyOf`'s folder branch becomes
+  `selectedItemKey{isFolder: true, folderPath: item.folder.Path}`.
+- `folderChildMemory` becomes `map[string]string` (parent path → child path); `openFolder`'s
+  `v.folderChildMemory[current.ID] = n.ID` becomes `v.folderChildMemory[current.Path] = n.Path`;
+  `restoreRememberedChild(parentID int64)` becomes `restoreRememberedChild(parentPath string)`, looking up
+  `v.folderChildMemory[parentPath]` and building `selectedItemKey{isFolder: true, folderPath: childPath}`;
+  its call site in `refreshComicsAndGrid` passes `current.Path` instead of `current.ID`.
+- `New`'s `folderChildMemory: make(map[int64]int64)` becomes `make(map[string]string)`.
+
+`keyOf`'s comic branch also gets the `unindexedComic` case, keyed by `FolderPath+"/"+Name` (unique for the
+same reason a real comic's hash is: no two files share a path).
+
+`v.folderProgress` (keyed by real folder ID, from `FolderComicCounts`) is untouched by this — it's a plain
+map lookup for aggregate stats, not an identity comparison, and a synthetic folder simply has no entry
+(zero-value `folderProgress`, rendering no progress bar, which is the intended behavior anyway).
 
 **`buildItems`** takes the current folder's scan results (see below) alongside its existing `comics`
 parameter, builds synthetic `*Node`/`UnindexedComic` entries from the raw names, and natural-sorts them into
@@ -289,15 +319,24 @@ the existing `ComicsInFolder`/`FolderComicCounts`/`FolderResumeChild` calls. It 
   into a brand-new subtree "just work" with no special-casing beyond this one branch.
 
 The scan result (dirs/files) is threaded through the same `comicsAndCounts`-shaped worker result into
-`buildItems`.
+`buildItems` — concretely, `buildItems` gains a `scan localscan.Result` parameter (or equivalent) alongside
+its existing `comics []yacreader.Comic`, from which it derives the synthetic `*Node`/`UnindexedComic`
+entries using the current folder's own `Path` (already available as `path[len(path)-1].Path`).
 
 **`View.updateItem`** gets a third branch for `item.unindexedComic != nil` (name as the label, a fixed
 status string, no cover/progress bar) and the existing folder branch checks `folder.Unindexed` to render the
 same simplified treatment (no `FirstChildHash` cover, no progress bar, no per-folder mark-read menu). Both
-get a visually distinguishing treatment — a dashed variant of `tile.go`'s existing `coverBorder` rectangle
-(already a plain `canvas.Rectangle`, just needs a dash pattern and a distinct color when the tile is
-unindexed) — and neither wires `onTappedSecondary` to a context menu: there's no comic_info row to act on
-yet, so "Mark read", "Clear progress", etc. don't apply.
+get a visually distinguishing treatment: a **solid**, distinctly-colored variant of `tile.go`'s existing
+`coverBorder` rectangle — widened `StrokeWidth` plus a dedicated `unindexedBorderColor`, both fields
+`canvas.Rectangle` already exposes. (A dashed outline was considered — it would read more clearly as
+"provisional" than a solid one — but Fyne's `canvas.Rectangle` (confirmed against v2.8.0) has no stroke-style/
+dash-pattern property at all; the only precedent for that kind of shape in this codebase,
+`docs/superpowers/specs/2026-08-14-reader-circular-progress-ring-design.md`'s progress ring, had to render an
+SVG string and load it as an image resource to get a non-solid stroke. That's disproportionate machinery for
+what a solid, distinctly-colored border plus the "Not indexed" status label already communicates clearly
+enough — left as a possible follow-up polish pass, not part of this design.) Neither variant wires
+`onTappedSecondary` to a context menu: there's no comic_info row to act on yet, so "Mark read", "Clear
+progress", etc. don't apply.
 
 **`View.activateItem`** gets a third case: tapping an unindexed comic calls a new `v.onOpenUnindexedComic
 (folderPath, fileName string)` callback (mirroring the existing `onOpenComic`); tapping a synthetic folder
@@ -314,7 +353,9 @@ to a new, deliberately simpler sibling of `openComicInReader`: no `c.Read`/`land
 (nothing to read from), no `NeighboringComic`-based skip-to-next/previous-comic wiring
 (`HasPreviousComic`/`HasNextComic` both `false`, `OnSkipPrevious`/`OnSkipNext` unset) — it calls
 `a.state.OpenUnindexedComic(folderPath, fileName)` and otherwise follows the same worker-submit /
-`reader.New` / `backToLibrary`-on-close shape already used for a real comic.
+`reader.New` / `backToLibrary`-on-close shape already used for a real comic, with `reader.Options.Read: false`
+and no cover path (there's no `comic_info.read` flag or generated cover thumbnail for a file `library.ydb`
+hasn't indexed).
 
 ## Non-goals
 
