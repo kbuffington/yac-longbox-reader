@@ -559,6 +559,13 @@ func (a *application) onOpenUnindexedComic(folderPath, fileName string) {
 				return
 			}
 			firstPage, _ := result.(image.Image)
+			// Clears whatever real comic was previously open -- there's no
+			// yacreader.Comic for an unindexed file to hold here, and a
+			// stale value would otherwise sit unnoticed until something
+			// reads a.currentComic.Hash (currently nothing does while this
+			// comic is open: OnSkipPrevious/OnSkipNext are left unset below
+			// since Has{Previous,Next}Comic are both false).
+			a.currentComic = yacreader.Comic{}
 			view := reader.New(a.win, a.worker, a.state, reader.Options{
 				Title:                        title,
 				CoverPath:                    "",

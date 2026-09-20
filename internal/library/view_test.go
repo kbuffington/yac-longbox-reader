@@ -662,6 +662,36 @@ func TestNextUnreadComicIndexAfter_AnchorIsLastComic_ReturnsAnchor(t *testing.T)
 	}
 }
 
+// TestNextUnreadComicIndexAfter_SkipsPastUnindexedComic is a regression
+// test: an unindexed comic sitting right after the anchor used to make
+// this fall through to "first unread anywhere" instead of continuing
+// forward, which could jump selection backwards to an earlier issue.
+func TestNextUnreadComicIndexAfter_SkipsPastUnindexedComic(t *testing.T) {
+	path := []*Node{{Folder: yacreader.Folder{ID: 1, Name: "root", Path: "/"}}}
+	comics := []yacreader.Comic{
+		{Hash: "h1", Title: "Issue 1", Read: false},
+		{Hash: "h2", Title: "Issue 2", Read: true},
+		{Hash: "h4", Title: "Issue 4", Read: false},
+	}
+	scan := localscan.Result{Files: []string{"Issue 3.cbz"}} // sorts between Issue 2 and Issue 4
+	items := buildItems(path, comics, scan, false, false, false)
+
+	anchor := -1
+	for i, it := range items {
+		if it.comic != nil && it.comic.Hash == "h2" {
+			anchor = i
+		}
+	}
+	if anchor < 0 {
+		t.Fatalf("setup: h2 not found in items = %+v", items)
+	}
+
+	got := nextUnreadComicIndexAfter(items, anchor)
+	if got < 0 || items[got].comic == nil || items[got].comic.Hash != "h4" {
+		t.Errorf("nextUnreadComicIndexAfter(items, %d) = %d, want the index of h4 (Issue 4), not an earlier fallback", anchor, got)
+	}
+}
+
 func TestResumeSelectionIndex_ComicPointer_SelectsNextAfterIt(t *testing.T) {
 	path := []*Node{{Folder: yacreader.Folder{ID: 1, Path: "/A", Name: "A"}}}
 	comics := []yacreader.Comic{
@@ -2027,6 +2057,50 @@ func TestNeighboringComic_UnknownHash_ReturnsNotOK(t *testing.T) {
 
 	if ok {
 		t.Error("NeighboringComic(\"does-not-exist\", true) ok = true, want false")
+	}
+}
+
+// TestNeighboringComic_SkipsPastUnindexedComic is a regression test: an
+// unindexed comic between two real ones used to be treated as a hard
+// stop (buildItems now interleaves it into the same run buildItems
+// always used to reserve for real comics only), silently disabling
+// skip-to-next/previous for the real comics on either side of it.
+func TestNeighboringComic_SkipsPastUnindexedComic(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {
+				{ID: 1, FolderID: 1, Hash: "h1", Title: "A"},
+				{ID: 2, FolderID: 1, Hash: "h2", Title: "C"},
+			},
+		},
+		scanResults: map[string]localscan.Result{
+			"/": {Files: []string{"B.cbz"}}, // sorts between "A" and "C"
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	if len(v.cachedItems) != 3 || v.cachedItems[1].unindexedComic == nil {
+		t.Fatalf("cachedItems = %+v, want [A, B.cbz (unindexed), C]", v.cachedItems)
+	}
+
+	next, ok := v.NeighboringComic("h1", true)
+	if !ok || next.Hash != "h2" {
+		t.Errorf("NeighboringComic(\"h1\", true) = %+v, %v, want C (h2), true", next, ok)
+	}
+
+	prev, ok := v.NeighboringComic("h2", false)
+	if !ok || prev.Hash != "h1" {
+		t.Errorf("NeighboringComic(\"h2\", false) = %+v, %v, want A (h1), true", prev, ok)
 	}
 }
 
@@ -3947,6 +4021,43 @@ func TestView_UpdateItem_RecycledFromFolderToComic_HidesFolderStack(t *testing.T
 	v.updateItem(1, tl) // simulate GridWrap recycling tl onto the comic item
 	if !tl.stackLayerBack.Hidden || !tl.stackLayerMid.Hidden {
 		t.Error("recycling a tile from a folder to a comic must hide the folder stack layers")
+	}
+}
+
+// TestView_UpdateItem_RecycledFromUnindexedComicToFolder_ShowsFolderIcon is
+// a regression test: the unindexed-comic branch sets image.Resource to
+// theme.FileIcon() while also clearing coverHash to "" -- the same state
+// a pristine, never-used tile already starts in -- so the folder
+// branch's old coverHash-only guard for "was this showing something
+// else?" never fired on that transition, leaving a recycled tile stuck
+// showing a file icon on what should now be a plain folder tile.
+func TestView_UpdateItem_RecycledFromUnindexedComicToFolder_ShowsFolderIcon(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}}}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	emptyFolder := &Node{Folder: yacreader.Folder{ID: 2, Name: "Empty", Path: "/Empty"}} // FirstChildHash left zero-value ""
+	v.cachedItems = []gridItem{
+		{unindexedComic: &UnindexedComic{Name: "New 01.cbz", FolderPath: "/"}, displayLabel: "New 01.cbz"},
+		{folder: emptyFolder},
+	}
+
+	tl := v.createItem().(*tile)
+	v.updateItem(0, tl) // unindexed comic -- shows the file icon
+	if tl.image.Resource != theme.FileIcon() {
+		t.Fatal("image.Resource should be theme.FileIcon() after rendering the unindexed comic item")
+	}
+
+	v.updateItem(1, tl) // simulate GridWrap recycling tl onto a cover-less folder
+	if tl.image.Resource != theme.FolderIcon() {
+		t.Error("recycling a tile from an unindexed comic to a cover-less folder must reset the icon to theme.FolderIcon()")
 	}
 }
 

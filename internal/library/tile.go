@@ -77,7 +77,13 @@ var (
 // pattern property, only StrokeColor/StrokeWidth -- see the design doc.
 var unindexedBorderColor = color.NRGBA{R: 0xd9, G: 0x8a, B: 0x1f, A: 0xff}
 
-const unindexedBorderStrokeWidth = 2
+const (
+	// coverBorderStrokeWidth is coverBorder's normal (non-unindexed)
+	// stroke width, shared between newTile's initial value and
+	// setUnindexed's revert-to-normal branch so they can't drift apart.
+	coverBorderStrokeWidth     = 1
+	unindexedBorderStrokeWidth = 2
+)
 
 const folderStackStrokeWidth = 1
 
@@ -363,7 +369,7 @@ func newTile() *tile {
 	stackLayerMid.Hide()
 
 	coverBorder := canvas.NewRectangle(color.Transparent)
-	coverBorder.StrokeWidth = 1
+	coverBorder.StrokeWidth = coverBorderStrokeWidth
 	coverBorder.StrokeColor = folderCoverBorderColor
 	// coverBorder.Hide()
 
@@ -475,7 +481,7 @@ func (t *tile) setUnindexed(unindexed bool) {
 		t.coverBorder.StrokeWidth = unindexedBorderStrokeWidth
 	} else {
 		t.coverBorder.StrokeColor = folderCoverBorderColor
-		t.coverBorder.StrokeWidth = 1
+		t.coverBorder.StrokeWidth = coverBorderStrokeWidth
 	}
 	t.coverBorder.Refresh()
 }

@@ -125,8 +125,10 @@ func keyOf(item gridItem) selectedItemKey {
 	case item.unindexedComic != nil:
 		// Reuses the hash field for a synthetic identity string -- a real
 		// comic hash and "<folder path>/<file name>" can never collide in
-		// practice (hex digest vs. a string starting with "/").
-		return selectedItemKey{hash: item.unindexedComic.FolderPath + "/" + item.unindexedComic.Name}
+		// practice (hex digest vs. a string starting with "/"). Built via
+		// childFolderPath for the same root-normalization reason it's used
+		// for a synthetic folder's own Path (avoids a doubled "//" at root).
+		return selectedItemKey{hash: childFolderPath(item.unindexedComic.FolderPath, item.unindexedComic.Name)}
 	default:
 		return selectedItemKey{hash: item.comic.Hash}
 	}
@@ -266,9 +268,12 @@ func nextUnreadComicIndex(items []gridItem) int {
 	return nextUnreadComicIndexAfter(items, lastRead)
 }
 
-// nextUnreadComicIndexAfter returns items[anchor+1] if unread, else the
-// first unread comic anywhere, else anchor itself. -1 if no comics at
-// all. Shared by nextUnreadComicIndex (anchor = last Read, via scan) and
+// nextUnreadComicIndexAfter returns the next real comic after anchor
+// (skipping over any unindexed comics in between -- they're never
+// themselves a valid "next unread" target, but must not be mistaken for
+// the end of the list either) if unread, else the first unread comic
+// anywhere, else anchor itself. -1 if no comics at all. Shared by
+// nextUnreadComicIndex (anchor = last Read, via scan) and
 // resumeSelectionIndex (anchor = a resume-pointer comic).
 func nextUnreadComicIndexAfter(items []gridItem, anchor int) int {
 	hasComic := false
@@ -281,7 +286,11 @@ func nextUnreadComicIndexAfter(items []gridItem, anchor int) int {
 	if !hasComic {
 		return -1
 	}
-	if next := anchor + 1; next < len(items) && items[next].comic != nil {
+	next := anchor + 1
+	for next < len(items) && items[next].unindexedComic != nil {
+		next++
+	}
+	if next < len(items) && items[next].comic != nil {
 		return next
 	}
 	for i, item := range items {
@@ -910,7 +919,10 @@ func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
 			}
 			t.setFolderStack(true)
 		} else {
-			if t.coverHash != "" { // was showing a comic cover -- switch to the folder icon
+			// was showing a comic cover, or an unindexed comic's file icon
+			// (the latter also clears coverHash, so checking Resource too
+			// is what catches that transition) -- switch to the folder icon.
+			if t.coverHash != "" || t.image.Resource != theme.FolderIcon() {
 				t.coverHash = ""
 				t.image.Resource = theme.FolderIcon()
 				t.image.Image = nil
@@ -1095,20 +1107,28 @@ func (v *View) comicIndex(hash string) int {
 // title/filename, or unread-first if that checkbox is on; see
 // buildItems). Used both to seed the Reader's skip-to-previous/skip-to-
 // next-comic buttons' enabled state (ok) and cover thumbnails, and as
-// what those buttons actually open once clicked. ok is false if
-// hash isn't found (shouldn't happen for those callers), there's no
-// such neighbor, or that neighbor is a folder rather than a comic --
-// buildItems always lists folders before comics, so only the first
-// comic in a folder that also has subfolders can have a folder as its
-// immediate predecessor.
+// what those buttons actually open once clicked. Unindexed comics
+// (buildItems interleaves them into the same run as real ones) are
+// transparently skipped over while looking for a real neighbor, rather
+// than treated as a hard stop -- an unindexed comic dropped between two
+// real ones must not disable skip-to-next/previous for either of them.
+// ok is false if hash isn't found (shouldn't happen for those callers),
+// there's no such neighbor, or that neighbor is a folder rather than a
+// comic -- buildItems always lists folders before comics, so only the
+// first comic in a folder that also has subfolders can have a folder as
+// its immediate predecessor.
 func (v *View) NeighboringComic(hash string, forward bool) (yacreader.Comic, bool) {
 	i := v.comicIndex(hash)
 	if i < 0 {
 		return yacreader.Comic{}, false
 	}
-	j := i - 1
+	step := -1
 	if forward {
-		j = i + 1
+		step = 1
+	}
+	j := i + step
+	for j >= 0 && j < len(v.cachedItems) && v.cachedItems[j].unindexedComic != nil {
+		j += step
 	}
 	if j < 0 || j >= len(v.cachedItems) || v.cachedItems[j].comic == nil {
 		return yacreader.Comic{}, false
