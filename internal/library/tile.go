@@ -69,6 +69,16 @@ var (
 	folderCoverBorderColor     = color.NRGBA{R: 0x7f, G: 0x7f, B: 0x7f, A: 0xbf}
 )
 
+// unindexedBorderColor is the accent color for a tile representing
+// something found on disk that library.ydb hasn't indexed yet --
+// distinctly different from folderCoverBorderColor's neutral grey so it
+// reads as "provisional" at a glance. A dashed outline was considered and
+// rejected: canvas.Rectangle (Fyne v2.8.0) has no stroke-style/dash-
+// pattern property, only StrokeColor/StrokeWidth -- see the design doc.
+var unindexedBorderColor = color.NRGBA{R: 0xd9, G: 0x8a, B: 0x1f, A: 0xff}
+
+const unindexedBorderStrokeWidth = 2
+
 const folderStackStrokeWidth = 1
 
 // progressBarHeight is the thin read-progress strip's fixed height in px,
@@ -296,6 +306,13 @@ type tile struct {
 	// for, so that stale result is dropped instead of overwriting the
 	// wrong tile's cover.
 	coverHash string
+
+	// coverBorder/unindexed back setUnindexed's distinguishing "not
+	// indexed yet" treatment -- a wider, distinctly-colored border stroke
+	// on a tile representing something found on disk that library.ydb
+	// hasn't indexed yet.
+	coverBorder *canvas.Rectangle
+	unindexed   bool
 }
 
 func newTile() *tile {
@@ -390,6 +407,7 @@ func newTile() *tile {
 		stackLayerBack:   stackLayerBack,
 		stackLayerMid:    stackLayerMid,
 		coverArea:        coverArea,
+		coverBorder:      coverBorder,
 		progressTrack:    progressTrack,
 		progressFill:     progressFill,
 		imageShade:       imageShade,
@@ -441,6 +459,25 @@ func (t *tile) setFolderStack(show bool) {
 		// t.image.FillMode = canvas.ImageFillContain
 	}
 	t.coverArea.Refresh()
+}
+
+// setUnindexed shows or hides the tile's distinguishing "not indexed yet"
+// border treatment -- a wider, distinctly-colored coverBorder stroke
+// instead of the default thin neutral one. No-op if the tile's current
+// state already matches, same guard shape as setSelected/setFolderStack.
+func (t *tile) setUnindexed(unindexed bool) {
+	if t.unindexed == unindexed {
+		return
+	}
+	t.unindexed = unindexed
+	if unindexed {
+		t.coverBorder.StrokeColor = unindexedBorderColor
+		t.coverBorder.StrokeWidth = unindexedBorderStrokeWidth
+	} else {
+		t.coverBorder.StrokeColor = folderCoverBorderColor
+		t.coverBorder.StrokeWidth = 1
+	}
+	t.coverBorder.Refresh()
 }
 
 // setProgress shows or updates the thin read-progress strip along the

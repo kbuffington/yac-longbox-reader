@@ -378,6 +378,11 @@ func statusText(c yacreader.Comic) string {
 	}
 }
 
+// unindexedStatusText is the fixed status label for a comic/folder found
+// on disk that library.ydb hasn't indexed yet -- there's no comic_info
+// row to report a real Read/Page-N-of-M status from.
+const unindexedStatusText = "Not indexed"
+
 // folderCountText is a folder tile's second status line: its total
 // (recursive) comic count, plus how many of those are read if any are --
 // e.g. "327 comics (142 read)" -- omitted entirely when nothing in the
@@ -436,7 +441,8 @@ type View struct {
 	// coverloader.go) -- populated from updateItem via setTileCover.
 	covers *coverLoader
 
-	onOpenComic func(yacreader.Comic)
+	onOpenComic          func(yacreader.Comic)
+	onOpenUnindexedComic func(folderPath, fileName string)
 
 	initialFolderPath  string
 	onFolderChanged    func(string)
@@ -565,6 +571,9 @@ type Options struct {
 	OnSettings func()
 	// OnOpenComic is called when a comic tile is tapped.
 	OnOpenComic func(yacreader.Comic)
+	// OnOpenUnindexedComic is called when an unindexed comic tile is
+	// tapped -- see docs/superpowers/specs/2026-09-20-unindexed-comics-design.md.
+	OnOpenUnindexedComic func(folderPath, fileName string)
 	// InitialFolderPath, if it matches a folder in the loaded tree, is
 	// opened instead of the root.
 	InitialFolderPath string
@@ -631,7 +640,7 @@ func New(win fyne.Window, worker *engineworker.Worker, state Engine, opts Option
 // instead). dispatch stays its own parameter rather than an Options
 // field -- it's a test seam, not user-facing configuration.
 func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Options, dispatch func(func())) *View {
-	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, covers: newCoverLoader(coverCacheCapacity, coverWorkers), onOpenComic: opts.OnOpenComic, initialFolderPath: opts.InitialFolderPath, onFolderChanged: opts.OnFolderChanged, hideDuplicateSeriesNames: opts.HideDuplicateSeriesNames, hideFileExtensions: opts.HideFileExtensions, selectNextUnread: opts.SelectNextUnreadInFolder, blackBackground: opts.BlackBackground, libraryName: opts.LibraryName, libraries: opts.Libraries, activeLibraryDir: opts.ActiveLibraryDir, onSwitchLibrary: opts.OnSwitchLibrary, bookmarks: opts.Bookmarks, onToggleBookmark: opts.OnToggleBookmark, onOpenBookmark: opts.OnOpenBookmark, onToggleFullScreen: opts.OnToggleFullScreen, selected: -1, folderChildMemory: make(map[string]string)}
+	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, covers: newCoverLoader(coverCacheCapacity, coverWorkers), onOpenComic: opts.OnOpenComic, onOpenUnindexedComic: opts.OnOpenUnindexedComic, initialFolderPath: opts.InitialFolderPath, onFolderChanged: opts.OnFolderChanged, hideDuplicateSeriesNames: opts.HideDuplicateSeriesNames, hideFileExtensions: opts.HideFileExtensions, selectNextUnread: opts.SelectNextUnreadInFolder, blackBackground: opts.BlackBackground, libraryName: opts.LibraryName, libraries: opts.Libraries, activeLibraryDir: opts.ActiveLibraryDir, onSwitchLibrary: opts.OnSwitchLibrary, bookmarks: opts.Bookmarks, onToggleBookmark: opts.OnToggleBookmark, onOpenBookmark: opts.OnOpenBookmark, onToggleFullScreen: opts.OnToggleFullScreen, selected: -1, folderChildMemory: make(map[string]string)}
 
 	unreadCheck := widget.NewCheck("Unread first", func(checked bool) {
 		v.unreadFirst = checked
@@ -892,7 +901,8 @@ func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
 	t := obj.(*tile)
 	item := v.cachedItems[id]
 
-	if item.folder != nil {
+	switch {
+	case item.folder != nil:
 		folder := item.folder
 		if folder.FirstChildHash != "" {
 			if t.coverHash != folder.FirstChildHash {
@@ -917,9 +927,35 @@ func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
 			t.statusLabel.SetText(count)
 		}
 		t.setProgress(p.fraction(), p.visible())
+		t.setUnindexed(folder.Unindexed)
 		t.onTapped = func() { v.activateItem(id) }
-		t.onTappedSecondary = func(e *fyne.PointEvent) { v.selectIndex(id); v.showFolderMenu(folder, e) }
-	} else {
+		if folder.Unindexed {
+			t.onTappedSecondary = nil
+		} else {
+			t.onTappedSecondary = func(e *fyne.PointEvent) { v.selectIndex(id); v.showFolderMenu(folder, e) }
+		}
+
+	case item.unindexedComic != nil:
+		if t.coverHash != "" || t.image.Resource != theme.FileIcon() {
+			t.coverHash = ""
+			t.image.Resource = theme.FileIcon()
+			t.image.Image = nil
+			t.image.File = ""
+			t.image.Refresh()
+		}
+		t.setFolderStack(false)
+		if t.label.Text != item.displayLabel {
+			t.label.SetText(item.displayLabel)
+		}
+		if t.statusLabel.Text != unindexedStatusText {
+			t.statusLabel.SetText(unindexedStatusText)
+		}
+		t.setProgress(0, false)
+		t.setUnindexed(true)
+		t.onTapped = func() { v.activateItem(id) }
+		t.onTappedSecondary = nil
+
+	default:
 		c := *item.comic
 		if t.coverHash != c.Hash {
 			v.setTileCover(t, c.Hash)
@@ -933,6 +969,7 @@ func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
 		}
 		fraction, visible := progressFraction(c)
 		t.setProgress(fraction, visible)
+		t.setUnindexed(false)
 		t.onTapped = func() { v.activateItem(id) }
 		t.onTappedSecondary = func(e *fyne.PointEvent) { v.selectIndex(id); v.showComicMenu(c, e) }
 	}
@@ -1030,9 +1067,12 @@ func (v *View) activateItem(idx int) {
 	}
 	v.selectIndex(idx)
 	item := v.cachedItems[idx]
-	if item.folder != nil {
+	switch {
+	case item.folder != nil:
 		v.openFolder(item.folder)
-	} else {
+	case item.unindexedComic != nil:
+		v.onOpenUnindexedComic(item.unindexedComic.FolderPath, item.unindexedComic.Name)
+	default:
 		v.onOpenComic(*item.comic)
 	}
 }

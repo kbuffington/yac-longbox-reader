@@ -2061,6 +2061,96 @@ func TestActivateItem_Folder_SelectsAndDescends(t *testing.T) {
 	}
 }
 
+func TestActivateItem_UnindexedComic_CallsOnOpenUnindexedComic(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}}}
+	worker := engineworker.New()
+	defer worker.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending) // 1/2: folder tree load, which kicks off the root folder's comics load
+	drainOne(t, pending) // 2/2: root folder's comics load
+
+	var got openUnindexedCall
+	v.onOpenUnindexedComic = func(folderPath, fileName string) { got = openUnindexedCall{folderPath, fileName} }
+	v.cachedItems = []gridItem{{unindexedComic: &UnindexedComic{Name: "New 01.cbz", FolderPath: "/"}}}
+
+	v.activateItem(0)
+
+	if got != (openUnindexedCall{"/", "New 01.cbz"}) {
+		t.Errorf("onOpenUnindexedComic called with %+v, want {/ New 01.cbz}", got)
+	}
+}
+
+// TestUpdateItem_UnindexedComic_ShowsFileIconStatusAndNoMenu is a direct
+// regression test for updateItem's unindexedComic branch -- the exact
+// code path that panicked (nil-dereferencing item.comic) before that
+// branch existed, when only the folder/real-comic two-way switch handled
+// grid rendering.
+func TestUpdateItem_UnindexedComic_ShowsFileIconStatusAndNoMenu(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}}}
+	worker := engineworker.New()
+	defer worker.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending) // 1/2
+	drainOne(t, pending) // 2/2
+
+	v.cachedItems = []gridItem{{unindexedComic: &UnindexedComic{Name: "New 01.cbz", FolderPath: "/"}, displayLabel: "New 01.cbz"}}
+
+	tl := v.createItem().(*tile)
+	v.updateItem(0, tl)
+
+	if tl.label.Text != "New 01.cbz" {
+		t.Errorf("label.Text = %q, want %q", tl.label.Text, "New 01.cbz")
+	}
+	if tl.statusLabel.Text != unindexedStatusText {
+		t.Errorf("statusLabel.Text = %q, want %q", tl.statusLabel.Text, unindexedStatusText)
+	}
+	if tl.image.Resource != theme.FileIcon() {
+		t.Error("image.Resource should be theme.FileIcon() for an unindexed comic")
+	}
+	if !tl.progressTrack.Hidden || !tl.progressFill.Hidden {
+		t.Error("progress bar should stay hidden for an unindexed comic (no comic_info row to report progress from)")
+	}
+	if !tl.unindexed {
+		t.Error("tile.unindexed should be true after rendering an unindexed comic")
+	}
+	if tl.onTappedSecondary != nil {
+		t.Error("onTappedSecondary should be nil for an unindexed comic -- there's no comic_info row to act on")
+	}
+}
+
+// TestActivateItem_UnindexedFolder_StillCallsOpenFolder confirms tapping a
+// synthetic folder tile goes through the same openFolder path as a real
+// one -- the design's Testing section calls this out explicitly, since
+// it's the one activateItem branch that must NOT change for an Unindexed
+// folder.
+func TestActivateItem_UnindexedFolder_StillCallsOpenFolder(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}}}
+	worker := engineworker.New()
+	defer worker.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending) // 1/2
+	drainOne(t, pending) // 2/2
+
+	unindexed := &Node{Unindexed: true, Folder: yacreader.Folder{Name: "NewSeries", Path: "/NewSeries"}}
+	v.cachedItems = []gridItem{{folder: unindexed}}
+
+	v.activateItem(0)
+	drainOne(t, pending) // refreshComicsAndGrid's own dispatch, triggered by openFolder
+
+	if len(v.path) != 2 || v.path[1] != unindexed {
+		t.Errorf("v.path = %+v, want root followed by the tapped Unindexed node", v.path)
+	}
+}
+
 func TestView_TappingTile_MovesSelectionCursor(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{

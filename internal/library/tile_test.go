@@ -509,6 +509,21 @@ func TestTile_SetProgress_HidesShade_WhenNotVisible(t *testing.T) {
 // whose aspect ratio didn't match tileImageWidth:tileImageHeight would
 // render letterboxed -- a grey rectangle with visible gaps, not a solid
 // fill of the tile's whole cover box like the user asked for.
+func TestTile_SetUnindexed_TogglesBorderStrokeStyle(t *testing.T) {
+	tl := newTile()
+	if tl.coverBorder.StrokeColor != folderCoverBorderColor {
+		t.Fatalf("initial StrokeColor = %v, want folderCoverBorderColor", tl.coverBorder.StrokeColor)
+	}
+	tl.setUnindexed(true)
+	if tl.coverBorder.StrokeColor != unindexedBorderColor || tl.coverBorder.StrokeWidth != unindexedBorderStrokeWidth {
+		t.Errorf("after setUnindexed(true): StrokeColor=%v StrokeWidth=%v, want unindexed values", tl.coverBorder.StrokeColor, tl.coverBorder.StrokeWidth)
+	}
+	tl.setUnindexed(false)
+	if tl.coverBorder.StrokeColor != folderCoverBorderColor {
+		t.Errorf("after setUnindexed(false): StrokeColor = %v, want folderCoverBorderColor", tl.coverBorder.StrokeColor)
+	}
+}
+
 func TestCoverPlaceholder_MatchesTileCoverAspectRatio(t *testing.T) {
 	b := coverPlaceholder.Bounds()
 	want := float64(tileImageWidth) / float64(tileImageHeight)
