@@ -13,6 +13,7 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
+	"longbox-reader/engine/localscan"
 	"longbox-reader/engine/yacreader"
 	"longbox-reader/internal/engineworker"
 )
@@ -353,7 +354,7 @@ func TestBuildItems_FoldersFirstThenAlphabeticalComics(t *testing.T) {
 		{Hash: "h1", Title: "B Comic"},
 		{Hash: "h2", Title: "A Comic"},
 	}
-	items := buildItems(path, comics, false, false, false)
+	items := buildItems(path, comics, localscan.Result{}, false, false, false)
 	if len(items) != 3 {
 		t.Fatalf("len(items) = %d, want 3", len(items))
 	}
@@ -365,6 +366,62 @@ func TestBuildItems_FoldersFirstThenAlphabeticalComics(t *testing.T) {
 	}
 	if items[2].comic == nil || items[2].comic.Title != "B Comic" {
 		t.Errorf("items[2] = %+v, want B Comic", items[2])
+	}
+}
+
+func TestBuildItems_MixesRealAndUnindexedNaturally(t *testing.T) {
+	root := &Node{Folder: yacreader.Folder{ID: 1, Path: "/"}}
+	path := []*Node{root}
+	comics := []yacreader.Comic{
+		{Hash: "h2", FileName: "Issue 2.cbz"},
+		{Hash: "h10", FileName: "Issue 10.cbz"},
+	}
+	scan := localscan.Result{
+		Dirs:  []string{"NewFolder"},
+		Files: []string{"Issue 5.cbz"},
+	}
+
+	items := buildItems(path, comics, scan, false, false, false)
+
+	var labels []string
+	for _, it := range items {
+		switch {
+		case it.folder != nil:
+			labels = append(labels, it.folder.Name)
+		case it.unindexedComic != nil:
+			labels = append(labels, it.unindexedComic.Name)
+		default:
+			labels = append(labels, it.comic.FileName)
+		}
+	}
+	want := []string{"NewFolder", "Issue 2.cbz", "Issue 5.cbz", "Issue 10.cbz"}
+	if len(labels) != len(want) {
+		t.Fatalf("labels = %v, want %v", labels, want)
+	}
+	for i := range want {
+		if labels[i] != want[i] {
+			t.Errorf("labels[%d] = %q, want %q (full: %v)", i, labels[i], want[i], labels)
+		}
+	}
+
+	// The synthetic folder must be marked Unindexed with a Path derived
+	// from the current folder's own Path.
+	if !items[0].folder.Unindexed || items[0].folder.Path != "/NewFolder" {
+		t.Errorf("items[0].folder = %+v, want Unindexed with Path /NewFolder", items[0].folder)
+	}
+	if items[2].unindexedComic == nil || items[2].unindexedComic.FolderPath != "/" {
+		t.Errorf("items[2].unindexedComic = %+v, want FolderPath /", items[2].unindexedComic)
+	}
+}
+
+func TestBuildItems_EmptyScanResult_MatchesOldBehavior(t *testing.T) {
+	root := &Node{Folder: yacreader.Folder{ID: 1, Path: "/"}}
+	path := []*Node{root}
+	comics := []yacreader.Comic{{Hash: "h1", FileName: "Issue 1.cbz"}}
+
+	items := buildItems(path, comics, localscan.Result{}, false, false, false)
+	if len(items) != 1 || items[0].comic == nil || items[0].comic.Hash != "h1" {
+		t.Fatalf("items = %+v, want one real comic item", items)
 	}
 }
 
@@ -381,7 +438,7 @@ func TestBuildItems_ComicsSortedNaturally(t *testing.T) {
 		{Hash: "h11", Title: "Issue 11"},
 		{Hash: "h3", Title: "Issue 3"},
 	}
-	items := buildItems(path, comics, false, false, false)
+	items := buildItems(path, comics, localscan.Result{}, false, false, false)
 
 	want := []string{"h1", "h2", "h3", "h10", "h11"}
 	if len(items) != len(want) {
@@ -402,7 +459,7 @@ func TestBuildItems_FoldersSortedNaturally(t *testing.T) {
 		{Folder: yacreader.Folder{ID: 3, Name: "Volume 2"}},
 		{Folder: yacreader.Folder{ID: 4, Name: "Volume 1"}},
 	}}}
-	items := buildItems(path, nil, false, false, false)
+	items := buildItems(path, nil, localscan.Result{}, false, false, false)
 
 	want := []string{"Volume 1", "Volume 2", "Volume 10"}
 	if len(items) != len(want) {
@@ -421,7 +478,7 @@ func TestBuildItems_UnreadFirst(t *testing.T) {
 		{Hash: "h1", Title: "A Comic", Read: true},
 		{Hash: "h2", Title: "Z Comic", Read: false},
 	}
-	items := buildItems(path, comics, true, false, false)
+	items := buildItems(path, comics, localscan.Result{}, true, false, false)
 	if len(items) != 2 {
 		t.Fatalf("len(items) = %d, want 2", len(items))
 	}
@@ -440,7 +497,7 @@ func TestNextUnreadComicIndex_SelectsRightAfterLastRead(t *testing.T) {
 		{Hash: "h3", Title: "Issue 3", Read: false},
 		{Hash: "h4", Title: "Issue 4", Read: false},
 	}
-	items := buildItems(path, comics, false, false, false)
+	items := buildItems(path, comics, localscan.Result{}, false, false, false)
 
 	got := nextUnreadComicIndex(items)
 	if got < 0 || items[got].comic.Hash != "h3" {
@@ -457,7 +514,7 @@ func TestNextUnreadComicIndex_InProgressComicStillSelected(t *testing.T) {
 		{Hash: "h1", Title: "Issue 1", Read: true},
 		{Hash: "h2", Title: "Issue 2", Read: false, HasBeenOpened: true, CurrentPage: 3},
 	}
-	items := buildItems(path, comics, false, false, false)
+	items := buildItems(path, comics, localscan.Result{}, false, false, false)
 
 	got := nextUnreadComicIndex(items)
 	if got < 0 || items[got].comic.Hash != "h2" {
@@ -473,7 +530,7 @@ func TestNextUnreadComicIndex_NoneRead_SelectsFirst(t *testing.T) {
 		{Hash: "h1", Title: "Issue 1", Read: false},
 		{Hash: "h2", Title: "Issue 2", Read: false},
 	}
-	items := buildItems(path, comics, false, false, false)
+	items := buildItems(path, comics, localscan.Result{}, false, false, false)
 
 	got := nextUnreadComicIndex(items)
 	if got < 0 || items[got].comic.Hash != "h1" {
@@ -489,7 +546,7 @@ func TestNextUnreadComicIndex_EverythingRead_SelectsLast(t *testing.T) {
 		{Hash: "h1", Title: "Issue 1", Read: true},
 		{Hash: "h2", Title: "Issue 2", Read: true},
 	}
-	items := buildItems(path, comics, false, false, false)
+	items := buildItems(path, comics, localscan.Result{}, false, false, false)
 
 	got := nextUnreadComicIndex(items)
 	if got < 0 || items[got].comic.Hash != "h2" {
@@ -511,7 +568,7 @@ func TestNextUnreadComicIndex_UnreadGapBeforeLaterReadComics(t *testing.T) {
 		{Hash: "h4", Title: "Issue 4", Read: true},
 		{Hash: "h5", Title: "Issue 5", Read: true},
 	}
-	items := buildItems(path, comics, false, false, false)
+	items := buildItems(path, comics, localscan.Result{}, false, false, false)
 
 	got := nextUnreadComicIndex(items)
 	if got < 0 || items[got].comic.Hash != "h3" {
@@ -529,7 +586,7 @@ func TestNextUnreadComicIndex_FoldersIgnoredForPositionTracking(t *testing.T) {
 	comics := []yacreader.Comic{
 		{Hash: "h1", Title: "Issue 1", Read: false},
 	}
-	items := buildItems(path, comics, false, false, false)
+	items := buildItems(path, comics, localscan.Result{}, false, false, false)
 	if items[0].folder == nil {
 		t.Fatalf("items[0] = %+v, want the folder first", items[0])
 	}
@@ -546,7 +603,7 @@ func TestNextUnreadComicIndex_NoComics_ReturnsNegativeOne(t *testing.T) {
 	path := []*Node{{Folder: yacreader.Folder{ID: 1, Name: "root"}, Children: []*Node{
 		{Folder: yacreader.Folder{ID: 2, Name: "Subfolder"}},
 	}}}
-	items := buildItems(path, nil, false, false, false)
+	items := buildItems(path, nil, localscan.Result{}, false, false, false)
 
 	if got := nextUnreadComicIndex(items); got != -1 {
 		t.Errorf("nextUnreadComicIndex() = %d, want -1 (no comics)", got)
@@ -562,7 +619,7 @@ func TestNextUnreadComicIndexAfter_AnchorInMiddle(t *testing.T) {
 		{Hash: "h2", Title: "Issue 2", Read: true},
 		{Hash: "h3", Title: "Issue 3", Read: false},
 	}
-	items := buildItems(path, comics, false, false, false)
+	items := buildItems(path, comics, localscan.Result{}, false, false, false)
 
 	got := nextUnreadComicIndexAfter(items, 1) // anchor = h2
 	if got < 0 || items[got].comic.Hash != "h3" {
@@ -578,7 +635,7 @@ func TestNextUnreadComicIndexAfter_AnchorIsLastComic_ReturnsAnchor(t *testing.T)
 		{Hash: "h1", Title: "Issue 1", Read: true},
 		{Hash: "h2", Title: "Issue 2", Read: true},
 	}
-	items := buildItems(path, comics, false, false, false)
+	items := buildItems(path, comics, localscan.Result{}, false, false, false)
 
 	got := nextUnreadComicIndexAfter(items, 1) // anchor = h2, the last comic
 	if got != 1 {
@@ -593,7 +650,7 @@ func TestResumeSelectionIndex_ComicPointer_SelectsNextAfterIt(t *testing.T) {
 		{Hash: "a2", Title: "A 2", Read: false},
 		{Hash: "a3", Title: "A 3", Read: false},
 	}
-	items := buildItems(path, comics, false, false, false)
+	items := buildItems(path, comics, localscan.Result{}, false, false, false)
 
 	got := resumeSelectionIndex(items, nil, true, false, "a1")
 	if got < 0 || items[got].comic.Hash != "a2" {
@@ -616,7 +673,7 @@ func TestResumeSelectionIndex_ComicPointer_StillUnread_SelectsItDirectly(t *test
 		{Hash: "a2", Title: "A 2", Read: false, HasBeenOpened: true, CurrentPage: 0},
 		{Hash: "a3", Title: "A 3", Read: false},
 	}
-	items := buildItems(path, comics, false, false, false)
+	items := buildItems(path, comics, localscan.Result{}, false, false, false)
 
 	got := resumeSelectionIndex(items, nil, true, false, "a2")
 	if got < 0 || items[got].comic.Hash != "a2" {
@@ -630,7 +687,7 @@ func TestResumeSelectionIndex_ComicPointer_HashGone_FallsBackToColdStart(t *test
 		{Hash: "a1", Title: "A 1", Read: false},
 		{Hash: "a2", Title: "A 2", Read: false},
 	}
-	items := buildItems(path, comics, false, false, false)
+	items := buildItems(path, comics, localscan.Result{}, false, false, false)
 
 	// "deleted-hash" no longer appears among A's comics.
 	got := resumeSelectionIndex(items, nil, true, false, "deleted-hash")
@@ -647,7 +704,7 @@ func TestResumeSelectionIndex_FolderPointer_StillUnread_SelectsFolder(t *testing
 		{Hash: "a1", Title: "A 1", Read: true},
 		{Hash: "a2", Title: "A 2", Read: false},
 	}
-	items := buildItems(path, comics, false, false, false)
+	items := buildItems(path, comics, localscan.Result{}, false, false, false)
 	fp := map[int64]folderProgress{2: {complete: 2, total: 5}} // B: 3 issues still unread
 
 	got := resumeSelectionIndex(items, fp, true, true, "/A/B")
@@ -664,7 +721,7 @@ func TestResumeSelectionIndex_FolderPointer_NowExhausted_FallsBackToOwnComic(t *
 		{Hash: "a1", Title: "A 1", Read: true},
 		{Hash: "a2", Title: "A 2", Read: false},
 	}
-	items := buildItems(path, comics, false, false, false)
+	items := buildItems(path, comics, localscan.Result{}, false, false, false)
 	fp := map[int64]folderProgress{2: {complete: 5, total: 5}} // B: fully read now
 
 	got := resumeSelectionIndex(items, fp, true, true, "/A/B")
@@ -679,7 +736,7 @@ func TestResumeSelectionIndex_FolderPointer_PathGone_FallsBackToOwnComic(t *test
 		{Hash: "a1", Title: "A 1", Read: true},
 		{Hash: "a2", Title: "A 2", Read: false},
 	}
-	items := buildItems(path, comics, false, false, false)
+	items := buildItems(path, comics, localscan.Result{}, false, false, false)
 
 	got := resumeSelectionIndex(items, nil, true, true, "/A/B") // B no longer exists
 	if got < 0 || items[got].comic == nil || items[got].comic.Hash != "a2" {
@@ -694,7 +751,7 @@ func TestResumeSelectionIndex_NoDirectComics_FallsBackToFirstUnreadSubfolder(t *
 		{Folder: yacreader.Folder{ID: 2, Path: "/A/B", Name: "B"}},
 		{Folder: yacreader.Folder{ID: 3, Path: "/A/C", Name: "C"}},
 	}}}
-	items := buildItems(path, nil, false, false, false)
+	items := buildItems(path, nil, localscan.Result{}, false, false, false)
 	fp := map[int64]folderProgress{
 		2: {complete: 5, total: 5}, // B: fully read
 		3: {complete: 1, total: 4}, // C: still has unread issues
@@ -709,7 +766,7 @@ func TestResumeSelectionIndex_NoDirectComics_FallsBackToFirstUnreadSubfolder(t *
 func TestResumeSelectionIndex_NothingRecordedAnywhere_MatchesColdStart(t *testing.T) {
 	path := []*Node{{Folder: yacreader.Folder{ID: 1, Path: "/A", Name: "A"}}}
 	comics := []yacreader.Comic{{Hash: "a1", Title: "A 1", Read: false}}
-	items := buildItems(path, comics, false, false, false)
+	items := buildItems(path, comics, localscan.Result{}, false, false, false)
 
 	got := resumeSelectionIndex(items, nil, false, false, "")
 	if got < 0 || items[got].comic.Hash != "a1" {
@@ -724,12 +781,12 @@ func TestBuildItems_HideDuplicateSeriesNames_StripsPrefixInDisplayLabelOnly(t *t
 		{Hash: "h2", Title: "Spider-Man 002 (digital)"},
 	}
 
-	off := buildItems(path, comics, false, false, false)
+	off := buildItems(path, comics, localscan.Result{}, false, false, false)
 	if off[0].displayLabel != "Spider-Man 001 (digital)" || off[1].displayLabel != "Spider-Man 002 (digital)" {
 		t.Fatalf("displayLabel with the flag off = %+v, want full titles unchanged", off)
 	}
 
-	on := buildItems(path, comics, false, true, false)
+	on := buildItems(path, comics, localscan.Result{}, false, true, false)
 	if on[0].displayLabel != "001 (digital)" || on[1].displayLabel != "002 (digital)" {
 		t.Fatalf("displayLabel with the flag on = %+v, want stripped prefixes", on)
 	}
@@ -807,22 +864,22 @@ func TestBuildItems_HideFileExtensions_ComposesAfterHideDuplicateSeriesNames(t *
 		{Hash: "h2", FileName: "Saga 02.cbr"},
 	}
 
-	neither := buildItems(path, comics, false, false, false)
+	neither := buildItems(path, comics, localscan.Result{}, false, false, false)
 	if neither[0].displayLabel != "Saga 01.cbr" {
 		t.Errorf("neither flag set: displayLabel = %q, want %q", neither[0].displayLabel, "Saga 01.cbr")
 	}
 
-	extensionOnly := buildItems(path, comics, false, false, true)
+	extensionOnly := buildItems(path, comics, localscan.Result{}, false, false, true)
 	if extensionOnly[0].displayLabel != "Saga 01" {
 		t.Errorf("hideFileExtensions only: displayLabel = %q, want %q", extensionOnly[0].displayLabel, "Saga 01")
 	}
 
-	seriesNameOnly := buildItems(path, comics, false, true, false)
+	seriesNameOnly := buildItems(path, comics, localscan.Result{}, false, true, false)
 	if seriesNameOnly[0].displayLabel != "01.cbr" {
 		t.Errorf("hideDuplicateSeriesNames only: displayLabel = %q, want %q", seriesNameOnly[0].displayLabel, "01.cbr")
 	}
 
-	both := buildItems(path, comics, false, true, true)
+	both := buildItems(path, comics, localscan.Result{}, false, true, true)
 	if both[0].displayLabel != "01" {
 		t.Errorf("both flags set: displayLabel = %q, want %q", both[0].displayLabel, "01")
 	}

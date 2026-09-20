@@ -16,6 +16,7 @@ import (
 	"fyne.io/fyne/v2/widget"
 
 	"longbox-reader/engine/archive"
+	"longbox-reader/engine/localscan"
 	"longbox-reader/engine/yacreader"
 	"longbox-reader/internal/engineworker"
 	"longbox-reader/internal/seriesname"
@@ -89,10 +90,18 @@ type Engine interface {
 	FolderResumeChild(folderPath string) (isFolder bool, key string, ok bool, err error)
 }
 
+// UnindexedComic identifies a comic archive found on disk that library.ydb
+// hasn't indexed yet -- no hash, no cover, no read/progress state.
+type UnindexedComic struct {
+	Name       string // file name, e.g. "Saga 05.cbz"
+	FolderPath string // library-relative path of the folder it's directly inside
+}
+
 type gridItem struct {
-	folder       *Node
-	comic        *yacreader.Comic
-	displayLabel string // comics only; folders use folder.Name directly
+	folder         *Node
+	comic          *yacreader.Comic
+	unindexedComic *UnindexedComic
+	displayLabel   string // comics only (both kinds); folders use folder.Name directly
 }
 
 // selectedItemKey identifies a gridItem across a rebuild of cachedItems
@@ -107,10 +116,17 @@ type selectedItemKey struct {
 }
 
 func keyOf(item gridItem) selectedItemKey {
-	if item.folder != nil {
+	switch {
+	case item.folder != nil:
 		return selectedItemKey{isFolder: true, folderPath: item.folder.Path}
+	case item.unindexedComic != nil:
+		// Reuses the hash field for a synthetic identity string -- a real
+		// comic hash and "<folder path>/<file name>" can never collide in
+		// practice (hex digest vs. a string starting with "/").
+		return selectedItemKey{hash: item.unindexedComic.FolderPath + "/" + item.unindexedComic.Name}
+	default:
+		return selectedItemKey{hash: item.comic.Hash}
 	}
-	return selectedItemKey{hash: item.comic.Hash}
 }
 
 const gridPadding = 15
@@ -119,38 +135,69 @@ const gridPadding = 15
 // and toolbar row
 const breadcrumbPadding = 10
 
+// comicEntry unifies a real yacreader.Comic and a synthetic
+// UnindexedComic for buildItems' single sort pass -- exactly one of
+// real/unindexed is set.
+type comicEntry struct {
+	real      *yacreader.Comic
+	unindexed *UnindexedComic
+}
+
+func (e comicEntry) sortKey() string {
+	if e.real != nil {
+		return comicSortKey(*e.real)
+	}
+	return e.unindexed.Name
+}
+
+// read reports the entry's read status for unreadFirst ordering -- an
+// unindexed comic has no comic_info row, so it's always treated as unread.
+func (e comicEntry) read() bool {
+	return e.real != nil && e.real.Read
+}
+
 // buildItems returns the current folder's (path's last entry) child
 // folders followed by its comics, both natural-sorted (archive.NaturalLess,
-// same comparator archive uses for in-book page order -- embedded digit
-// runs compare numerically, so "Issue 2" sorts before "Issue 10") by name/
-// title (falling back to file name if title is empty), or, if unreadFirst
-// is set, unread comics first and natural-sorted within each group.
-// hideDuplicateSeriesNames and hideFileExtensions only
-// affect each comic item's displayLabel -- they never change sort order.
-// hideFileExtensions is applied after hideDuplicateSeriesNames, so the
-// two compose independently regardless of which are set (e.g. a
-// Title-less "Saga 01.cbr" becomes "01.cbr", "Saga 01", or "01"
-// depending on which of the two are on).
-func buildItems(path []*Node, comics []yacreader.Comic, unreadFirst bool, hideDuplicateSeriesNames bool, hideFileExtensions bool) []gridItem {
+// same comparator archive uses for in-book page order) by name/title
+// (falling back to file name if title is empty), or, if unreadFirst is
+// set, unread comics first and natural-sorted within each group.
+// hideDuplicateSeriesNames and hideFileExtensions only affect each
+// comic item's displayLabel -- they never change sort order.
+// hideFileExtensions is applied after hideDuplicateSeriesNames.
+//
+// scan's synthetic dirs/files (see engine/localscan.Scan) are merged in
+// natural-sorted alongside the real ones, not segregated into a separate
+// section -- see docs/superpowers/specs/2026-09-20-unindexed-comics-design.md.
+func buildItems(path []*Node, comics []yacreader.Comic, scan localscan.Result, unreadFirst bool, hideDuplicateSeriesNames bool, hideFileExtensions bool) []gridItem {
 	if len(path) == 0 {
 		return nil
 	}
 	current := path[len(path)-1]
 
 	children := append([]*Node(nil), current.Children...)
+	for _, name := range scan.Dirs {
+		children = append(children, &Node{Unindexed: true, Folder: yacreader.Folder{Name: name, Path: childFolderPath(current.Path, name)}})
+	}
 	sort.Slice(children, func(i, j int) bool { return archive.NaturalLess(children[i].Name, children[j].Name) })
 
-	sorted := append([]yacreader.Comic(nil), comics...)
-	sort.Slice(sorted, func(i, j int) bool {
-		if unreadFirst && sorted[i].Read != sorted[j].Read {
-			return !sorted[i].Read
+	sortedComics := append([]yacreader.Comic(nil), comics...)
+	entries := make([]comicEntry, 0, len(sortedComics)+len(scan.Files))
+	for i := range sortedComics {
+		entries = append(entries, comicEntry{real: &sortedComics[i]})
+	}
+	for _, name := range scan.Files {
+		entries = append(entries, comicEntry{unindexed: &UnindexedComic{Name: name, FolderPath: current.Path}})
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if unreadFirst && entries[i].read() != entries[j].read() {
+			return !entries[i].read()
 		}
-		return archive.NaturalLess(comicSortKey(sorted[i]), comicSortKey(sorted[j]))
+		return archive.NaturalLess(entries[i].sortKey(), entries[j].sortKey())
 	})
 
-	names := make([]string, len(sorted))
-	for i, c := range sorted {
-		names[i] = comicSortKey(c)
+	names := make([]string, len(entries))
+	for i, e := range entries {
+		names[i] = e.sortKey()
 	}
 	labels := names
 	if hideDuplicateSeriesNames {
@@ -164,12 +211,18 @@ func buildItems(path []*Node, comics []yacreader.Comic, unreadFirst bool, hideDu
 		labels = stripped
 	}
 
-	items := make([]gridItem, 0, len(children)+len(sorted))
+	items := make([]gridItem, 0, len(children)+len(entries))
 	for _, c := range children {
 		items = append(items, gridItem{folder: c})
 	}
-	for i := range sorted {
-		items = append(items, gridItem{comic: &sorted[i], displayLabel: labels[i]})
+	for i, e := range entries {
+		item := gridItem{displayLabel: labels[i]}
+		if e.real != nil {
+			item.comic = e.real
+		} else {
+			item.unindexedComic = e.unindexed
+		}
+		items = append(items, item)
 	}
 	return items
 }
@@ -389,6 +442,7 @@ type View struct {
 	root                     *Node
 	path                     []*Node
 	comics                   []yacreader.Comic
+	scan                     localscan.Result // current folder's engine/localscan.Scan result -- see refreshComicsAndGrid
 	unreadFirst              bool
 	hideDuplicateSeriesNames bool
 	hideFileExtensions       bool
@@ -1165,7 +1219,7 @@ func (v *View) refreshComicsAndGrid(enteringFolder bool, then func()) {
 // selectNextUnreadComic selects resumeSelectionIndex's target, computed
 // in natural order, then located by identity in v.cachedItems' order.
 func (v *View) selectNextUnreadComic(resumeOK, resumeIsFolder bool, resumeKey string) {
-	natural := buildItems(v.path, v.comics, false, v.hideDuplicateSeriesNames, v.hideFileExtensions)
+	natural := buildItems(v.path, v.comics, v.scan, false, v.hideDuplicateSeriesNames, v.hideFileExtensions)
 	idx := resumeSelectionIndex(natural, v.folderProgress, resumeOK, resumeIsFolder, resumeKey)
 	if idx < 0 {
 		return
@@ -1258,7 +1312,7 @@ func (v *View) restoreRememberedChild(parentPath string) {
 
 func (v *View) refreshGrid() {
 	priorKey, hadSelection := v.selectedKey()
-	v.cachedItems = buildItems(v.path, v.comics, v.unreadFirst, v.hideDuplicateSeriesNames, v.hideFileExtensions)
+	v.cachedItems = buildItems(v.path, v.comics, v.scan, v.unreadFirst, v.hideDuplicateSeriesNames, v.hideFileExtensions)
 	v.clearSelection()
 	if hadSelection {
 		if idx, ok := v.findItemIndex(priorKey); ok {
