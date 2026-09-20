@@ -71,12 +71,19 @@ type Result struct {
 
 // Scan reads dirPath's immediate contents (no recursion) and reports every
 // subdirectory and comic archive file not present in knownDirs/knownFiles
-// (exact name match). A dirPath that can't be read (removed since the
-// caller last knew about it, permissions, a network share hiccup) reports
-// a zero Result and no error: a stale/inaccessible local read is treated
-// as "nothing extra found," not a fatal error for the whole folder view --
-// same "reads degrade gracefully" spirit as engine/yacreader.DB ignoring
-// maintenance/repair locks.
+// (exact name match), skipping dot-prefixed directory names entirely --
+// most importantly library.ydb's own ".yacreaderlibrary" metadata folder,
+// which sits as a direct sibling of the library root's real comic folders
+// (confirmed against internal/enginestate's own test fixture) and would
+// otherwise show up as a spurious "unindexed folder" every time the root
+// is scanned. A general dot-prefix rule, not a name specifically pinned to
+// ".yacreaderlibrary", so it also incidentally guards against other hidden-
+// directory noise a library root could contain. A dirPath that can't be
+// read (removed since the caller last knew about it, permissions, a
+// network share hiccup) reports a zero Result and no error: a stale/
+// inaccessible local read is treated as "nothing extra found," not a fatal
+// error for the whole folder view -- same "reads degrade gracefully"
+// spirit as engine/yacreader.DB ignoring maintenance/repair locks.
 func Scan(dirPath string, knownDirs, knownFiles map[string]bool) (Result, error) {
 	entries, err := os.ReadDir(dirPath)
 	if err != nil {
@@ -86,6 +93,9 @@ func Scan(dirPath string, knownDirs, knownFiles map[string]bool) (Result, error)
 	for _, e := range entries {
 		name := e.Name()
 		if e.IsDir() {
+			if strings.HasPrefix(name, ".") {
+				continue
+			}
 			if !knownDirs[name] {
 				res.Dirs = append(res.Dirs, name)
 			}
