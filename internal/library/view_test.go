@@ -19,14 +19,23 @@ import (
 )
 
 type fakeEngine struct {
-	folders            []yacreader.Folder
-	comics             map[int64][]yacreader.Comic
-	comicCounts        map[int64]yacreader.ComicCounts
-	setReadCalls       []setReadCall
-	clearProgressCalls []string // hashes, in call order
-	setFolderReadCalls []setFolderReadCall
-	coverPaths         map[string]string     // hash -> cover file path; missing/empty -> broken-image placeholder
-	folderResume       map[string]fakeResume // folder path -> recorded pointer
+	folders                []yacreader.Folder
+	comics                 map[int64][]yacreader.Comic
+	comicCounts            map[int64]yacreader.ComicCounts
+	setReadCalls           []setReadCall
+	clearProgressCalls     []string // hashes, in call order
+	setFolderReadCalls     []setFolderReadCall
+	coverPaths             map[string]string           // hash -> cover file path; missing/empty -> broken-image placeholder
+	folderResume           map[string]fakeResume       // folder path -> recorded pointer
+	scanResults            map[string]localscan.Result // folder path -> ScanFolder result
+	comicsInFolderCalls    []int64                     // folder IDs ComicsInFolder was called with
+	folderComicCountsCalls int                         // how many times FolderComicCounts was called
+	folderResumeChildCalls []string                    // folder paths FolderResumeChild was called with
+	openUnindexedCalls     []openUnindexedCall
+}
+
+type openUnindexedCall struct {
+	folderPath, fileName string
 }
 
 type fakeResume struct {
@@ -49,19 +58,29 @@ type setFolderReadCall struct {
 // of whatever a caller's own local patching (e.g. View.setRead's
 // v.comics[i] update) did to a previously-returned result.
 func (f *fakeEngine) ComicsInFolder(id int64) ([]yacreader.Comic, error) {
+	f.comicsInFolderCalls = append(f.comicsInFolderCalls, id)
 	return append([]yacreader.Comic(nil), f.comics[id]...), nil
 }
 func (f *fakeEngine) FolderTree() ([]yacreader.Folder, error) { return f.folders, nil }
 func (f *fakeEngine) FolderComicCounts() (map[int64]yacreader.ComicCounts, error) {
+	f.folderComicCountsCalls++
 	return f.comicCounts, nil
 }
 func (f *fakeEngine) CoverPath(hash string) string { return f.coverPaths[hash] }
 func (f *fakeEngine) FolderResumeChild(folderPath string) (isFolder bool, key string, ok bool, err error) {
+	f.folderResumeChildCalls = append(f.folderResumeChildCalls, folderPath)
 	r, ok := f.folderResume[folderPath]
 	if !ok {
 		return false, "", false, nil
 	}
 	return r.isFolder, r.key, true, nil
+}
+func (f *fakeEngine) ScanFolder(folderPath string, knownDirs, knownFiles map[string]bool) (localscan.Result, error) {
+	return f.scanResults[folderPath], nil
+}
+func (f *fakeEngine) OpenUnindexedComic(folderPath, fileName string) (image.Image, error) {
+	f.openUnindexedCalls = append(f.openUnindexedCalls, openUnindexedCall{folderPath, fileName})
+	return nil, nil
 }
 func (f *fakeEngine) SetRead(c yacreader.Comic, read bool) error {
 	f.setReadCalls = append(f.setReadCalls, setReadCall{hash: c.Hash, read: read})
@@ -4002,5 +4021,50 @@ func TestView_ResizeChangingColumnCount_RescrollsSelectedItemIntoView(t *testing
 	gotOffset := v.grid.GetScrollOffset()
 	if gotOffset == narrowOffset {
 		t.Errorf("GetScrollOffset() = %v unchanged after the resize reflowed the grid, want it re-scrolled toward the selected item's new (earlier) row", gotOffset)
+	}
+}
+
+// TestRefreshComicsAndGrid_UnindexedFolder_SkipsDBCallsAndUsesScan confirms
+// a synthetic (Unindexed) current folder skips ComicsInFolder/
+// FolderComicCounts/FolderResumeChild entirely -- folder ID 0 is
+// meaningless to library.ydb -- and relies purely on ScanFolder.
+func TestRefreshComicsAndGrid_UnindexedFolder_SkipsDBCallsAndUsesScan(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders:     []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comicCounts: map[int64]yacreader.ComicCounts{},
+		scanResults: map[string]localscan.Result{
+			"/NewSeries": {Files: []string{"New 01.cbz"}},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+
+	drainOne(t, pending) // 1/2: folder tree load, which kicks off the root folder's comics load
+	drainOne(t, pending) // 2/2: root folder's comics load -- ComicsInFolder(1)/FolderComicCounts()/FolderResumeChild("/") all happen here, not because of anything this test is checking
+
+	comicsCallsBefore := len(engine.comicsInFolderCalls)
+	countsCallsBefore := engine.folderComicCountsCalls
+	resumeCallsBefore := len(engine.folderResumeChildCalls)
+
+	unindexed := &Node{Unindexed: true, Folder: yacreader.Folder{Name: "NewSeries", Path: "/NewSeries"}}
+	v.path = append(v.path, unindexed)
+	v.refreshComicsAndGrid(true, func() {})
+	drainUntil(t, pending, func() bool { return len(v.cachedItems) == 1 })
+
+	if len(engine.comicsInFolderCalls) != comicsCallsBefore {
+		t.Errorf("ComicsInFolder called again (calls = %v) while browsing an Unindexed folder, want no new calls", engine.comicsInFolderCalls)
+	}
+	if engine.folderComicCountsCalls != countsCallsBefore {
+		t.Errorf("FolderComicCounts called again (%d calls) while browsing an Unindexed folder, want no new calls", engine.folderComicCountsCalls)
+	}
+	if len(engine.folderResumeChildCalls) != resumeCallsBefore {
+		t.Errorf("FolderResumeChild called again (calls = %v) while browsing an Unindexed folder, want no new calls", engine.folderResumeChildCalls)
+	}
+	if v.cachedItems[0].unindexedComic == nil || v.cachedItems[0].unindexedComic.Name != "New 01.cbz" {
+		t.Errorf("cachedItems = %+v, want one unindexedComic New 01.cbz", v.cachedItems)
 	}
 }

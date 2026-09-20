@@ -88,6 +88,9 @@ type Engine interface {
 	SetFolderRead(folderID int64, read bool) error
 	// FolderResumeChild: see resumeSelectionIndex.
 	FolderResumeChild(folderPath string) (isFolder bool, key string, ok bool, err error)
+	// ScanFolder/OpenUnindexedComic: see docs/superpowers/specs/2026-09-20-unindexed-comics-design.md.
+	ScanFolder(folderPath string, knownDirs, knownFiles map[string]bool) (localscan.Result, error)
+	OpenUnindexedComic(folderPath, fileName string) (image.Image, error)
 }
 
 // UnindexedComic identifies a comic archive found on disk that library.ydb
@@ -1161,6 +1164,7 @@ type comicsAndCounts struct {
 	resumeOK       bool
 	resumeIsFolder bool
 	resumeKey      string
+	scan           localscan.Result
 }
 
 // enteringFolder distinguishes refreshComicsAndGrid calls that should
@@ -1171,6 +1175,14 @@ type comicsAndCounts struct {
 func (v *View) refreshComicsAndGrid(enteringFolder bool, then func()) {
 	current := v.path[len(v.path)-1]
 	v.worker.Submit(func() (any, error) {
+		if current.Unindexed {
+			scan, err := v.state.ScanFolder(current.Path, nil, nil)
+			if err != nil {
+				return nil, err
+			}
+			return comicsAndCounts{scan: scan}, nil
+		}
+
 		comics, err := v.state.ComicsInFolder(current.ID)
 		if err != nil {
 			return nil, err
@@ -1185,7 +1197,21 @@ func (v *View) refreshComicsAndGrid(enteringFolder bool, then func()) {
 		if err != nil {
 			return nil, err
 		}
-		return comicsAndCounts{comics, counts, resumeOK, resumeIsFolder, resumeKey}, nil
+
+		knownDirs := make(map[string]bool, len(current.Children))
+		for _, c := range current.Children {
+			knownDirs[c.Name] = true
+		}
+		knownFiles := make(map[string]bool, len(comics))
+		for _, c := range comics {
+			knownFiles[c.FileName] = true
+		}
+		scan, err := v.state.ScanFolder(current.Path, knownDirs, knownFiles)
+		if err != nil {
+			return nil, err
+		}
+
+		return comicsAndCounts{comics, counts, resumeOK, resumeIsFolder, resumeKey, scan}, nil
 	}, func(result any, err error) {
 		v.dispatch(func() {
 			if err != nil {
@@ -1194,7 +1220,8 @@ func (v *View) refreshComicsAndGrid(enteringFolder bool, then func()) {
 			}
 			r := result.(comicsAndCounts)
 			v.comics = r.comics
-			if v.root != nil {
+			v.scan = r.scan
+			if !current.Unindexed && v.root != nil {
 				v.folderProgress = computeFolderProgress(v.root, r.counts)
 			}
 			v.refreshGrid()
