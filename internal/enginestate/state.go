@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 
 	"longbox-reader/engine/comic"
+	"longbox-reader/engine/localscan"
 	"longbox-reader/engine/progress"
 	"longbox-reader/engine/yacreader"
 )
@@ -28,6 +29,11 @@ type State struct {
 	// needs them to bump the folder_resume chain.
 	sessionFolderID int64
 	sessionHash     string
+	// sessionUntracked is true when the currently open session came from
+	// OpenUnindexedComic (see comic.OpenUntracked) -- CloseComic checks
+	// this to skip bumpFolderResume, since an untracked session has no
+	// hash to key a resume pointer on.
+	sessionUntracked bool
 }
 
 // Open opens library.ydb (both a read connection and a write connection)
@@ -91,6 +97,40 @@ func (s *State) ComicsInFolder(folderID int64) ([]yacreader.Comic, error) {
 // counts, keyed by folder ID.
 func (s *State) FolderComicCounts() (map[int64]yacreader.ComicCounts, error) {
 	return s.db.FolderComicCounts()
+}
+
+// ScanFolder reports subdirectories/comic files on disk directly inside
+// folderPath that aren't in knownDirs/knownFiles -- see
+// engine/localscan.Scan. folderPath is library-relative (e.g. "/Saga"),
+// resolved the same way OpenComic resolves a comic's path.
+func (s *State) ScanFolder(folderPath string, knownDirs, knownFiles map[string]bool) (localscan.Result, error) {
+	libraryRoot := filepath.Dir(s.libraryDir)
+	return localscan.Scan(filepath.Join(libraryRoot, folderPath), knownDirs, knownFiles)
+}
+
+// OpenUnindexedComic opens the comic file fileName directly inside
+// folderPath for reading, with no progress tracking (see
+// comic.OpenUntracked) -- for a comic engine/localscan found that
+// library.ydb hasn't indexed yet.
+func (s *State) OpenUnindexedComic(folderPath, fileName string) (image.Image, error) {
+	if s.session != nil {
+		return nil, fmt.Errorf("a comic is already open (close it first)")
+	}
+	libraryRoot := filepath.Dir(s.libraryDir)
+	path := filepath.Join(libraryRoot, folderPath, fileName)
+	sess, err := comic.OpenUntracked(path)
+	if err != nil {
+		return nil, err
+	}
+	img, err := sess.CurrentPageImage()
+	if err != nil && !errors.Is(err, comic.ErrPageLoadFailed) {
+		sess.Close()
+		return nil, err
+	}
+	s.session = sess
+	s.sessionUntracked = true
+	s.sessionFolderID, s.sessionHash = 0, "" // stale values from a prior OpenComic must never be read (see CloseComic's untracked guard)
+	return img, err
 }
 
 // CoverPath returns hash's expected cover thumbnail path. Callers must
@@ -237,9 +277,12 @@ func (s *State) CloseComic() error {
 		return nil
 	}
 	err := s.session.Close()
+	untracked := s.sessionUntracked
 	folderID, hash := s.sessionFolderID, s.sessionHash
-	s.session = nil
-	_ = s.bumpFolderResume(folderID, hash)
+	s.session, s.sessionUntracked = nil, false
+	if !untracked {
+		_ = s.bumpFolderResume(folderID, hash)
+	}
 	return err
 }
 

@@ -920,3 +920,116 @@ func TestFolderResumeChild_WrapsProgressStore(t *testing.T) {
 		t.Errorf("FolderResumeChild(/Saga) = (%v, %v, %v, %v), want (true, /Saga/Deluxe, true, nil)", isFolder, key, ok, err)
 	}
 }
+
+func TestScanFolder_ReportsUnindexedDirsAndFiles(t *testing.T) {
+	dir := newTestLibrary(t)
+	root := filepath.Dir(dir)
+	// newTestLibrary already has a "Saga" folder (indexed) containing
+	// "Saga 01.cbz" (indexed). Add an extra file there, plus a whole new
+	// sibling folder with its own comic, neither known to library.ydb.
+	if err := os.WriteFile(filepath.Join(root, "Saga", "Saga 02.cbz"), []byte("x"), 0o644); err != nil {
+		t.Fatalf("write Saga 02.cbz: %v", err)
+	}
+	newSeriesDir := filepath.Join(root, "NewSeries")
+	if err := os.MkdirAll(newSeriesDir, 0o755); err != nil {
+		t.Fatalf("mkdir NewSeries: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(newSeriesDir, "New 01.cbz"), []byte("x"), 0o644); err != nil {
+		t.Fatalf("write New 01.cbz: %v", err)
+	}
+
+	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	res, err := s.ScanFolder("/Saga", map[string]bool{}, map[string]bool{"Saga 01.cbz": true})
+	if err != nil {
+		t.Fatalf("ScanFolder(/Saga) error = %v", err)
+	}
+	if len(res.Files) != 1 || res.Files[0] != "Saga 02.cbz" {
+		t.Errorf("ScanFolder(/Saga).Files = %v, want [Saga 02.cbz]", res.Files)
+	}
+
+	res, err = s.ScanFolder("/", map[string]bool{"Saga": true}, map[string]bool{})
+	if err != nil {
+		t.Fatalf("ScanFolder(/) error = %v", err)
+	}
+	if len(res.Dirs) != 1 || res.Dirs[0] != "NewSeries" {
+		t.Errorf("ScanFolder(/).Dirs = %v, want [NewSeries]", res.Dirs)
+	}
+}
+
+func TestOpenUnindexedComic_OpensAndNavigates(t *testing.T) {
+	dir := newTestLibrary(t)
+	root := filepath.Dir(dir)
+	newSeriesDir := filepath.Join(root, "NewSeries")
+	if err := os.MkdirAll(newSeriesDir, 0o755); err != nil {
+		t.Fatalf("mkdir NewSeries: %v", err)
+	}
+	data, err := os.ReadFile("../../engine/archive/testdata/sample.cbz")
+	if err != nil {
+		t.Fatalf("read sample.cbz fixture: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(newSeriesDir, "New 01.cbz"), data, 0o644); err != nil {
+		t.Fatalf("write New 01.cbz: %v", err)
+	}
+
+	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	img, err := s.OpenUnindexedComic("/NewSeries", "New 01.cbz")
+	if err != nil {
+		t.Fatalf("OpenUnindexedComic() error = %v", err)
+	}
+	if img == nil {
+		t.Fatal("OpenUnindexedComic() returned a nil image")
+	}
+	if s.PageCount() != 5 {
+		t.Fatalf("PageCount() = %d, want 5", s.PageCount())
+	}
+	if _, err := s.OpenUnindexedComic("/NewSeries", "New 01.cbz"); err == nil {
+		t.Error("second OpenUnindexedComic() while one is open error = nil, want non-nil")
+	}
+}
+
+func TestOpenUnindexedComic_CloseComic_DoesNotBumpFolderResume(t *testing.T) {
+	dir := newTestLibrary(t)
+	root := filepath.Dir(dir)
+	newSeriesDir := filepath.Join(root, "NewSeries")
+	if err := os.MkdirAll(newSeriesDir, 0o755); err != nil {
+		t.Fatalf("mkdir NewSeries: %v", err)
+	}
+	data, err := os.ReadFile("../../engine/archive/testdata/sample.cbz")
+	if err != nil {
+		t.Fatalf("read sample.cbz fixture: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(newSeriesDir, "New 01.cbz"), data, 0o644); err != nil {
+		t.Fatalf("write New 01.cbz: %v", err)
+	}
+
+	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	if _, err := s.OpenUnindexedComic("/NewSeries", "New 01.cbz"); err != nil {
+		t.Fatalf("OpenUnindexedComic() error = %v", err)
+	}
+	if err := s.CloseComic(); err != nil {
+		t.Fatalf("CloseComic() error = %v", err)
+	}
+
+	_, _, ok, err := s.progress.GetFolderResume(dir, "/NewSeries")
+	if err != nil {
+		t.Fatalf("GetFolderResume() error = %v", err)
+	}
+	if ok {
+		t.Error("GetFolderResume(/NewSeries) ok = true, want false (untracked session must not write a resume pointer)")
+	}
+}
