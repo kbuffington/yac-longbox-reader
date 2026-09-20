@@ -203,6 +203,25 @@ func TestScan_UnreadableDir_ReturnsZeroResultNoError(t *testing.T) {
 	}
 }
 
+// TestScan_SkipsDotPrefixedDirectories guards against the real bug a plan
+// review caught: a library root's ".yacreaderlibrary" metadata folder is a
+// direct sibling of the real comic folders on disk, so without this
+// exclusion every root-level Scan would report it as a spurious unindexed
+// folder.
+func TestScan_SkipsDotPrefixedDirectories(t *testing.T) {
+	dir := t.TempDir()
+	mustMkdir(t, filepath.Join(dir, ".yacreaderlibrary"))
+	mustMkdir(t, filepath.Join(dir, "Saga"))
+
+	res, err := Scan(dir, map[string]bool{"Saga": true}, nil)
+	if err != nil {
+		t.Fatalf("Scan() error = %v", err)
+	}
+	if len(res.Dirs) != 0 {
+		t.Errorf("Dirs = %v, want empty (.yacreaderlibrary must be skipped, Saga is already known)", res.Dirs)
+	}
+}
+
 func mustMkdir(t *testing.T, path string) {
 	t.Helper()
 	if err := os.MkdirAll(path, 0o755); err != nil {
@@ -245,6 +264,7 @@ package localscan
 
 import (
 	"os"
+	"strings"
 
 	"longbox-reader/engine/archive"
 )
@@ -258,12 +278,18 @@ type Result struct {
 
 // Scan reads dirPath's immediate contents (no recursion) and reports every
 // subdirectory and comic archive file not present in knownDirs/knownFiles
-// (exact, case-sensitive name match). A dirPath that can't be read
-// (removed since the caller last knew about it, permissions, a network
-// share hiccup) reports a zero Result and no error: a stale/inaccessible
-// local read is treated as "nothing extra found," not a fatal error for
-// the whole folder view -- same "reads degrade gracefully" spirit as
-// engine/yacreader.DB ignoring maintenance/repair locks.
+// (exact, case-sensitive name match), skipping dot-prefixed directory
+// names entirely -- most importantly library.ydb's own ".yacreaderlibrary"
+// metadata folder, which sits as a direct sibling of the library root's
+// real comic folders and would otherwise show up as a spurious "unindexed
+// folder" every time the root is scanned. A general dot-prefix rule, not a
+// name specifically pinned to ".yacreaderlibrary", so it also incidentally
+// guards against other hidden-directory noise. A dirPath that can't be
+// read (removed since the caller last knew about it, permissions, a
+// network share hiccup) reports a zero Result and no error: a stale/
+// inaccessible local read is treated as "nothing extra found," not a fatal
+// error for the whole folder view -- same "reads degrade gracefully"
+// spirit as engine/yacreader.DB ignoring maintenance/repair locks.
 func Scan(dirPath string, knownDirs, knownFiles map[string]bool) (Result, error) {
 	entries, err := os.ReadDir(dirPath)
 	if err != nil {
@@ -273,6 +299,9 @@ func Scan(dirPath string, knownDirs, knownFiles map[string]bool) (Result, error)
 	for _, e := range entries {
 		name := e.Name()
 		if e.IsDir() {
+			if strings.HasPrefix(name, ".") {
+				continue
+			}
 			if !knownDirs[name] {
 				res.Dirs = append(res.Dirs, name)
 			}
