@@ -160,10 +160,12 @@ func (s *Session) SetCurrentPage(i int) (image.Image, error) {
 	// ... existing body unchanged from here
 ```
 
-`MarkRead`/`MarkUnread` each get the same one-line guard at the top (`if s.progress == nil { return nil }`)
-— reachable today only via the Reader's internal "reached the true last page" fallback (`internal/reader`'s
-`turnToSpread`), not any user-facing menu action, so this makes that fallback a harmless no-op for an
-untracked session rather than needing to be suppressed by the caller.
+`MarkRead`/`MarkUnread` each get the same one-line guard at the top (`if s.progress == nil { return nil }`).
+Neither has a live production call site today (auto-mark-read on reaching the last page goes through
+`SetCurrentPage`'s own internal branch, not a separate `MarkRead()` call — see `internal/reader`'s
+`syncCurrentPageForSpread`) — the interface method exists for `internal/reader`'s `fakeEngine` test double and
+as a general Engine capability, and the guard is cheap insurance against a nil-pointer panic if anything ever
+does call it on an untracked session, not a fix for a currently-reachable bug.
 
 ## internal/enginestate: ScanFolder, OpenUnindexedComic
 
@@ -313,8 +315,12 @@ the existing `ComicsInFolder`/`FolderComicCounts`/`FolderResumeChild` calls. It 
   knownFiles)` where `knownDirs` is `current.Children`'s names and `knownFiles` is the fetched comics'
   `FileName`s — the scan reports only what's genuinely extra.
 - **Synthetic (`Unindexed`) folder:** skip `ComicsInFolder`/`FolderComicCounts`/`FolderResumeChild` entirely
-  (folder ID is 0, meaningless to the DB) — there are no real comics here (`v.comics = nil`) and no folder-
-  progress entry. Call `ScanFolder(current.Path, nil, nil)`: with empty known-sets, everything found is
+  (folder ID is 0, meaningless to the DB) — there are no real comics here (`v.comics = nil`). `v.folderProgress`
+  itself is left as whatever it already was (`FolderComicCounts` is a whole-library query, not scoped to the
+  current folder, so it's simply not re-fetched on this branch) — irrelevant either way, since a synthetic
+  folder's tile looks itself up in that map by its own `ID` (always `0`), gets the zero-value `folderProgress{}`,
+  and `folderProgress{}.visible()` is already `false` (no comics counted), so it renders no progress bar with
+  no extra guard needed. Call `ScanFolder(current.Path, nil, nil)`: with empty known-sets, everything found is
   reported, since nothing below an unindexed branch is in `library.ydb` either. This is what makes recursion
   into a brand-new subtree "just work" with no special-casing beyond this one branch.
 
@@ -324,8 +330,11 @@ its existing `comics []yacreader.Comic`, from which it derives the synthetic `*N
 entries using the current folder's own `Path` (already available as `path[len(path)-1].Path`).
 
 **`View.updateItem`** gets a third branch for `item.unindexedComic != nil` (name as the label, a fixed
-status string, no cover/progress bar) and the existing folder branch checks `folder.Unindexed` to render the
-same simplified treatment (no `FirstChildHash` cover, no progress bar, no per-folder mark-read menu). Both
+status string, no cover/progress bar). The existing folder branch needs only one new check,
+`folder.Unindexed`, to suppress `showFolderMenu`'s per-folder mark-read menu — the no-cover and no-progress-
+bar look already falls out for free from a synthetic folder's zero-value fields (empty `FirstChildHash`,
+and `folderProgress{}.visible() == false` for the always-absent `ID == 0` map entry), with no additional
+guard needed for those two. Both
 get a visually distinguishing treatment: a **solid**, distinctly-colored variant of `tile.go`'s existing
 `coverBorder` rectangle — widened `StrokeWidth` plus a dedicated `unindexedBorderColor`, both fields
 `canvas.Rectangle` already exposes. (A dashed outline was considered — it would read more clearly as
