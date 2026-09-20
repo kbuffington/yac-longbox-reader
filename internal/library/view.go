@@ -96,19 +96,19 @@ type gridItem struct {
 }
 
 // selectedItemKey identifies a gridItem across a rebuild of cachedItems
-// -- a folder's ID, or a comic's Hash -- so selection can be restored by
+// -- a folder's Path, or a comic's Hash -- so selection can be restored by
 // identity rather than raw index (which unreadFirst can invalidate: see
 // refreshGrid and refreshComicsAndGrid below). Comparable via ==, since
 // every field is a plain scalar.
 type selectedItemKey struct {
-	isFolder bool
-	folderID int64
-	hash     string
+	isFolder   bool
+	folderPath string
+	hash       string
 }
 
 func keyOf(item gridItem) selectedItemKey {
 	if item.folder != nil {
-		return selectedItemKey{isFolder: true, folderID: item.folder.ID}
+		return selectedItemKey{isFolder: true, folderPath: item.folder.Path}
 	}
 	return selectedItemKey{hash: item.comic.Hash}
 }
@@ -405,13 +405,13 @@ type View struct {
 
 	// selected is the keyboard/mouse selection cursor: an index into
 	// cachedItems, or -1 if nothing is selected. folderChildMemory maps a
-	// parent folder's ID to the ID of the child folder last descended
+	// parent folder's Path to the Path of the child folder last descended
 	// into from it, so ascending (Backspace or a breadcrumb click) can
 	// restore that folder's highlight -- see selectIndex/clearSelection/
 	// activateItem below and refreshGrid/refreshComicsAndGrid further
 	// down. Both are session-only state, never persisted.
 	selected          int
-	folderChildMemory map[int64]int64
+	folderChildMemory map[string]string
 
 	// lastColumnCount is the grid's column count as of the last window
 	// resize -- see onWindowResized.
@@ -574,7 +574,7 @@ func New(win fyne.Window, worker *engineworker.Worker, state Engine, opts Option
 // instead). dispatch stays its own parameter rather than an Options
 // field -- it's a test seam, not user-facing configuration.
 func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Options, dispatch func(func())) *View {
-	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, covers: newCoverLoader(coverCacheCapacity, coverWorkers), onOpenComic: opts.OnOpenComic, initialFolderPath: opts.InitialFolderPath, onFolderChanged: opts.OnFolderChanged, hideDuplicateSeriesNames: opts.HideDuplicateSeriesNames, hideFileExtensions: opts.HideFileExtensions, selectNextUnread: opts.SelectNextUnreadInFolder, blackBackground: opts.BlackBackground, libraryName: opts.LibraryName, libraries: opts.Libraries, activeLibraryDir: opts.ActiveLibraryDir, onSwitchLibrary: opts.OnSwitchLibrary, bookmarks: opts.Bookmarks, onToggleBookmark: opts.OnToggleBookmark, onOpenBookmark: opts.OnOpenBookmark, onToggleFullScreen: opts.OnToggleFullScreen, selected: -1, folderChildMemory: make(map[int64]int64)}
+	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, covers: newCoverLoader(coverCacheCapacity, coverWorkers), onOpenComic: opts.OnOpenComic, initialFolderPath: opts.InitialFolderPath, onFolderChanged: opts.OnFolderChanged, hideDuplicateSeriesNames: opts.HideDuplicateSeriesNames, hideFileExtensions: opts.HideFileExtensions, selectNextUnread: opts.SelectNextUnreadInFolder, blackBackground: opts.BlackBackground, libraryName: opts.LibraryName, libraries: opts.Libraries, activeLibraryDir: opts.ActiveLibraryDir, onSwitchLibrary: opts.OnSwitchLibrary, bookmarks: opts.Bookmarks, onToggleBookmark: opts.OnToggleBookmark, onOpenBookmark: opts.OnOpenBookmark, onToggleFullScreen: opts.OnToggleFullScreen, selected: -1, folderChildMemory: make(map[string]string)}
 
 	unreadCheck := widget.NewCheck("Unread first", func(checked bool) {
 		v.unreadFirst = checked
@@ -1083,7 +1083,7 @@ func (v *View) notifyFolderChanged() {
 
 func (v *View) openFolder(n *Node) {
 	current := v.path[len(v.path)-1]
-	v.folderChildMemory[current.ID] = n.ID
+	v.folderChildMemory[current.Path] = n.Path
 	v.path = append(v.path, n)
 	v.notifyFolderChanged()
 	v.refreshComicsAndGrid(true, func() {})
@@ -1153,7 +1153,7 @@ func (v *View) refreshComicsAndGrid(enteringFolder bool, then func()) {
 				v.selectNextUnreadComic(r.resumeOK, r.resumeIsFolder, r.resumeKey)
 			}
 			if v.selected < 0 {
-				v.restoreRememberedChild(current.ID)
+				v.restoreRememberedChild(current.Path)
 			}
 			v.refreshBreadcrumb()
 			v.refreshBookmarkButton()
@@ -1241,17 +1241,17 @@ func (v *View) refreshBookmarkButton() {
 }
 
 // restoreRememberedChild selects the child folder last descended into
-// from parentID, if any -- consulted only when refreshGrid's own
+// from parentPath, if any -- consulted only when refreshGrid's own
 // same-folder identity preserve found nothing (v.selected < 0), which in
 // practice means the current folder just changed. A no-op if nothing was
-// ever remembered for parentID, or if the remembered child no longer
+// ever remembered for parentPath, or if the remembered child no longer
 // appears in the newly built cachedItems.
-func (v *View) restoreRememberedChild(parentID int64) {
-	childID, ok := v.folderChildMemory[parentID]
+func (v *View) restoreRememberedChild(parentPath string) {
+	childPath, ok := v.folderChildMemory[parentPath]
 	if !ok {
 		return
 	}
-	if idx, ok := v.findItemIndex(selectedItemKey{isFolder: true, folderID: childID}); ok {
+	if idx, ok := v.findItemIndex(selectedItemKey{isFolder: true, folderPath: childPath}); ok {
 		v.selectIndex(idx)
 	}
 }

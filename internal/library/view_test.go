@@ -2454,6 +2454,37 @@ func TestView_Backspace_RestoresLastDescendedFolder(t *testing.T) {
 	}
 }
 
+// TestRestoreRememberedChild_DistinguishesSiblingsWithSameFolderID would
+// have collided under the old ID-based selectedItemKey/folderChildMemory
+// (both unindexed folders below share Folder.ID == 0) -- Path-based
+// identity must tell them apart.
+func TestRestoreRememberedChild_DistinguishesSiblingsWithSameFolderID(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending) // 1/2: folder tree load, which kicks off the root folder's comics load
+	drainOne(t, pending) // 2/2: root folder's comics load
+
+	// Two synthetic folders, same zero ID, distinct paths.
+	a := &Node{Unindexed: true, Folder: yacreader.Folder{Name: "A", Path: "/A"}}
+	b := &Node{Unindexed: true, Folder: yacreader.Folder{Name: "B", Path: "/B"}}
+	v.cachedItems = []gridItem{{folder: a}, {folder: b}}
+
+	v.folderChildMemory["/"] = "/B"
+	v.selected = -1
+	v.restoreRememberedChild("/")
+
+	if v.selected != 1 {
+		t.Fatalf("selected = %d, want 1 (folder B, not A -- both have ID 0)", v.selected)
+	}
+}
+
 // TestView_BlackBackgroundAtStartup_BreadcrumbButtonPicksUpDarkTheme is
 // the regression test for a reported bug: breadcrumb buttons are created
 // inside refreshBreadcrumb, called well after newView already
