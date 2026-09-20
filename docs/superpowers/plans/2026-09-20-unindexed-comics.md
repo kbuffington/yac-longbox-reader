@@ -20,7 +20,7 @@
 - Test: `engine/archive/archivetype_test.go`
 - Test: `engine/comic/session_test.go` (existing `TestOpenArchive_UnsupportedExtension`, unchanged, must still pass)
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```go
 // engine/archive/archivetype_test.go
@@ -50,12 +50,12 @@ func TestIsComicArchive(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `.\test.ps1 ./engine/archive/... -run TestIsComicArchive -v`
 Expected: FAIL (`undefined: IsComicArchive`)
 
-- [ ] **Step 3: Implement `IsComicArchive`**
+- [x] **Step 3: Implement `IsComicArchive`**
 
 ```go
 // engine/archive/archivetype.go
@@ -80,12 +80,12 @@ func IsComicArchive(name string) bool {
 }
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `.\test.ps1 ./engine/archive/... -run TestIsComicArchive -v`
 Expected: PASS
 
-- [ ] **Step 5: Refactor `engine/comic/session.go`'s `openArchive` to use it**
+- [x] **Step 5: Refactor `engine/comic/session.go`'s `openArchive` to use it**
 
 Replace `engine/comic/session.go:197-206`:
 
@@ -103,12 +103,12 @@ func openArchive(path string) (archive.Archive, error) {
 }
 ```
 
-- [ ] **Step 6: Run the full existing `engine/comic` test suite to confirm no regression**
+- [x] **Step 6: Run the full existing `engine/comic` test suite to confirm no regression**
 
 Run: `.\test.ps1 ./engine/comic/... -v`
 Expected: PASS, including `TestOpenArchive_UnsupportedExtension`
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add engine/archive/archivetype.go engine/archive/archivetype_test.go engine/comic/session.go
@@ -129,7 +129,7 @@ EOF
 - Create: `engine/localscan/scan.go`
 - Test: `engine/localscan/scan_test.go`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```go
 // engine/localscan/scan_test.go
@@ -246,12 +246,12 @@ func contains(ss []string, s string) bool {
 }
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `.\test.ps1 ./engine/localscan/... -v`
 Expected: FAIL (package/`Scan`/`Result` don't exist yet)
 
-- [ ] **Step 3: Implement `Scan`**
+- [x] **Step 3: Implement `Scan`**
 
 ```go
 // engine/localscan/scan.go
@@ -315,12 +315,12 @@ func Scan(dirPath string, knownDirs, knownFiles map[string]bool) (Result, error)
 }
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `.\test.ps1 ./engine/localscan/... -v`
 Expected: PASS
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add engine/localscan/scan.go engine/localscan/scan_test.go
@@ -341,7 +341,7 @@ EOF
 - Modify: `engine/comic/session.go` (add `OpenUntracked` after `Open`, ~line 104; guard `SetCurrentPage` ~line 303; guard `MarkRead`/`MarkUnread` ~lines 359/367)
 - Test: `engine/comic/session_test.go`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Append to `engine/comic/session_test.go`:
 
@@ -408,12 +408,12 @@ func TestOpenUntracked_Close_NoPanicWithNilWriter(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `.\test.ps1 ./engine/comic/... -run TestOpenUntracked -v`
 Expected: FAIL (`undefined: OpenUntracked`)
 
-- [ ] **Step 3: Implement `OpenUntracked` and the `SetCurrentPage`/`MarkRead`/`MarkUnread` guards**
+- [x] **Step 3: Implement `OpenUntracked` and the `SetCurrentPage`/`MarkRead`/`MarkUnread` guards**
 
 Add after `Open` (`engine/comic/session.go`, right after its closing brace ~line 104):
 
@@ -490,12 +490,12 @@ func (s *Session) MarkUnread() error {
 }
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `.\test.ps1 ./engine/comic/... -v`
 Expected: PASS (full package, confirming no regression in the existing `SetCurrentPage`/`MarkRead`/`MarkUnread` tests)
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add engine/comic/session.go engine/comic/session_test.go
@@ -516,7 +516,7 @@ EOF
 - Modify: `internal/enginestate/state.go` (struct field ~line 30, new methods, `CloseComic` ~line 235)
 - Test: `internal/enginestate/state_test.go`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Append to `internal/enginestate/state_test.go`:
 
@@ -635,12 +635,12 @@ func TestOpenUnindexedComic_CloseComic_DoesNotBumpFolderResume(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `.\test.ps1 ./internal/enginestate/... -run "TestScanFolder|TestOpenUnindexedComic" -v`
 Expected: FAIL (`ScanFolder`/`OpenUnindexedComic` undefined)
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 Add to `internal/enginestate/state.go`'s `State` struct (near `sessionHash string`, ~line 30):
 
@@ -710,12 +710,12 @@ func (s *State) CloseComic() error {
 }
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `.\test.ps1 ./internal/enginestate/... -v`
 Expected: PASS (full package, confirming `TestCloseComic_BumpsFolderResumeUpTheAncestorChain` and friends still pass unchanged)
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add internal/enginestate/state.go internal/enginestate/state_test.go
@@ -737,7 +737,7 @@ EOF
 - Modify: `internal/library/tree.go`
 - Test: `internal/library/tree_test.go`
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Append to `internal/library/tree_test.go`:
 
@@ -758,12 +758,12 @@ func TestChildFolderPath(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `.\test.ps1 ./internal/library/... -run TestChildFolderPath -v`
 Expected: FAIL (`undefined: childFolderPath`)
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 Modify `Node` (`internal/library/tree.go:15-18`):
 
@@ -797,12 +797,12 @@ func childFolderPath(parentPath, name string) string {
 }
 ```
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `.\test.ps1 ./internal/library/... -run TestChildFolderPath -v`
 Expected: PASS
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add internal/library/tree.go internal/library/tree_test.go
@@ -825,7 +825,7 @@ This is a pure refactor (no new behavior yet) that removes the ID-collision haza
 - Modify: `internal/library/view.go` (`selectedItemKey` ~line 103, `keyOf` ~line 109, `folderChildMemory` field ~line 414, `New`'s literal ~line 577, `openFolder` ~line 1086, `restoreRememberedChild` ~line 1249, its call site in `refreshComicsAndGrid` ~line 1156)
 - Test: `internal/library/view_test.go`
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Add to `internal/library/view_test.go` (near the other `restoreRememberedChild`-adjacent tests, e.g. around line 2864-2920):
 
@@ -864,12 +864,12 @@ func TestRestoreRememberedChild_DistinguishesSiblingsWithSameFolderID(t *testing
 
 This follows the file's established `newTestView` setup convention exactly (see e.g. `TestNewView_BlackBackgroundTrue_PaintsBlackBgRect`, `view_test.go:270-282`): `test.NewApp()`, an `engineworker.New()` with `defer worker.Close()`, and `test.NewTempWindow(t, ...)` (which registers its own `t.Cleanup`, unlike `test.NewWindow`) -- not ad hoc `test.NewWindow(nil)`/a leaked worker. The two `drainOne` calls match this file's own "1/2 tree load, 2/2 root folder's comics load" pattern (see `view_test.go:881-882`) -- `newTestView`'s `newView` call always kicks off `refreshTree()`, which itself submits the root folder's `refreshComicsAndGrid` as a second job.
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `.\test.ps1 ./internal/library/... -run TestRestoreRememberedChild_DistinguishesSiblingsWithSameFolderID -v`
 Expected: FAIL (selects index 0, not 1 -- both folders collide on `folderID: 0`)
 
-- [ ] **Step 3: Implement the Path-based identity switch**
+- [x] **Step 3: Implement the Path-based identity switch**
 
 `selectedItemKey` (`internal/library/view.go:103-107`):
 
@@ -924,12 +924,12 @@ func (v *View) restoreRememberedChild(parentPath string) {
 
 Its call site in `refreshComicsAndGrid` (`internal/library/view.go:1156`): change `v.restoreRememberedChild(current.ID)` to `v.restoreRememberedChild(current.Path)`.
 
-- [ ] **Step 4: Run the full package test suite**
+- [x] **Step 4: Run the full package test suite**
 
 Run: `.\test.ps1 ./internal/library/... -v`
 Expected: PASS, including the new collision test and every pre-existing test unchanged (folder Path is already unique per real folder, so nothing about real-folder behavior changes)
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add internal/library/view.go internal/library/view_test.go
@@ -953,7 +953,7 @@ EOF
 - Modify: `internal/library/view.go` (`gridItem` ~line 92, `buildItems` ~line 134, `selectNextUnreadComic` ~line 1168, `refreshGrid` ~line 1261)
 - Test: `internal/library/view_test.go`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Add to `internal/library/view_test.go` near the other `TestBuildItems_*` tests (~line 348+):
 
@@ -1015,12 +1015,12 @@ func TestBuildItems_EmptyScanResult_MatchesOldBehavior(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `.\test.ps1 ./internal/library/... -run TestBuildItems_MixesRealAndUnindexedNaturally -v`
 Expected: FAIL (`buildItems` doesn't take a `localscan.Result` param yet, `gridItem` has no `unindexedComic` field)
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 Add `"longbox-reader/engine/localscan"` to `internal/library/view.go`'s import block.
 
@@ -1193,12 +1193,12 @@ func keyOf(item gridItem) selectedItemKey {
 }
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `.\test.ps1 ./internal/library/... -v`
 Expected: PASS
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add internal/library/view.go internal/library/view_test.go
@@ -1219,7 +1219,7 @@ EOF
 - Modify: `internal/library/view.go` (`Engine` interface ~line 80, `comicsAndCounts` ~line 1104, `refreshComicsAndGrid` ~line 1117)
 - Modify: `internal/library/view_test.go` (`fakeEngine` ~line 20)
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Add to `internal/library/view_test.go`:
 
@@ -1270,12 +1270,12 @@ This asserts a *delta* (no new `ComicsInFolder` calls after switching folders), 
 
 Add a `comicsInFolderCalls []int64` field to `fakeEngine` and have `ComicsInFolder` record into it (see Step 3 below) -- it doesn't track calls today.
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `.\test.ps1 ./internal/library/... -run TestRefreshComicsAndGrid_UnindexedFolder -v`
 Expected: FAIL (`fakeEngine` has no `ScanFolder`/`OpenUnindexedComic`, doesn't satisfy `Engine`; `scanResults` field doesn't exist)
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 Add `"longbox-reader/engine/localscan"` and `"image"` (if not already imported) to `internal/library/view_test.go`'s import block.
 
@@ -1431,12 +1431,12 @@ func (v *View) refreshComicsAndGrid(enteringFolder bool, then func()) {
 }
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `.\test.ps1 ./internal/library/... -v`
 Expected: PASS
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add internal/library/view.go internal/library/view_test.go
@@ -1461,7 +1461,7 @@ EOF
 - Test: `internal/library/tile_test.go`
 - Test: `internal/library/view_test.go`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Add to `internal/library/tile_test.go`:
 
@@ -1535,12 +1535,12 @@ func TestActivateItem_UnindexedFolder_StillCallsOpenFolder(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
 
 Run: `.\test.ps1 ./internal/library/... -run "TestTile_SetUnindexed|TestActivateItem_Unindexed" -v`
 Expected: FAIL (`tl.coverBorder` field, `setUnindexed`, `unindexedBorderColor`, `v.onOpenUnindexedComic` all undefined)
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `tile.go` struct (`internal/library/tile.go:259-299`): add two fields alongside `stackLayerBack`/`stackLayerMid`:
 
@@ -1733,12 +1733,12 @@ func (v *View) activateItem(idx int) {
 }
 ```
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 4: Run tests to verify they pass**
 
 Run: `.\test.ps1 ./internal/library/... -v`
 Expected: PASS
 
-- [ ] **Step 5: Manual GUI verification**
+- [x] **Step 5: Manual GUI verification**
 
 This is the first visual change in this feature -- worth actually looking at it (see CLAUDE.md's Manual GUI verification scripts). If a real `.yacreaderlibrary` test library is available, temporarily drop an extra `.cbz` file into one of its folders on disk, then:
 
@@ -1750,7 +1750,7 @@ This is the first visual change in this feature -- worth actually looking at it 
 
 Confirm the extra file's tile shows the amber/orange border and "Not indexed" status. Remove the test file afterward if it was added to a real library the user cares about.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add internal/library/tile.go internal/library/view.go internal/library/tile_test.go internal/library/view_test.go
@@ -1771,7 +1771,7 @@ EOF
 **Files:**
 - Modify: `cmd/longbox-reader/main.go` (`library.Options{...}` ~line 81, new function near `openComicInReader` ~line 447)
 
-- [ ] **Step 1: Implement**
+- [x] **Step 1: Implement**
 
 (No new automated test here -- `cmd/longbox-reader` has no existing test suite to extend for this kind of end-to-end wiring, matching how `openComicInReader` itself isn't unit-tested either. Verified instead via Step 2's manual GUI check.)
 
@@ -1852,7 +1852,7 @@ func (a *application) onOpenUnindexedComicInReader(folderPath, fileName string) 
 
 (Collapse `onOpenUnindexedComic`/`onOpenUnindexedComicInReader` into one method if, once written, the split doesn't earn its keep -- it exists here only to mirror `onOpenComic`/`openComicInReader`'s existing two-name split if that split carries some reason beyond naming that becomes clear while editing the real file; check `onOpenComic`'s own definition before assuming the split needs to be replicated.)
 
-- [ ] **Step 2: Build and manually verify end-to-end**
+- [x] **Step 2: Build and manually verify end-to-end**
 
 ```powershell
 .\build-gui.ps1
@@ -1862,7 +1862,7 @@ Expected: builds clean (`go vet`/`gofmt` via `verify.ps1` in the final task belo
 
 Against a real library with an extra `.cbz` dropped into a folder on disk (not rescanned in YACReaderLibrary): launch (`.\run-gui.ps1`), navigate to that folder, confirm the extra file's tile shows the unindexed border/status, tap it, confirm the Reader opens and pages navigate normally, back out, confirm the tile is unaffected (no read/progress state appeared).
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add cmd/longbox-reader/main.go
@@ -1881,19 +1881,19 @@ EOF
 
 **Files:** none (verification only)
 
-- [ ] **Step 1: Run the full CI-equivalent check**
+- [x] **Step 1: Run the full CI-equivalent check**
 
 Run: `.\verify.ps1`
 Expected: clean `go build ./...`, `go vet ./...`, no `gofmt -l .` output, all tests pass
 
-- [ ] **Step 2: Run the race-detector pass**
+- [x] **Step 2: Run the race-detector pass**
 
 Run: `.\verify.ps1 -Race`
 Expected: PASS -- this feature touches `internal/enginestate` (opens a session) and reads `engine/comic`'s `Session`, both called out in CLAUDE.md's "Concurrency gotchas" as needing `-race` after any touch; `engine/localscan.Scan` itself does no concurrent work but is exercised from the same background-worker path everything else in `enginestate` already runs under.
 
-- [ ] **Step 3: Fix anything either run surfaces, then re-run both until clean**
+- [x] **Step 3: Fix anything either run surfaces, then re-run both until clean**
 
-- [ ] **Step 4: Final commit if Step 3 required any changes**
+- [x] **Step 4: Final commit if Step 3 required any changes**
 
 ```bash
 git add -A
