@@ -15,6 +15,13 @@ import (
 type Node struct {
 	yacreader.Folder
 	Children []*Node
+	// Unindexed marks a folder engine/localscan found on disk with no
+	// matching row in library.ydb's folder table -- Folder.ID/ParentID
+	// are always zero here and must never be used for a DB lookup
+	// (FolderComicCounts, ComicsInFolder, FolderResumeChild, etc.). Node
+	// identity for selection/child-memory purposes uses Path instead of
+	// ID for exactly this reason -- see view.go's keyOf/folderChildMemory.
+	Unindexed bool
 }
 
 // BuildTree links folders (as returned by yacreader.DB.FolderTree()) into
@@ -45,6 +52,18 @@ func BuildTree(folders []yacreader.Folder) (*Node, error) {
 		return nil, fmt.Errorf("no root folder found (no folder with parentId == id) among %d folders", len(folders))
 	}
 	return root, nil
+}
+
+// childFolderPath builds a synthetic (Unindexed) child folder's Path from
+// its parent's Path and its own name -- mirrors the "/" root-normalization
+// query.go's subtreePathPrefix already does for the same reason (root's
+// own Path is "/", not ""), so a synthetic child of the root doesn't end
+// up double-slashed.
+func childFolderPath(parentPath, name string) string {
+	if parentPath == "/" {
+		return "/" + name
+	}
+	return parentPath + "/" + name
 }
 
 // FindPathChain returns the chain of nodes from root down to (and

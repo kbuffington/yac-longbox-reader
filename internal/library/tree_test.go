@@ -98,3 +98,18 @@ func TestFindPathChain_UnknownPath_ReturnsNil(t *testing.T) {
 		t.Errorf("FindPathChain() = %+v, want nil for an unknown path", chain)
 	}
 }
+
+func TestChildFolderPath(t *testing.T) {
+	cases := []struct {
+		parentPath, name, want string
+	}{
+		{"/", "Saga", "/Saga"},
+		{"/Saga", "Deluxe", "/Saga/Deluxe"},
+		{"/Saga/Deluxe", "Annuals", "/Saga/Deluxe/Annuals"},
+	}
+	for _, c := range cases {
+		if got := childFolderPath(c.parentPath, c.name); got != c.want {
+			t.Errorf("childFolderPath(%q, %q) = %q, want %q", c.parentPath, c.name, got, c.want)
+		}
+	}
+}
