@@ -827,3 +827,64 @@ func TestSession_PeekPage_DecodeFailure_ReturnsErrPageLoadFailed(t *testing.T) {
 		t.Errorf("CurrentPage() = %d, want 0 (PeekPage must not move current)", s.CurrentPage())
 	}
 }
+
+func TestOpenUntracked_NavigatesWithoutProgressStore(t *testing.T) {
+	s, err := OpenUntracked("../archive/testdata/sample.cbz")
+	if err != nil {
+		t.Fatalf("OpenUntracked() error = %v", err)
+	}
+	defer s.Close()
+
+	if got := s.PageCount(); got != 5 {
+		t.Fatalf("PageCount() = %d, want 5", got)
+	}
+	if s.CurrentPage() != 0 {
+		t.Fatalf("CurrentPage() = %d, want 0", s.CurrentPage())
+	}
+	if _, err := s.NextPage(); err != nil {
+		t.Fatalf("NextPage() error = %v", err)
+	}
+	if s.CurrentPage() != 1 {
+		t.Fatalf("CurrentPage() = %d, want 1", s.CurrentPage())
+	}
+	if _, err := s.PrevPage(); err != nil {
+		t.Fatalf("PrevPage() error = %v", err)
+	}
+	if s.CurrentPage() != 0 {
+		t.Fatalf("CurrentPage() = %d, want 0", s.CurrentPage())
+	}
+	// Navigate all the way to the last page -- an untracked session must
+	// tolerate the auto-mark-read branch without a progress store to
+	// write to (no panic).
+	if _, err := s.SetCurrentPage(4); err != nil {
+		t.Fatalf("SetCurrentPage(4) error = %v", err)
+	}
+	if s.CurrentPage() != 4 {
+		t.Fatalf("CurrentPage() = %d, want 4", s.CurrentPage())
+	}
+}
+
+func TestOpenUntracked_MarkReadAndUnread_AreNoOps(t *testing.T) {
+	s, err := OpenUntracked("../archive/testdata/sample.cbz")
+	if err != nil {
+		t.Fatalf("OpenUntracked() error = %v", err)
+	}
+	defer s.Close()
+
+	if err := s.MarkRead(); err != nil {
+		t.Errorf("MarkRead() error = %v, want nil", err)
+	}
+	if err := s.MarkUnread(); err != nil {
+		t.Errorf("MarkUnread() error = %v, want nil", err)
+	}
+}
+
+func TestOpenUntracked_Close_NoPanicWithNilWriter(t *testing.T) {
+	s, err := OpenUntracked("../archive/testdata/sample.cbz")
+	if err != nil {
+		t.Fatalf("OpenUntracked() error = %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Errorf("Close() error = %v, want nil", err)
+	}
+}
