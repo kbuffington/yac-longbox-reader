@@ -1904,3 +1904,29 @@ EOF
 ```
 
 (Skip this step entirely if Steps 1-2 were already clean.)
+
+---
+
+## Post-implementation: final holistic review findings (commit `c909172`)
+
+After all 11 tasks above landed and Step 1/2 verification was clean, a final holistic review of
+the whole branch (per `superpowers:subagent-driven-development`'s closing step) found three real,
+silent regressions to already-shipped behavior for *already-indexed* comics — not gaps in the new
+feature itself, but places where `buildItems` now interleaving `unindexedComic`-only items into the
+same run broke an older function's assumption that every comic-type `gridItem` has a non-nil
+`.comic`:
+
+- `NeighboringComic` treated an unindexed comic as a hard stop, disabling the Reader's
+  skip-to-next/previous buttons and "auto-continue to next issue" for real comics next to it.
+- `updateItem`'s folder branch never reset a stale file icon back to a folder icon on a recycled
+  tile, since the unindexed-comic branch clears `coverHash` the same way a pristine tile already
+  starts.
+- `nextUnreadComicIndexAfter` stopped at an unindexed entry and could jump "Select next unread in
+  folder" backward to an earlier issue.
+
+All three were fixed in `c909172`, each with a regression test that hand-traces to a different,
+wrong answer under the pre-fix code (not just "doesn't crash"). Three cheap minor issues from the
+same review (a `keyOf` double-slash at the root, a duplicated stroke-width literal, a stale
+`currentComic` doc-comment/latent trap) were fixed in the same commit. Both spec-compliance-style
+and code-quality review passed on the fix commit itself, with a full sweep confirming no fourth
+spot with the same root cause was missed. See the commit message for full detail.
