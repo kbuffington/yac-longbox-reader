@@ -1,0 +1,176 @@
+# Library Folder Backdrop — Design
+
+## Goal
+
+Library view background is bland. Show a dimmed, full-size cover image behind the grid, one per
+folder: the folder's first child comic (per `library.ydb`), top 30% cropped off to lose most of the
+title/logo art. Images are extracted from the comic archive, re-encoded as small JPEGs, and cached
+on disk so each is generated once.
+
+## Decisions (confirmed during brainstorming)
+
+- **Lazy, per-folder generation**, on folder entry. No bulk pre-generation (thousands of archive
+  opens at 10k+ scale, on possibly slow drives, for folders most sessions never visit). Not
+  YACReader's `covers/<hash>.jpg` thumbnails either — too small to look good at window size.
+- **Dim is a runtime overlay, not baked into the JPEG**: must follow the Black/White "Background
+  color" setting, and baking would force a cache rebuild every time the opacity is tuned.
+- **White mode**: overlay is tinted with the *active background color* (black in Black mode, white in
+  White mode) at high opacity — Black mode = darkened image, White mode = washed-out image. Text
+  stays readable in both.
+- Cache lives in `os.UserCacheDir()/longbox-reader/backdrops/`, **not** next to `config.json`/
+  `progress.db` (those are in `os.UserConfigDir()` = roaming `%APPDATA%` on Windows; disposable
+  hundreds-of-MB cache shouldn't sync with a roaming profile).
+- No pruning, no on/off setting, no per-folder overrides in v1 (see Non-goals).
+
+## Data source
+
+`yacreader.Folder.FirstChildHash` (already scanned; see `2026-08-13-library-folder-cover-stack-design.md`)
+is a descendant comic's hash, recursively resolved by YACReaderLibrary. Empty for the library root
+and for synthetic (`Node.Unindexed`) folders → no backdrop for those.
+
+A hash isn't a path. New query in `engine/yacreader`:
+
+```go
+// ComicArchivePath returns hash's folder path + file name (library-relative).
+func (db *DB) ComicArchivePath(hash string) (folderPath, fileName string, ok bool, err error)
+```
+
+```sql
+SELECT f.path, c.fileName
+FROM comic c
+JOIN comic_info ci ON c.comicInfoId = ci.id
+JOIN folder f ON c.parentId = f.id
+WHERE ci.hash = ? LIMIT 1
+```
+
+Deliberately `folder.path` + `fileName`, **not** `comic.path` — see `Comic.Path`'s doc comment (can
+diverge from the real on-disk location). Duplicate hashes: first row wins (same content by
+`ComputeHash`'s definition).
+
+`enginestate.State.ComicArchivePath(hash) (string, bool, error)` joins that onto
+`filepath.Dir(libraryDir)` (mirrors `UnindexedComicPath`). `library.Engine` interface gains it.
+
+## `engine/backdrop` (new, Fyne-free)
+
+```go
+type Store struct { /* dir, decode func */ }
+func NewStore(dir string) *Store
+func (s *Store) Load(hash, archivePath string) (image.Image, error)
+```
+
+`Load`, safe for concurrent use:
+
+1. `<dir>/<hash>.jpg` exists → decode it, return. (Hit.)
+2. Otherwise `comic.DecodeCoverPage(archivePath)` (full-size page 0, no display cap) →
+   render (below) → JPEG bytes.
+3. Best-effort atomic write: `os.CreateTemp` in `dir` + `os.Rename` to `<hash>.jpg`. Any write error
+   (disk full, read-only, dir uncreatable) is ignored — the image still displays this session.
+4. Decode the JPEG bytes and return that. Miss and hit therefore always yield identical pixels
+   (same principle as `decodeArchivePage`), and JPEG decode returns `*image.YCbCr` (4:2:0), keeping
+   the held image ~3–4 MB instead of an RGBA ~10 MB.
+
+A cache file that fails to decode (truncated, corrupt) is treated as a miss and regenerated.
+
+**Render**, constants at top of file, all tunable:
+
+| Constant | Value | Notes |
+|---|---|---|
+| `cropTopFraction` | 0.30 | Top fraction of the page height discarded (titles/logos). |
+| `maxWidth` | 1500 | Downscale to this width if wider; never upscale. |
+| `jpegQuality` | 50 | Size over fidelity; image sits under a heavy tint. Tune on real covers. |
+
+Crop is applied via the source rectangle of a single `draw.ApproxBiLinear.Scale` call (no
+`SubImage`, works on any decoded type) into a fresh `*image.RGBA`, then `jpeg.Encode`. Crop happens
+*before* scaling (less work). ApproxBiLinear, not bicubic: one-time background work, quality is
+irrelevant under the tint.
+
+Actual per-file size and generation time get measured against the real library during
+implementation, not estimated here.
+
+## Library view (`internal/library`)
+
+**Layers** — `v.container`'s `windowResizeObserverLayout` stack becomes
+`bgRect` → `backdropImage` → `backdropTint` → `outerTheme`:
+
+- `backdropImage`: `canvas.Image`, `FillMode = canvas.ImageFillCover` (fills window, aspect kept,
+  overflow cropped; exists in Fyne v2.8.0), `Image` set directly (never `File`/`Resource`, same reason
+  as `reader.View.showPage`: avoids a redundant Fyne-side decode). Hidden while nothing is loaded.
+- `backdropTint`: `canvas.Rectangle`, fill = `backgroundTintColor()` — the *opaque* active background
+  color (`libraryDarkBackgroundColor`, or white in White mode) with alpha `backdropTintAlpha`
+  (~0xD9, ≈85%; hand-tuned constant, checked via screenshot). `SetBlackBackground` updates its
+  fill alongside `bgRect`.
+
+**Populating** — new `View` fields: `backdrops *backdrop.Store` (nil ⇒ feature off: cache dir
+unresolvable, tests), `backdropWanted string` (hash currently requested/shown), `backdropFailed
+map[string]bool` (session-scoped; UI goroutine only).
+
+`showBackdrop(n *Node)` called from `enterFolder` (after `mutatePath`, before the cache-hit/miss
+branch) and from `refreshTree`'s success callback (initial folder), i.e. everywhere `v.path`'s tail
+changes:
+
+1. `hash := n.FirstChildHash` (empty for `n.Unindexed`). If `hash == v.backdropWanted` → return.
+   Set `v.backdropWanted = hash`.
+2. `hash == ""` or `backdropFailed[hash]` → hide/clear the backdrop. Return.
+3. Else `worker.Submit` a lookup: `state.ComicArchivePath(hash)` (cheap, must stay on the engine
+   worker like every other `state` call). The `Submit` callback runs **on the worker goroutine**
+   (see `engineworker`'s doc), so it must not decode inline: it spawns a plain goroutine calling
+   `backdrops.Load(hash, path)`, whose completion `v.dispatch`es back to the UI goroutine.
+4. UI-goroutine completion: drop it if `v.backdropWanted != hash` (user already navigated on;
+   latest request wins — same guard shape as `setTileCover`'s `coverHash` check). Success → set
+   `backdropImage.Image`, show, `Refresh()`. Failure → `backdropFailed[hash] = true`, clear.
+
+**While loading, the previous backdrop stays** (no blank flash on a cache hit, which is one small
+JPEG decode). Only "no hash" and "failed" clear it.
+
+`Refresh`/`RefreshThen` (returning from the Reader) don't touch the backdrop — same folder, nothing
+changed. A library switch builds a whole new `View` (`openLibrary`), so backdrop state resets
+naturally.
+
+**Wiring** — `Options.BackdropCacheDir string`; `newView` builds `backdrop.NewStore` when non-empty.
+`cmd/longbox-reader/main.go` computes it from `os.UserCacheDir()` (on error: empty, feature off, no
+dialog). Chosen over threading a dir through `enginestate.Open` to avoid changing its signature
+across ~30 test call sites; `enginestate` only gains the path lookup.
+
+## Failure handling
+
+Everything is silent — a missing drive, unreadable/corrupt archive, undecodable page, or failed
+cache write just means no backdrop (or an uncached one). Never a dialog. Failed hashes are
+remembered for the session so re-entering a folder doesn't re-open a known-bad archive.
+
+## Testing
+
+- **`engine/yacreader/query_test.go`**: `ComicArchivePath` returns `folder.path` + `fileName` (and
+  is *not* fooled by a divergent `comic.path`); unknown hash → `ok=false`, no error.
+- **`internal/enginestate/state_test.go`**: `ComicArchivePath` joins onto the library root's parent.
+- **`engine/backdrop`** (fixtures generated in-test, decoder injected where useful):
+  - miss generates, persists `<hash>.jpg`, returns an image;
+  - hit reads the file without invoking the archive decoder;
+  - crop removes exactly the top 30% (checked with a striped fixture);
+  - downscale caps width at 1500, aspect kept; narrower sources are not upscaled;
+  - no `.tmp` files left after a successful `Load`;
+  - corrupt cache file → regenerated;
+  - unwritable cache dir → still returns the image, no error;
+  - decode failure → error, nothing written.
+- **`internal/library/view_test.go`**:
+  - folder entry requests the backdrop for its `FirstChildHash`;
+  - stale result dropped after fast navigation;
+  - empty hash / unindexed folder clears it;
+  - previous image kept while the next loads;
+  - failed hash clears and isn't retried this session;
+  - `SetBlackBackground` updates the tint color;
+  - `backdrops == nil` ⇒ no requests, no panic.
+  Uses the existing channel-based `dispatch` test seam.
+- **Manual**: `build-gui.ps1`, `run-gui.ps1`, `screenshot.ps1` in both Background-color modes on
+  real covers; tune `backdropTintAlpha`, `jpegQuality`. Also confirm `GridWrap` paints nothing
+  opaque over the backdrop (the existing `bgRect` is transparent in White mode, which suggests it
+  doesn't, but that's unverified for tiles' selection/hover fills over an image).
+
+## Non-goals
+
+- Multiple images per folder, slideshow/crossfade, user-picked or per-folder images
+  (`folder.customImage` stays unused, as in the cover-stack design).
+- A setting to disable it, or to customize dim level.
+- Cache pruning / size cap. Files orphan only when a folder's first comic changes (rare). If real
+  usage shows growth is a problem, a size-capped oldest-first sweep is a separate follow-up.
+- Backdrops for the library root or unindexed folders.
+- Any change to the Reader view.
