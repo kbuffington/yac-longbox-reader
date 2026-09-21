@@ -32,6 +32,10 @@ type fakeEngine struct {
 	folderComicCountsCalls int                         // how many times FolderComicCounts was called
 	folderResumeChildCalls []string                    // folder paths FolderResumeChild was called with
 	openUnindexedCalls     []openUnindexedCall
+	// blockFolderTree, if non-nil, makes FolderTree block until closed --
+	// a convenient way to hold up a whole fetch deliberately, since every
+	// refreshComicsAndGrid fetch calls FolderTree first.
+	blockFolderTree chan struct{}
 }
 
 type openUnindexedCall struct {
@@ -61,7 +65,12 @@ func (f *fakeEngine) ComicsInFolder(id int64) ([]yacreader.Comic, error) {
 	f.comicsInFolderCalls = append(f.comicsInFolderCalls, id)
 	return append([]yacreader.Comic(nil), f.comics[id]...), nil
 }
-func (f *fakeEngine) FolderTree() ([]yacreader.Folder, error) { return f.folders, nil }
+func (f *fakeEngine) FolderTree() ([]yacreader.Folder, error) {
+	if f.blockFolderTree != nil {
+		<-f.blockFolderTree
+	}
+	return f.folders, nil
+}
 func (f *fakeEngine) FolderComicCounts() (map[int64]yacreader.ComicCounts, error) {
 	f.folderComicCountsCalls++
 	return f.comicCounts, nil
@@ -2138,18 +2147,14 @@ func TestActivateItem_Folder_SelectsAndDescends(t *testing.T) {
 	}
 }
 
-// TestActivateItem_IgnoredWhileEnteringFolder is a regression test for a
-// real bug: entering a folder mutates v.path immediately but its
-// contents only load once refreshComicsAndGrid's background fetch lands
-// (slow for an unindexed folder's disk scan) -- with nothing to stop it,
-// a stray tap on the still-visible previous folder's tiles during that
-// wait pushed another path segment onto v.path relative to whatever it
-// had already become, corrupting the breadcrumb (e.g.
-// "root/A/B" -> "root/A/B/B" from two taps landing on the same stale
-// tile). Exploits newTestView's dispatch override (a channel drained
-// on-demand) to hold refreshComicsAndGrid's fetch "in flight" without an
-// artificial delay.
-func TestActivateItem_IgnoredWhileEnteringFolder(t *testing.T) {
+// TestActivateItem_NoOpOnFirstVisitBeforeFetchLands is a regression test:
+// entering a folder mutates v.path (and the breadcrumb) immediately, but
+// a stray tap during the still-in-flight fetch used to land on the
+// previous folder's tiles and push another path segment onto v.path
+// (e.g. "root/A/B" -> "root/A/B/B"). On a first visit (no folderCache
+// entry) enterFolder blanks the grid instead, so there's nothing to
+// stray-tap.
+func TestActivateItem_NoOpOnFirstVisitBeforeFetchLands(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{
 		folders: []yacreader.Folder{
@@ -2172,27 +2177,216 @@ func TestActivateItem_IgnoredWhileEnteringFolder(t *testing.T) {
 		t.Fatalf("cachedItems = %+v, want 2 folders (A, B)", v.cachedItems)
 	}
 
-	v.activateItem(0) // enter "A" -- its fetch is queued but not yet drained
-	if !v.loading {
-		t.Fatal("v.loading should be true immediately after entering a folder, before its fetch lands")
-	}
+	v.activateItem(0) // enter "A" for the first time -- its fetch is queued but not yet drained
 	if v.cachedItems != nil {
-		t.Errorf("cachedItems = %+v, want nil immediately after entering a folder", v.cachedItems)
+		t.Errorf("cachedItems = %+v, want nil immediately after entering an uncached folder", v.cachedItems)
 	}
 	if len(v.path) != 2 || v.path[1].Name != "A" {
 		t.Fatalf("v.path = %+v, want [root A]", v.path)
 	}
+	if last := v.breadcrumbRow.Objects[len(v.breadcrumbRow.Objects)-1].(*widget.Button); last.Text != "A" {
+		t.Errorf("breadcrumb's last button = %q, want \"A\" immediately, before the fetch lands", last.Text)
+	}
 
 	// A stray tap (or rapid double-tap) while "A"'s fetch is still
-	// pending must be a complete no-op.
+	// pending must be a complete no-op -- there's nothing in the blanked
+	// grid to land on.
 	v.activateItem(1)
 	if len(v.path) != 2 || v.path[1].Name != "A" {
 		t.Errorf("v.path = %+v after a tap while loading, want unchanged [root A]", v.path)
 	}
 
 	drainOne(t, pending) // "A"'s fetch lands
-	if v.loading {
-		t.Error("v.loading should be false once the fetch lands")
+}
+
+// withShortLoadingIndicatorDelay shrinks loadingIndicatorDelay for the
+// duration of a test (see internal/reader's resizeDebounceDelay for the
+// same pattern), restoring it on cleanup.
+func withShortLoadingIndicatorDelay(t *testing.T) {
+	t.Helper()
+	original := loadingIndicatorDelay
+	loadingIndicatorDelay = 20 * time.Millisecond
+	t.Cleanup(func() { loadingIndicatorDelay = original })
+}
+
+// TestEnterFolder_ShowsLoadingIndicatorOnlyAfterDelay confirms the
+// indicator is debounced: not shown immediately, but appears once
+// loadingIndicatorDelay elapses without the fetch landing, and hides
+// again once it does.
+func TestEnterFolder_ShowsLoadingIndicatorOnlyAfterDelay(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "A", Path: "/A"},
+		},
+		comics: map[int64][]yacreader.Comic{},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending) // folder tree load
+	drainOne(t, pending) // root's comics load
+
+	// Shrink the delay only now, after startup's own (real-delay) call --
+	// otherwise it fires mid-test and leaves an extra dispatch in pending
+	// that a later drainOne could grab instead of the one it's waiting for.
+	withShortLoadingIndicatorDelay(t)
+
+	// Hold up "A"'s fetch so it can't win the race against the (shrunk)
+	// debounce timer the way a near-instant fake-engine call always would.
+	engine.blockFolderTree = make(chan struct{})
+
+	v.activateItem(0) // enter "A" -- its fetch is blocked before it can even reach FolderTree's return
+	if v.loadingIndicator.Visible() {
+		t.Error("loadingIndicator should not be visible immediately -- it's debounced")
+	}
+
+	time.Sleep(loadingIndicatorDelay + 20*time.Millisecond)
+	drainOne(t, pending) // the debounce timer's own dispatched Show() call
+	if !v.loadingIndicator.Visible() {
+		t.Error("loadingIndicator should be visible once the delay elapses without the fetch landing")
+	}
+
+	close(engine.blockFolderTree)
+	drainOne(t, pending) // "A"'s fetch lands
+	if v.loadingIndicator.Visible() {
+		t.Error("loadingIndicator should be hidden once the fetch lands")
+	}
+}
+
+// TestEnterFolder_FastFetch_NeverShowsLoadingIndicator confirms a fetch
+// that lands before loadingIndicatorDelay elapses never shows the
+// indicator at all, even briefly.
+func TestEnterFolder_FastFetch_NeverShowsLoadingIndicator(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "A", Path: "/A"},
+		},
+		comics: map[int64][]yacreader.Comic{},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending) // folder tree load
+	drainOne(t, pending) // root's comics load
+
+	// Shrink the delay only now -- see the identical comment in
+	// TestEnterFolder_ShowsLoadingIndicatorOnlyAfterDelay for why.
+	withShortLoadingIndicatorDelay(t)
+
+	v.activateItem(0)    // enter "A"
+	drainOne(t, pending) // "A"'s fetch lands well before loadingIndicatorDelay elapses
+
+	time.Sleep(loadingIndicatorDelay + 20*time.Millisecond)
+	drainOne(t, pending) // "A"'s own debounce timer, now firing too late to matter -- it must find cachedItems already populated and decline to show
+	if v.loadingIndicator.Visible() {
+		t.Error("loadingIndicator should never appear for a fetch that already landed before the delay elapsed")
+	}
+}
+
+// TestEnterFolder_CachedVisit_ShowsInstantlyBeforeFetchLands confirms
+// re-entering a folder already visited this session renders its
+// last-known contents immediately, before the fresh fetch is drained.
+func TestEnterFolder_CachedVisit_ShowsInstantlyBeforeFetchLands(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "A", Path: "/A"},
+		},
+		comics: map[int64][]yacreader.Comic{
+			2: {{ID: 1, FolderID: 2, Hash: "a1", Title: "A 1"}},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending) // folder tree load
+	drainOne(t, pending) // root's comics load
+
+	v.activateItem(0) // enter "A" for the first time
+	drainOne(t, pending)
+	if len(v.cachedItems) != 1 || v.cachedItems[0].comic == nil {
+		t.Fatalf("cachedItems after first visit = %+v, want one comic (A 1)", v.cachedItems)
+	}
+
+	v.openBreadcrumb(0) // back to root
+	drainOne(t, pending)
+
+	v.activateItem(0) // re-enter "A" -- cached from the first visit
+	if len(v.cachedItems) != 1 || v.cachedItems[0].comic == nil || v.cachedItems[0].comic.Hash != "a1" {
+		t.Fatalf("cachedItems immediately after re-entering \"A\" = %+v, want the cached comic (A 1), not blank", v.cachedItems)
+	}
+	if v.loadingIndicator.Visible() {
+		t.Error("loadingIndicator should stay hidden on a cache hit -- content is already showing")
+	}
+
+	drainOne(t, pending) // the fresh re-fetch for "A" still lands
+}
+
+// TestRefreshComicsAndGrid_StaleFetchDoesNotClobberNewerFolder confirms a
+// fetch landing for a folder navigated away from is discarded, not
+// applied over whatever's actually on screen.
+func TestRefreshComicsAndGrid_StaleFetchDoesNotClobberNewerFolder(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "A", Path: "/A"},
+			{ID: 3, ParentID: 1, Name: "B", Path: "/B"},
+		},
+		comics: map[int64][]yacreader.Comic{
+			2: {{ID: 1, FolderID: 2, Hash: "a1", Title: "A 1"}},
+			3: {{ID: 2, FolderID: 3, Hash: "b1", Title: "B 1"}},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending) // folder tree load
+	drainOne(t, pending) // root's comics load
+
+	v.activateItem(0) // enter "A" -- its fetch (fetchA) is queued but not yet drained
+	if len(v.path) != 2 || v.path[1].Name != "A" {
+		t.Fatalf("v.path = %+v, want [root A]", v.path)
+	}
+
+	v.openBreadcrumb(0)  // back to root before fetchA lands
+	drainOne(t, pending) // root's own re-fetch
+
+	v.activateItem(1) // enter "B" -- its fetch (fetchB) is queued but not yet drained
+	if len(v.path) != 2 || v.path[1].Name != "B" {
+		t.Fatalf("v.path = %+v, want [root B]", v.path)
+	}
+
+	// fetchA lands now, out of order relative to the user's navigation --
+	// it must not overwrite what's displayed for "B".
+	drainOne(t, pending)
+	if len(v.path) != 2 || v.path[1].Name != "B" {
+		t.Errorf("v.path = %+v after fetchA landed, want unchanged [root B]", v.path)
+	}
+	if len(v.cachedItems) == 1 && v.cachedItems[0].comic != nil && v.cachedItems[0].comic.Hash == "a1" {
+		t.Errorf("cachedItems = %+v, want B's data (or still blank), not A's stale fetch", v.cachedItems)
+	}
+
+	drainOne(t, pending) // fetchB lands
+	if len(v.cachedItems) != 1 || v.cachedItems[0].comic == nil || v.cachedItems[0].comic.Hash != "b1" {
+		t.Fatalf("cachedItems after fetchB landed = %+v, want B's comic (B 1)", v.cachedItems)
 	}
 }
 
@@ -3192,23 +3386,19 @@ func TestView_SelectNextUnreadInFolder_ReflectsMarkUnreadAfterLeavingAndReturnin
 	// immediately; v.selected may already be set from an earlier
 	// dispatch), so conditions here key off v.comics, only ever mutated
 	// inside the async dispatch callback.
-	hasComic := func(hash string) func() bool {
+	// hasSelectedComic waits for the selection to land on hash, not just
+	// for v.comics to be populated -- a cache hit can populate v.comics
+	// from a stale snapshot before the fresh fetch recomputes selection
+	// (see applyFolderResult's doc comment).
+	hasSelectedComic := func(hash string) func() bool {
 		return func() bool {
-			for _, c := range v.comics {
-				if c.Hash == hash {
-					return true
-				}
-			}
-			return false
+			return v.selected >= 0 && v.cachedItems[v.selected].comic != nil && v.cachedItems[v.selected].comic.Hash == hash
 		}
 	}
 
 	saga := v.root.Children[0]
 	v.openFolder(saga)
-	drainUntil(t, pending, hasComic("h1"))
-	if got := v.cachedItems[v.selected].comic; got == nil || got.Hash != "h3" {
-		t.Fatalf("initial selection = %+v, want h3", got)
-	}
+	drainUntil(t, pending, hasSelectedComic("h3"))
 
 	// Mark h2 (currently read) unread from within the folder -- h2
 	// becomes the new "right after the last read one" target.
@@ -3231,7 +3421,7 @@ func TestView_SelectNextUnreadInFolder_ReflectsMarkUnreadAfterLeavingAndReturnin
 	v.openBreadcrumb(0) // leave: ascend to root
 	drainUntil(t, pending, func() bool { return len(v.comics) == 0 })
 	v.openFolder(saga) // come back
-	drainUntil(t, pending, hasComic("h1"))
+	drainUntil(t, pending, hasSelectedComic("h2"))
 
 	if got := v.cachedItems[v.selected].comic; got == nil || got.Hash != "h2" {
 		t.Errorf("selection after leaving and returning = %+v, want h2 (the newly-unread issue)", got)
@@ -3288,6 +3478,15 @@ func TestView_SelectNextUnreadInFolder_SubfolderMemoryDoesNotStealSelection(t *t
 			return false
 		}
 	}
+	// hasSelectedComic waits for the selection to land on hash, not just
+	// for v.comics to be populated -- a cache hit can populate v.comics
+	// from a stale snapshot before the fresh fetch recomputes selection
+	// (see applyFolderResult's doc comment).
+	hasSelectedComic := func(hash string) func() bool {
+		return func() bool {
+			return v.selected >= 0 && v.cachedItems[v.selected].comic != nil && v.cachedItems[v.selected].comic.Hash == hash
+		}
+	}
 
 	saga := v.root.Children[0]
 	annuals := saga.Children[0]
@@ -3321,7 +3520,7 @@ func TestView_SelectNextUnreadInFolder_SubfolderMemoryDoesNotStealSelection(t *t
 	drainOne(t, pending)
 
 	v.openFolder(saga)
-	drainUntil(t, pending, hasComic("h1"))
+	drainUntil(t, pending, hasSelectedComic("h2"))
 
 	if v.cachedItems[v.selected].folder != nil {
 		t.Fatalf("selected = folder %+v, want the comic h2 (Annuals memory should not steal selection)", v.cachedItems[v.selected].folder)

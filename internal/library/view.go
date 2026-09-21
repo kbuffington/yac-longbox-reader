@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"sort"
 	"strings"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -486,10 +487,10 @@ type View struct {
 	libraryName              string
 	cachedItems              []gridItem
 
-	// loading is true from the moment a folder-entering navigation (see
-	// enterFolder) mutates v.path until its refreshComicsAndGrid fetch
-	// lands. While true, activateItem/openBreadcrumb ignore further input
-	loading bool
+	// folderCache holds the last successfully fetched comicsAndCounts per
+	// folder path this session -- see enterFolder (instant cache-hit
+	// display) and refreshComicsAndGrid (always refetches after).
+	folderCache map[string]comicsAndCounts
 
 	// folderProgress holds every folder's recursive read-completion (see
 	// computeFolderProgress), keyed by folder ID -- recomputed alongside
@@ -541,6 +542,10 @@ type View struct {
 	bgRect          *canvas.Rectangle
 	gridTheme       *container.ThemeOverride
 	outerTheme      *container.ThemeOverride
+
+	// loadingIndicator pulses centered over the grid while the current
+	// folder has nothing cached to show yet.
+	loadingIndicator *loadingDots
 }
 
 // libraryDarkBackgroundColor/libraryDarkForegroundColor/
@@ -672,7 +677,7 @@ func New(win fyne.Window, worker *engineworker.Worker, state Engine, opts Option
 // instead). dispatch stays its own parameter rather than an Options
 // field -- it's a test seam, not user-facing configuration.
 func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Options, dispatch func(func())) *View {
-	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, covers: newCoverLoader(coverCacheCapacity, coverWorkers), onOpenComic: opts.OnOpenComic, onOpenUnindexedComic: opts.OnOpenUnindexedComic, initialFolderPath: opts.InitialFolderPath, onFolderChanged: opts.OnFolderChanged, hideDuplicateSeriesNames: opts.HideDuplicateSeriesNames, hideFileExtensions: opts.HideFileExtensions, selectNextUnread: opts.SelectNextUnreadInFolder, blackBackground: opts.BlackBackground, libraryName: opts.LibraryName, libraries: opts.Libraries, activeLibraryDir: opts.ActiveLibraryDir, onSwitchLibrary: opts.OnSwitchLibrary, bookmarks: opts.Bookmarks, onToggleBookmark: opts.OnToggleBookmark, onOpenBookmark: opts.OnOpenBookmark, onToggleFullScreen: opts.OnToggleFullScreen, selected: -1, folderChildMemory: make(map[string]string)}
+	v := &View{worker: worker, state: state, win: win, dispatch: dispatch, covers: newCoverLoader(coverCacheCapacity, coverWorkers), onOpenComic: opts.OnOpenComic, onOpenUnindexedComic: opts.OnOpenUnindexedComic, initialFolderPath: opts.InitialFolderPath, onFolderChanged: opts.OnFolderChanged, hideDuplicateSeriesNames: opts.HideDuplicateSeriesNames, hideFileExtensions: opts.HideFileExtensions, selectNextUnread: opts.SelectNextUnreadInFolder, blackBackground: opts.BlackBackground, libraryName: opts.LibraryName, libraries: opts.Libraries, activeLibraryDir: opts.ActiveLibraryDir, onSwitchLibrary: opts.OnSwitchLibrary, bookmarks: opts.Bookmarks, onToggleBookmark: opts.OnToggleBookmark, onOpenBookmark: opts.OnOpenBookmark, onToggleFullScreen: opts.OnToggleFullScreen, selected: -1, folderChildMemory: make(map[string]string), folderCache: make(map[string]comicsAndCounts)}
 
 	unreadCheck := widget.NewCheck("Unread first", func(checked bool) {
 		v.unreadFirst = checked
@@ -686,7 +691,10 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	v.breadcrumbRow = container.NewHBox()
 	v.grid = widget.NewGridWrap(v.itemCount, v.createItem, v.updateItem)
 	v.gridTheme = container.NewThemeOverride(v.grid, gridThemeOverride{v.baseTheme()})
-	v.gridContainer = container.New(layout.NewCustomPaddedLayout(0, 0, gridPadding, 0), v.gridTheme)
+	v.loadingIndicator = newLoadingDots()
+	v.loadingIndicator.Hide()
+	gridStack := container.NewStack(v.gridTheme, container.NewCenter(v.loadingIndicator))
+	v.gridContainer = container.New(layout.NewCustomPaddedLayout(0, 0, gridPadding, 0), gridStack)
 
 	topRow := container.New(layout.NewCustomPaddedLayout(0, 0, breadcrumbPadding, breadcrumbPadding), container.NewVBox(v.breadcrumbRow, toolbar))
 
@@ -1106,7 +1114,7 @@ func (v *View) clearSelection() {
 // selectIndex's clamping, since Enter with nothing selected (idx == -1)
 // must do nothing, not clamp up to 0 and open whatever sits there.
 func (v *View) activateItem(idx int) {
-	if v.loading || idx < 0 || idx >= len(v.cachedItems) {
+	if idx < 0 || idx >= len(v.cachedItems) {
 		return
 	}
 	v.selectIndex(idx)
@@ -1228,6 +1236,7 @@ func (v *View) setTileCoverUnindexed(t *tile, item *UnindexedComic) {
 }
 
 func (v *View) refreshTree() {
+	v.scheduleLoadingIndicator()
 	v.worker.Submit(func() (any, error) {
 		folders, err := v.state.FolderTree()
 		if err != nil {
@@ -1237,6 +1246,7 @@ func (v *View) refreshTree() {
 	}, func(result any, err error) {
 		v.dispatch(func() {
 			if err != nil {
+				v.loadingIndicator.Hide()
 				dialog.ShowError(err, v.win)
 				return
 			}
@@ -1270,30 +1280,49 @@ func (v *View) openBreadcrumb(index int) {
 	})
 }
 
-// enterFolder mutates v.path via mutatePath, then immediately blanks the
-// grid and blocks further navigation input (see loading) until the
-// resulting refreshComicsAndGrid fetch lands. A no-op while a previous
-// enterFolder is still in flight. Without this, a slow fetch can live
-// the old grid still interactable.
+// enterFolder mutates v.path via mutatePath, then immediately renders
+// the new folder -- from folderCache if visited before this session
+// (instant, stale-while-revalidate), or a blank grid otherwise -- before
+// kicking off refreshComicsAndGrid's fresh fetch in the background. A
+// fetch landing for a folder no longer current updates folderCache but
+// never the live display -- see refreshComicsAndGrid.
+// loadingIndicatorDelay avoids a distracting flash on a fast folder
+// fetch. A var, not a const, so tests can shrink it (see internal/reader's
+// resizeDebounceDelay for the same pattern).
+var loadingIndicatorDelay = 350 * time.Millisecond
+
+// scheduleLoadingIndicator shows loadingIndicator after
+// loadingIndicatorDelay, unless content has landed by then
+// (v.cachedItems no longer nil).
+func (v *View) scheduleLoadingIndicator() {
+	time.AfterFunc(loadingIndicatorDelay, func() {
+		v.dispatch(func() {
+			if v.cachedItems == nil {
+				v.loadingIndicator.Show()
+			}
+		})
+	})
+}
+
 func (v *View) enterFolder(mutatePath func()) {
-	if v.loading {
-		return
-	}
 	mutatePath()
 	v.notifyFolderChanged()
-	v.loading = true
-	v.cachedItems = nil
-	v.clearSelection()
-	v.grid.Refresh()
+	v.refreshBreadcrumb() // reflect the new v.path immediately, not just on a cache hit or once the fetch lands
+	current := v.path[len(v.path)-1]
+	if cached, ok := v.folderCache[current.Path]; ok {
+		v.applyFolderResult(current, cached)
+	} else {
+		v.cachedItems = nil
+		v.clearSelection()
+		v.grid.Refresh()
+		v.scheduleLoadingIndicator()
+	}
 	v.refreshComicsAndGrid(true, func() {})
 }
 
-// refreshComicsAndGrid re-fetches the current folder's comics and
-// redraws the grid, calling then once v.cachedItems actually reflects
-// the re-fetched data.
-// comicsAndCounts bundles refreshComicsAndGrid's two fetches into one
-// worker result -- Worker.Submit's result is a single any, and both
-// values are needed together before the grid can be redrawn.
+// comicsAndCounts bundles refreshComicsAndGrid's fetches into one worker
+// result -- Worker.Submit's result is a single any. Also what
+// folderCache stores per folder path.
 type comicsAndCounts struct {
 	comics         []yacreader.Comic
 	counts         map[int64]yacreader.ComicCounts
@@ -1301,6 +1330,38 @@ type comicsAndCounts struct {
 	resumeIsFolder bool
 	resumeKey      string
 	scan           localscan.Result
+	// folders is the whole folder tree, refetched every call so
+	// YACReaderLibrary rescans show up -- see remapPath.
+	folders []yacreader.Folder
+}
+
+// applyFolderResult applies r -- a comics/scan/tree fetch for current --
+// to v's live state: rebuilds v.root and remaps v.path from r.folders
+// (see remapPath), then comics/scan/folder-progress/grid/breadcrumb.
+// Shared by refreshComicsAndGrid's completion callback and enterFolder's
+// instant cache-hit path.
+//
+// Deliberately skips "select next unread in folder" -- a cache-hit's
+// snapshot may have stale read state, and computing it from that then
+// jumping the selection again once fresh data lands would flicker.
+// Callers that want it run selectNextUnreadComic themselves afterward,
+// only once real (non-cached) data has landed.
+func (v *View) applyFolderResult(current *Node, r comicsAndCounts) {
+	if newRoot, err := BuildTree(r.folders); err == nil {
+		v.root = newRoot
+		v.path = remapPath(newRoot, v.path)
+	}
+	v.comics = r.comics
+	v.scan = r.scan
+	if !current.Unindexed && v.root != nil {
+		v.folderProgress = computeFolderProgress(v.root, r.counts)
+	}
+	v.refreshGrid()
+	if v.selected < 0 {
+		v.restoreRememberedChild(current.Path)
+	}
+	v.refreshBreadcrumb()
+	v.refreshBookmarkButton()
 }
 
 // enteringFolder distinguishes refreshComicsAndGrid calls that should
@@ -1310,13 +1371,19 @@ type comicsAndCounts struct {
 // current selection alone.
 func (v *View) refreshComicsAndGrid(enteringFolder bool, then func()) {
 	current := v.path[len(v.path)-1]
+	targetPath := current.Path
 	v.worker.Submit(func() (any, error) {
+		folders, err := v.state.FolderTree()
+		if err != nil {
+			return nil, err
+		}
+
 		if current.Unindexed {
 			scan, err := v.state.ScanFolder(current.Path, nil, nil)
 			if err != nil {
 				return nil, err
 			}
-			return comicsAndCounts{scan: scan}, nil
+			return comicsAndCounts{scan: scan, folders: folders}, nil
 		}
 
 		comics, err := v.state.ComicsInFolder(current.ID)
@@ -1334,9 +1401,16 @@ func (v *View) refreshComicsAndGrid(enteringFolder bool, then func()) {
 			return nil, err
 		}
 
-		knownDirs := make(map[string]bool, len(current.Children))
-		for _, c := range current.Children {
-			knownDirs[c.Name] = true
+		// knownDirs comes from the tree just refetched above, not
+		// current's own (possibly stale) Children -- so a folder just
+		// indexed by YACReaderLibrary isn't reported as unindexed here.
+		knownDirs := map[string]bool{}
+		if freshRoot, err := BuildTree(folders); err == nil {
+			if freshCurrent := findNode(freshRoot, current.Path); freshCurrent != nil {
+				for _, c := range freshCurrent.Children {
+					knownDirs[c.Name] = true
+				}
+			}
 		}
 		knownFiles := make(map[string]bool, len(comics))
 		for _, c := range comics {
@@ -1347,34 +1421,30 @@ func (v *View) refreshComicsAndGrid(enteringFolder bool, then func()) {
 			return nil, err
 		}
 
-		return comicsAndCounts{comics, counts, resumeOK, resumeIsFolder, resumeKey, scan}, nil
+		return comicsAndCounts{comics, counts, resumeOK, resumeIsFolder, resumeKey, scan, folders}, nil
 	}, func(result any, err error) {
 		v.dispatch(func() {
-			v.loading = false
+			stillCurrent := len(v.path) > 0 && v.path[len(v.path)-1].Path == targetPath
 			if err != nil {
+				if stillCurrent {
+					v.loadingIndicator.Hide()
+				}
 				dialog.ShowError(err, v.win)
 				return
 			}
 			r := result.(comicsAndCounts)
-			v.comics = r.comics
-			v.scan = r.scan
-			if !current.Unindexed && v.root != nil {
-				v.folderProgress = computeFolderProgress(v.root, r.counts)
+			v.folderCache[targetPath] = r
+			// Only touch the live display if still on this folder --
+			// otherwise this outdated result would flash over whatever's
+			// actually being shown.
+			if stillCurrent {
+				v.applyFolderResult(current, r)
+				// Only fresh data is trusted to place the "next unread"
+				// cursor -- see applyFolderResult's doc comment.
+				if enteringFolder && v.selectNextUnread {
+					v.selectNextUnreadComic(r.resumeOK, r.resumeIsFolder, r.resumeKey)
+				}
 			}
-			v.refreshGrid()
-			// Runs before restoreRememberedChild, and unconditionally (no
-			// v.selected<0 guard): for other enteringFolder callers
-			// v.selected is already -1 here (different folder, identity-
-			// preserve found nothing), and for View.Refresh it overrides
-			// the just-closed comic's own preserved selection on purpose.
-			if enteringFolder && v.selectNextUnread {
-				v.selectNextUnreadComic(r.resumeOK, r.resumeIsFolder, r.resumeKey)
-			}
-			if v.selected < 0 {
-				v.restoreRememberedChild(current.Path)
-			}
-			v.refreshBreadcrumb()
-			v.refreshBookmarkButton()
 			then()
 		})
 	})
@@ -1473,6 +1543,7 @@ func (v *View) restoreRememberedChild(parentPath string) {
 }
 
 func (v *View) refreshGrid() {
+	v.loadingIndicator.Hide()
 	priorKey, hadSelection := v.selectedKey()
 	v.cachedItems = buildItems(v.path, v.comics, v.scan, v.unreadFirst, v.hideDuplicateSeriesNames, v.hideFileExtensions)
 	v.clearSelection()

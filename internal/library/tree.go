@@ -83,3 +83,38 @@ func FindPathChain(root *Node, target string) []*Node {
 	}
 	return nil
 }
+
+// findNode returns the node at path within root's tree, or nil if none
+// matches -- FindPathChain's last element, for a caller that only needs
+// the target node itself, not the whole ancestor chain.
+func findNode(root *Node, path string) *Node {
+	chain := FindPathChain(root, path)
+	if chain == nil {
+		return nil
+	}
+	return chain[len(chain)-1]
+}
+
+// remapPath rebuilds oldPath's *Node chain against newRoot, a freshly
+// rebuilt tree, so a folder-tree refetch doesn't leave v.path holding
+// stale Node objects. Trailing synthetic (Unindexed) segments aren't in
+// library.ydb's folder table, so they're kept as-is after the real
+// prefix. Falls back to newRoot alone if the deepest real folder no
+// longer exists (renamed/moved/deleted since it was entered).
+func remapPath(newRoot *Node, oldPath []*Node) []*Node {
+	realEnd := len(oldPath)
+	for i, n := range oldPath {
+		if n.Unindexed {
+			realEnd = i
+			break
+		}
+	}
+	if realEnd == 0 {
+		return oldPath
+	}
+	chain := FindPathChain(newRoot, oldPath[realEnd-1].Path)
+	if chain == nil {
+		return []*Node{newRoot}
+	}
+	return append(chain, oldPath[realEnd:]...)
+}
