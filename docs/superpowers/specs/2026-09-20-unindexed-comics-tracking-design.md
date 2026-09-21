@@ -36,8 +36,8 @@ metadata and immediately close again."
 // paying for a full Session (its decode cache/prefetch workers) or for
 // decoding any actual page pixels. Listing an archive's entries (what
 // Pages() reports) never decodes page data itself, in either OpenZip or
-// OpenRar. Errors on zero readable pages, matching Open/OpenUntracked's
-// own "no readable pages in archive" check -- an empty archive is treated
+// OpenRar. Errors on zero readable pages, matching Open's own "no
+// readable pages in archive" check -- an empty archive is treated
 // the same way here as it would be if actually opened for reading, so
 // ScanFolder drops it from the scan the same way it drops a file whose
 // hash it couldn't compute (see Non-goals), rather than reporting a
@@ -82,6 +82,15 @@ func DecodeCoverPage(path string) (image.Image, error) {
 `OpenUntracked` is deleted (with its test): once `OpenUnindexedComic` has a hash in hand, it calls the
 existing `Open` instead (see below) — there is no longer any caller that opens a comic with literally no
 progress tracking at all, so the hash-less code path is dead.
+
+`Open` itself has never guarded against a nil `store` (`AdoptIfNotPending`/`store.Get` would nil-pointer-panic
+immediately) — the `if s.progress == nil { ... }` early-return guards in `SetCurrentPage`, and the identical
+guards at the top of `MarkRead`/`MarkUnread`, exist solely to support a `Session` built by `OpenUntracked`
+(the only constructor that ever left `progress` nil). With `OpenUntracked` gone, `Open` is the only
+constructor, `s.progress` is therefore always non-nil for any `Session` that exists, and these guards become
+permanently unreachable. They're removed along with `OpenUntracked`, restoring `SetCurrentPage`/`MarkRead`/
+`MarkUnread` to their pre-`OpenUntracked` form (unconditional `s.progress`/`s.writer` use) rather than keeping
+dead defensive code around.
 
 ## engine/localscan: `ScannedFile` replaces the bare file-name list
 
@@ -447,9 +456,12 @@ initial-Read display; matches today's behavior).
   unindexed file's content hash happens to equal a still-present stale real comic's hash — `keyOf` avoids the
   selection-identity consequence of this (see above), but `coverLoader`'s `pending`/cache maps are still keyed
   purely by hash across both `load` and `loadArchiveCover`, so in this narrow, already-non-goaled scenario
-  whichever of the two decode paths starts first "wins" and the other's caller briefly sees that source's
-  result instead of its own. Self-corrects on the next redraw once the in-flight decode finishes and both
-  tiles' `coverHash` checks re-run.
+  whichever of the two decode paths starts first "wins": its result is what gets stored in `coverCache` under
+  the shared hash. This is not self-correcting — `coverCache` has no invalidation, so every later redraw for
+  *either* tile calls `v.covers.get(hash)`, gets a hit, and renders that same (possibly wrong-source) cached
+  image directly, with no re-decode. It persists until that cache entry is evicted (LRU-capacity-driven, not
+  deterministic) or the app restarts — accepted as part of the same already-non-goaled rename scenario, not a
+  new risk this design introduces on its own.
 
 ## Testing
 
@@ -471,4 +483,7 @@ initial-Read display; matches today's behavior).
   design); `updateItem` table-driven cases for `HasProgress=false` (placeholder), `HasProgress=true,
   Read=false` ("Page N of M" + fraction), `HasProgress=true, Read=true` (full bar), and (defensively)
   `HasProgress=true, NumPages<=0`; `coverLoader`'s `loadArchiveCover`/`loadWith` refactor tested with an
-  injected fake `decodeArchive`, including the in-flight-dedup case already covered for `load`.
+  injected fake `decodeArchive`, including the in-flight-dedup case already covered for `load`. The existing
+  `fakeEngine.OpenUnindexedComic` test double and `TestActivateItem_UnindexedComic_CallsOnOpenUnindexedComic`
+  (currently asserting a 2-field `openUnindexedCall{folderPath, fileName}`) are updated for the new 3-arg/hash
+  signature.
