@@ -486,6 +486,11 @@ type View struct {
 	libraryName              string
 	cachedItems              []gridItem
 
+	// loading is true from the moment a folder-entering navigation (see
+	// enterFolder) mutates v.path until its refreshComicsAndGrid fetch
+	// lands. While true, activateItem/openBreadcrumb ignore further input
+	loading bool
+
 	// folderProgress holds every folder's recursive read-completion (see
 	// computeFolderProgress), keyed by folder ID -- recomputed alongside
 	// v.comics in refreshComicsAndGrid so folder tiles' progress bars
@@ -1101,7 +1106,7 @@ func (v *View) clearSelection() {
 // selectIndex's clamping, since Enter with nothing selected (idx == -1)
 // must do nothing, not clamp up to 0 and open whatever sits there.
 func (v *View) activateItem(idx int) {
-	if idx < 0 || idx >= len(v.cachedItems) {
+	if v.loading || idx < 0 || idx >= len(v.cachedItems) {
 		return
 	}
 	v.selectIndex(idx)
@@ -1252,16 +1257,34 @@ func (v *View) notifyFolderChanged() {
 }
 
 func (v *View) openFolder(n *Node) {
-	current := v.path[len(v.path)-1]
-	v.folderChildMemory[current.Path] = n.Path
-	v.path = append(v.path, n)
-	v.notifyFolderChanged()
-	v.refreshComicsAndGrid(true, func() {})
+	v.enterFolder(func() {
+		current := v.path[len(v.path)-1]
+		v.folderChildMemory[current.Path] = n.Path
+		v.path = append(v.path, n)
+	})
 }
 
 func (v *View) openBreadcrumb(index int) {
-	v.path = v.path[:index+1]
+	v.enterFolder(func() {
+		v.path = v.path[:index+1]
+	})
+}
+
+// enterFolder mutates v.path via mutatePath, then immediately blanks the
+// grid and blocks further navigation input (see loading) until the
+// resulting refreshComicsAndGrid fetch lands. A no-op while a previous
+// enterFolder is still in flight. Without this, a slow fetch can live
+// the old grid still interactable.
+func (v *View) enterFolder(mutatePath func()) {
+	if v.loading {
+		return
+	}
+	mutatePath()
 	v.notifyFolderChanged()
+	v.loading = true
+	v.cachedItems = nil
+	v.clearSelection()
+	v.grid.Refresh()
 	v.refreshComicsAndGrid(true, func() {})
 }
 
@@ -1327,6 +1350,7 @@ func (v *View) refreshComicsAndGrid(enteringFolder bool, then func()) {
 		return comicsAndCounts{comics, counts, resumeOK, resumeIsFolder, resumeKey, scan}, nil
 	}, func(result any, err error) {
 		v.dispatch(func() {
+			v.loading = false
 			if err != nil {
 				dialog.ShowError(err, v.win)
 				return
@@ -1385,9 +1409,7 @@ func (v *View) NavigateToPath(path string) {
 	if chain == nil {
 		return
 	}
-	v.path = chain
-	v.notifyFolderChanged()
-	v.refreshComicsAndGrid(true, func() {})
+	v.enterFolder(func() { v.path = chain })
 }
 
 // toggleBookmark is bookmarkBtn's tap handler: reports the current

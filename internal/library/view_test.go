@@ -2138,6 +2138,64 @@ func TestActivateItem_Folder_SelectsAndDescends(t *testing.T) {
 	}
 }
 
+// TestActivateItem_IgnoredWhileEnteringFolder is a regression test for a
+// real bug: entering a folder mutates v.path immediately but its
+// contents only load once refreshComicsAndGrid's background fetch lands
+// (slow for an unindexed folder's disk scan) -- with nothing to stop it,
+// a stray tap on the still-visible previous folder's tiles during that
+// wait pushed another path segment onto v.path relative to whatever it
+// had already become, corrupting the breadcrumb (e.g.
+// "root/A/B" -> "root/A/B/B" from two taps landing on the same stale
+// tile). Exploits newTestView's dispatch override (a channel drained
+// on-demand) to hold refreshComicsAndGrid's fetch "in flight" without an
+// artificial delay.
+func TestActivateItem_IgnoredWhileEnteringFolder(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "A", Path: "/A"},
+			{ID: 3, ParentID: 1, Name: "B", Path: "/B"},
+		},
+		comics: map[int64][]yacreader.Comic{},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending) // folder tree load
+	drainOne(t, pending) // root's comics load
+
+	if len(v.cachedItems) != 2 {
+		t.Fatalf("cachedItems = %+v, want 2 folders (A, B)", v.cachedItems)
+	}
+
+	v.activateItem(0) // enter "A" -- its fetch is queued but not yet drained
+	if !v.loading {
+		t.Fatal("v.loading should be true immediately after entering a folder, before its fetch lands")
+	}
+	if v.cachedItems != nil {
+		t.Errorf("cachedItems = %+v, want nil immediately after entering a folder", v.cachedItems)
+	}
+	if len(v.path) != 2 || v.path[1].Name != "A" {
+		t.Fatalf("v.path = %+v, want [root A]", v.path)
+	}
+
+	// A stray tap (or rapid double-tap) while "A"'s fetch is still
+	// pending must be a complete no-op.
+	v.activateItem(1)
+	if len(v.path) != 2 || v.path[1].Name != "A" {
+		t.Errorf("v.path = %+v after a tap while loading, want unchanged [root A]", v.path)
+	}
+
+	drainOne(t, pending) // "A"'s fetch lands
+	if v.loading {
+		t.Error("v.loading should be false once the fetch lands")
+	}
+}
+
 func TestActivateItem_UnindexedComic_CallsOnOpenUnindexedComic(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}}}
