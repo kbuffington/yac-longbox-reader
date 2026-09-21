@@ -88,16 +88,26 @@ type Engine interface {
 	SetFolderRead(folderID int64, read bool) error
 	// FolderResumeChild: see resumeSelectionIndex.
 	FolderResumeChild(folderPath string) (isFolder bool, key string, ok bool, err error)
-	// ScanFolder/OpenUnindexedComic: see docs/superpowers/specs/2026-09-20-unindexed-comics-design.md.
+	// ScanFolder/OpenUnindexedComic/UnindexedComicPath: see
+	// docs/superpowers/specs/2026-09-20-unindexed-comics-tracking-design.md.
 	ScanFolder(folderPath string, knownDirs, knownFiles map[string]bool) (localscan.Result, error)
-	OpenUnindexedComic(folderPath, fileName string) (image.Image, error)
+	OpenUnindexedComic(folderPath, fileName, hash string) (image.Image, error)
+	UnindexedComicPath(folderPath, fileName string) string
 }
 
 // UnindexedComic identifies a comic archive found on disk that library.ydb
-// hasn't indexed yet -- no hash, no cover, no read/progress state.
+// hasn't indexed yet. Hash/NumPages are always populated (see
+// enginestate.State.ScanFolder); HasProgress/CurrentPage/Read reflect any
+// local progress from reading it while still unindexed.
 type UnindexedComic struct {
 	Name       string // file name, e.g. "Saga 05.cbz"
 	FolderPath string // library-relative path of the folder it's directly inside
+	Hash       string
+	NumPages   int
+
+	HasProgress bool
+	CurrentPage int
+	Read        bool
 }
 
 type gridItem struct {
@@ -155,10 +165,14 @@ func (e comicEntry) sortKey() string {
 	return e.unindexed.Name
 }
 
-// read reports the entry's read status for unreadFirst ordering -- an
-// unindexed comic has no comic_info row, so it's always treated as unread.
+// read reports the entry's read status for unreadFirst ordering. An
+// unindexed comic reflects its own locally-tracked Read (false with no
+// local progress yet).
 func (e comicEntry) read() bool {
-	return e.real != nil && e.real.Read
+	if e.real != nil {
+		return e.real.Read
+	}
+	return e.unindexed.Read
 }
 
 // buildItems returns the current folder's (path's last entry) child
@@ -190,8 +204,12 @@ func buildItems(path []*Node, comics []yacreader.Comic, scan localscan.Result, u
 	for i := range sortedComics {
 		entries = append(entries, comicEntry{real: &sortedComics[i]})
 	}
-	for _, name := range scan.Files {
-		entries = append(entries, comicEntry{unindexed: &UnindexedComic{Name: name, FolderPath: current.Path}})
+	for _, f := range scan.Files {
+		entries = append(entries, comicEntry{unindexed: &UnindexedComic{
+			Name: f.Name, FolderPath: current.Path,
+			Hash: f.Hash, NumPages: f.NumPages,
+			HasProgress: f.HasProgress, CurrentPage: f.CurrentPage, Read: f.Read,
+		}})
 	}
 	sort.Slice(entries, func(i, j int) bool {
 		if unreadFirst && entries[i].read() != entries[j].read() {
@@ -451,7 +469,7 @@ type View struct {
 	covers *coverLoader
 
 	onOpenComic          func(yacreader.Comic)
-	onOpenUnindexedComic func(folderPath, fileName string)
+	onOpenUnindexedComic func(folderPath, fileName, hash string)
 
 	initialFolderPath  string
 	onFolderChanged    func(string)
@@ -581,8 +599,8 @@ type Options struct {
 	// OnOpenComic is called when a comic tile is tapped.
 	OnOpenComic func(yacreader.Comic)
 	// OnOpenUnindexedComic is called when an unindexed comic tile is
-	// tapped -- see docs/superpowers/specs/2026-09-20-unindexed-comics-design.md.
-	OnOpenUnindexedComic func(folderPath, fileName string)
+	// tapped -- see docs/superpowers/specs/2026-09-20-unindexed-comics-tracking-design.md.
+	OnOpenUnindexedComic func(folderPath, fileName, hash string)
 	// InitialFolderPath, if it matches a folder in the loaded tree, is
 	// opened instead of the root.
 	InitialFolderPath string
@@ -919,9 +937,7 @@ func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
 			}
 			t.setFolderStack(true)
 		} else {
-			// was showing a comic cover, or an unindexed comic's file icon
-			// (the latter also clears coverHash, so checking Resource too
-			// is what catches that transition) -- switch to the folder icon.
+			// was showing a comic cover, so switch to the folder icon.
 			if t.coverHash != "" || t.image.Resource != theme.FolderIcon() {
 				t.coverHash = ""
 				t.image.Resource = theme.FolderIcon()
@@ -948,21 +964,32 @@ func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
 		}
 
 	case item.unindexedComic != nil:
-		if t.coverHash != "" || t.image.Resource != theme.FileIcon() {
-			t.coverHash = ""
-			t.image.Resource = theme.FileIcon()
-			t.image.Image = nil
-			t.image.File = ""
-			t.image.Refresh()
+		uc := item.unindexedComic
+		if t.coverHash != uc.Hash {
+			v.setTileCoverUnindexed(t, uc)
 		}
 		t.setFolderStack(false)
 		if t.label.Text != item.displayLabel {
 			t.label.SetText(item.displayLabel)
 		}
-		if t.statusLabel.Text != unindexedStatusText {
-			t.statusLabel.SetText(unindexedStatusText)
+		status, fraction, visible := unindexedStatusText, 0.0, false
+		if uc.HasProgress {
+			switch {
+			case uc.Read:
+				status, fraction, visible = "Read", 1, true
+			case uc.NumPages <= 0:
+				// Shouldn't happen (ScanFolder drops files PageCount fails
+				// on) -- guarded like progressFraction to avoid div-by-zero.
+				status, visible = fmt.Sprintf("Page %d", uc.CurrentPage+1), true
+			default:
+				status = fmt.Sprintf("Page %d of %d", uc.CurrentPage+1, uc.NumPages)
+				fraction, visible = float64(uc.CurrentPage+1)/float64(uc.NumPages), true
+			}
 		}
-		t.setProgress(0, false)
+		if t.statusLabel.Text != status {
+			t.statusLabel.SetText(status)
+		}
+		t.setProgress(fraction, visible)
 		t.setUnindexed(true)
 		t.onTapped = func() { v.activateItem(id) }
 		t.onTappedSecondary = nil
@@ -1083,7 +1110,7 @@ func (v *View) activateItem(idx int) {
 	case item.folder != nil:
 		v.openFolder(item.folder)
 	case item.unindexedComic != nil:
-		v.onOpenUnindexedComic(item.unindexedComic.FolderPath, item.unindexedComic.Name)
+		v.onOpenUnindexedComic(item.unindexedComic.FolderPath, item.unindexedComic.Name, item.unindexedComic.Hash)
 	default:
 		v.onOpenComic(*item.comic)
 	}
@@ -1158,6 +1185,32 @@ func (v *View) setTileCover(t *tile, hash string) {
 	v.covers.load(hash, v.state.CoverPath(hash), func(img image.Image, ok bool) {
 		v.dispatch(func() {
 			if t.coverHash != hash {
+				return
+			}
+			if ok {
+				t.setCoverImage(img)
+			} else {
+				t.setCoverBroken()
+			}
+		})
+	})
+}
+
+// setTileCoverUnindexed mirrors setTileCover, decoding an unindexed
+// comic's own first page as its cover instead of reading a
+// covers/<hash>.jpg file library.ydb hasn't generated yet. Same v.covers
+// cache, keyed by the real hash, so it's reused once indexed for real.
+func (v *View) setTileCoverUnindexed(t *tile, item *UnindexedComic) {
+	t.coverHash = item.Hash
+	if img, ok := v.covers.get(item.Hash); ok {
+		t.setCoverImage(img)
+		return
+	}
+	t.setCoverPlaceholder()
+	path := v.state.UnindexedComicPath(item.FolderPath, item.Name)
+	v.covers.loadArchiveCover(item.Hash, path, func(img image.Image, ok bool) {
+		v.dispatch(func() {
+			if t.coverHash != item.Hash {
 				return
 			}
 			if ok {

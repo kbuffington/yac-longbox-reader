@@ -323,7 +323,7 @@ type tile struct {
 
 func newTile() *tile {
 	img := canvas.NewImageFromResource(theme.FolderIcon())
-	img.FillMode = canvas.ImageFillStretch
+	img.FillMode = canvas.ImageFillOriginal
 	img.SetMinSize(fyne.NewSize(tileImageWidth, tileImageHeight))
 	img.ScaleMode = canvas.ImageScaleFastest
 

@@ -537,7 +537,7 @@ func (a *application) openComicInReader(c yacreader.Comic, landOnLastPageIfRead 
 // second caller needing a shared helper with varying behavior. Reading
 // preferences (background color, page mode, spread/border detection,
 // etc.) still come from a.cfg like any other comic.
-func (a *application) onOpenUnindexedComic(folderPath, fileName string) {
+func (a *application) onOpenUnindexedComic(folderPath, fileName, hash string) {
 	title := stripKnownExtension(fileName)
 
 	loading := reader.NewLoading(title, "", a.win, a.cfg.ReaderBackgroundBlack, fyne.Do)
@@ -545,7 +545,7 @@ func (a *application) onOpenUnindexedComic(folderPath, fileName string) {
 	applyTitleBarDarkMode(a.cfg.ReaderBackgroundBlack)
 
 	a.worker.Submit(func() (any, error) {
-		img, err := a.state.OpenUnindexedComic(folderPath, fileName)
+		img, err := a.state.OpenUnindexedComic(folderPath, fileName, hash)
 		if err != nil && !errors.Is(err, comic.ErrPageLoadFailed) {
 			return nil, err
 		}

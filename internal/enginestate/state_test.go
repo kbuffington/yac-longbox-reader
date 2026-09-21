@@ -921,22 +921,32 @@ func TestFolderResumeChild_WrapsProgressStore(t *testing.T) {
 	}
 }
 
+// writeSampleCbz copies the shared 5-page test fixture to path -- ScanFolder
+// now opens every scanned file for real (comic.PageCount), so fixtures need
+// a real archive, not junk bytes.
+func writeSampleCbz(t *testing.T, path string) {
+	t.Helper()
+	data, err := os.ReadFile("../../engine/archive/testdata/sample.cbz")
+	if err != nil {
+		t.Fatalf("read sample.cbz fixture: %v", err)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
 func TestScanFolder_ReportsUnindexedDirsAndFiles(t *testing.T) {
 	dir := newTestLibrary(t)
 	root := filepath.Dir(dir)
 	// newTestLibrary already has a "Saga" folder (indexed) containing
 	// "Saga 01.cbz" (indexed). Add an extra file there, plus a whole new
 	// sibling folder with its own comic, neither known to library.ydb.
-	if err := os.WriteFile(filepath.Join(root, "Saga", "Saga 02.cbz"), []byte("x"), 0o644); err != nil {
-		t.Fatalf("write Saga 02.cbz: %v", err)
-	}
+	writeSampleCbz(t, filepath.Join(root, "Saga", "Saga 02.cbz"))
 	newSeriesDir := filepath.Join(root, "NewSeries")
 	if err := os.MkdirAll(newSeriesDir, 0o755); err != nil {
 		t.Fatalf("mkdir NewSeries: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(newSeriesDir, "New 01.cbz"), []byte("x"), 0o644); err != nil {
-		t.Fatalf("write New 01.cbz: %v", err)
-	}
+	writeSampleCbz(t, filepath.Join(newSeriesDir, "New 01.cbz"))
 
 	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
 	if err != nil {
@@ -948,8 +958,17 @@ func TestScanFolder_ReportsUnindexedDirsAndFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ScanFolder(/Saga) error = %v", err)
 	}
-	if len(res.Files) != 1 || res.Files[0] != "Saga 02.cbz" {
-		t.Errorf("ScanFolder(/Saga).Files = %v, want [Saga 02.cbz]", res.Files)
+	if len(res.Files) != 1 || res.Files[0].Name != "Saga 02.cbz" {
+		t.Fatalf("ScanFolder(/Saga).Files = %+v, want [Saga 02.cbz]", res.Files)
+	}
+	if res.Files[0].Hash == "" {
+		t.Error("ScanFolder(/Saga).Files[0].Hash is empty, want a computed hash")
+	}
+	if res.Files[0].NumPages != 5 {
+		t.Errorf("ScanFolder(/Saga).Files[0].NumPages = %d, want 5", res.Files[0].NumPages)
+	}
+	if res.Files[0].HasProgress {
+		t.Error("ScanFolder(/Saga).Files[0].HasProgress = true, want false (never opened)")
 	}
 
 	res, err = s.ScanFolder("/", map[string]bool{"Saga": true}, map[string]bool{})
@@ -961,19 +980,19 @@ func TestScanFolder_ReportsUnindexedDirsAndFiles(t *testing.T) {
 	}
 }
 
-func TestOpenUnindexedComic_OpensAndNavigates(t *testing.T) {
+// TestScanFolder_DropsFileThatFailsToOpen confirms a listed file that
+// isn't actually a valid archive (ComputeHash succeeds on any bytes, but
+// PageCount fails to open it) is dropped, not returned with a zero
+// Hash/NumPages.
+func TestScanFolder_DropsFileThatFailsToOpen(t *testing.T) {
 	dir := newTestLibrary(t)
 	root := filepath.Dir(dir)
 	newSeriesDir := filepath.Join(root, "NewSeries")
 	if err := os.MkdirAll(newSeriesDir, 0o755); err != nil {
 		t.Fatalf("mkdir NewSeries: %v", err)
 	}
-	data, err := os.ReadFile("../../engine/archive/testdata/sample.cbz")
-	if err != nil {
-		t.Fatalf("read sample.cbz fixture: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(newSeriesDir, "New 01.cbz"), data, 0o644); err != nil {
-		t.Fatalf("write New 01.cbz: %v", err)
+	if err := os.WriteFile(filepath.Join(newSeriesDir, "Junk.cbz"), []byte("not a real archive"), 0o644); err != nil {
+		t.Fatalf("write Junk.cbz: %v", err)
 	}
 
 	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
@@ -982,7 +1001,68 @@ func TestOpenUnindexedComic_OpensAndNavigates(t *testing.T) {
 	}
 	defer s.Close()
 
-	img, err := s.OpenUnindexedComic("/NewSeries", "New 01.cbz")
+	res, err := s.ScanFolder("/NewSeries", map[string]bool{}, map[string]bool{})
+	if err != nil {
+		t.Fatalf("ScanFolder(/NewSeries) error = %v", err)
+	}
+	if len(res.Files) != 0 {
+		t.Errorf("ScanFolder(/NewSeries).Files = %+v, want empty (Junk.cbz fails comic.PageCount)", res.Files)
+	}
+}
+
+// TestScanFolder_MergesExistingLocalProgress confirms a scanned file with
+// an existing local progress.Store row reports it via
+// HasProgress/CurrentPage/Read.
+func TestScanFolder_MergesExistingLocalProgress(t *testing.T) {
+	dir := newTestLibrary(t)
+	root := filepath.Dir(dir)
+	newSeriesDir := filepath.Join(root, "NewSeries")
+	if err := os.MkdirAll(newSeriesDir, 0o755); err != nil {
+		t.Fatalf("mkdir NewSeries: %v", err)
+	}
+	writeSampleCbz(t, filepath.Join(newSeriesDir, "New 01.cbz"))
+
+	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	res, err := s.ScanFolder("/NewSeries", map[string]bool{}, map[string]bool{})
+	if err != nil || len(res.Files) != 1 {
+		t.Fatalf("ScanFolder(/NewSeries) = %+v, %v", res, err)
+	}
+	hash := res.Files[0].Hash
+
+	if err := s.progress.SetCurrentPage(hash, 3); err != nil {
+		t.Fatalf("progress.SetCurrentPage() error = %v", err)
+	}
+
+	res, err = s.ScanFolder("/NewSeries", map[string]bool{}, map[string]bool{})
+	if err != nil || len(res.Files) != 1 {
+		t.Fatalf("ScanFolder(/NewSeries) (2nd) = %+v, %v", res, err)
+	}
+	if !res.Files[0].HasProgress || res.Files[0].CurrentPage != 3 || res.Files[0].Read {
+		t.Errorf("ScanFolder(/NewSeries).Files[0] = %+v, want HasProgress=true CurrentPage=3 Read=false", res.Files[0])
+	}
+}
+
+func TestOpenUnindexedComic_OpensAndNavigates(t *testing.T) {
+	dir := newTestLibrary(t)
+	root := filepath.Dir(dir)
+	newSeriesDir := filepath.Join(root, "NewSeries")
+	if err := os.MkdirAll(newSeriesDir, 0o755); err != nil {
+		t.Fatalf("mkdir NewSeries: %v", err)
+	}
+	writeSampleCbz(t, filepath.Join(newSeriesDir, "New 01.cbz"))
+
+	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	img, err := s.OpenUnindexedComic("/NewSeries", "New 01.cbz", "new-01-hash")
 	if err != nil {
 		t.Fatalf("OpenUnindexedComic() error = %v", err)
 	}
@@ -992,7 +1072,7 @@ func TestOpenUnindexedComic_OpensAndNavigates(t *testing.T) {
 	if s.PageCount() != 5 {
 		t.Fatalf("PageCount() = %d, want 5", s.PageCount())
 	}
-	if _, err := s.OpenUnindexedComic("/NewSeries", "New 01.cbz"); err == nil {
+	if _, err := s.OpenUnindexedComic("/NewSeries", "New 01.cbz", "new-01-hash"); err == nil {
 		t.Error("second OpenUnindexedComic() while one is open error = nil, want non-nil")
 	}
 }
@@ -1004,13 +1084,7 @@ func TestOpenUnindexedComic_CloseComic_DoesNotBumpFolderResume(t *testing.T) {
 	if err := os.MkdirAll(newSeriesDir, 0o755); err != nil {
 		t.Fatalf("mkdir NewSeries: %v", err)
 	}
-	data, err := os.ReadFile("../../engine/archive/testdata/sample.cbz")
-	if err != nil {
-		t.Fatalf("read sample.cbz fixture: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(newSeriesDir, "New 01.cbz"), data, 0o644); err != nil {
-		t.Fatalf("write New 01.cbz: %v", err)
-	}
+	writeSampleCbz(t, filepath.Join(newSeriesDir, "New 01.cbz"))
 
 	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
 	if err != nil {
@@ -1018,7 +1092,7 @@ func TestOpenUnindexedComic_CloseComic_DoesNotBumpFolderResume(t *testing.T) {
 	}
 	defer s.Close()
 
-	if _, err := s.OpenUnindexedComic("/NewSeries", "New 01.cbz"); err != nil {
+	if _, err := s.OpenUnindexedComic("/NewSeries", "New 01.cbz", "new-01-hash"); err != nil {
 		t.Fatalf("OpenUnindexedComic() error = %v", err)
 	}
 	if err := s.CloseComic(); err != nil {
@@ -1030,6 +1104,124 @@ func TestOpenUnindexedComic_CloseComic_DoesNotBumpFolderResume(t *testing.T) {
 		t.Fatalf("GetFolderResume() error = %v", err)
 	}
 	if ok {
-		t.Error("GetFolderResume(/NewSeries) ok = true, want false (untracked session must not write a resume pointer)")
+		t.Error("GetFolderResume(/NewSeries) ok = true, want false (an unindexed-comic session must not write a resume pointer)")
+	}
+}
+
+// TestOpenUnindexedComic_ProgressPersistsAcrossReopen confirms closing an
+// unindexed comic leaves a local progress row behind, and reopening it
+// resumes from that saved position.
+func TestOpenUnindexedComic_ProgressPersistsAcrossReopen(t *testing.T) {
+	dir := newTestLibrary(t)
+	root := filepath.Dir(dir)
+	newSeriesDir := filepath.Join(root, "NewSeries")
+	if err := os.MkdirAll(newSeriesDir, 0o755); err != nil {
+		t.Fatalf("mkdir NewSeries: %v", err)
+	}
+	writeSampleCbz(t, filepath.Join(newSeriesDir, "New 01.cbz"))
+
+	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	if _, err := s.OpenUnindexedComic("/NewSeries", "New 01.cbz", "new-01-hash"); err != nil {
+		t.Fatalf("OpenUnindexedComic() error = %v", err)
+	}
+	if _, err := s.NextPage(); err != nil {
+		t.Fatalf("NextPage() error = %v", err)
+	}
+	if err := s.CloseComic(); err != nil {
+		t.Fatalf("CloseComic() error = %v", err)
+	}
+
+	rec, ok, err := s.progress.Get("new-01-hash")
+	if err != nil || !ok {
+		t.Fatalf("progress.Get() = %+v, %v, %v; want a saved record", rec, ok, err)
+	}
+	if rec.CurrentPage != 1 {
+		t.Errorf("saved CurrentPage = %d, want 1", rec.CurrentPage)
+	}
+
+	if _, err := s.OpenUnindexedComic("/NewSeries", "New 01.cbz", "new-01-hash"); err != nil {
+		t.Fatalf("second OpenUnindexedComic() error = %v", err)
+	}
+	if s.CurrentPage() != 1 {
+		t.Errorf("CurrentPage() after reopen = %d, want 1 (resumed from saved progress)", s.CurrentPage())
+	}
+}
+
+// TestOpenUnindexedComic_ThenIndexed_AdoptsLocalProgress confirms the
+// end-to-end transition: a comic read while unindexed, then indexed and
+// reopened via OpenComic, keeps its local progress and successfully
+// checkpoints it to library.ydb now that a comic_info row exists.
+func TestOpenUnindexedComic_ThenIndexed_AdoptsLocalProgress(t *testing.T) {
+	dir := newTestLibrary(t)
+	root := filepath.Dir(dir)
+	newSeriesDir := filepath.Join(root, "NewSeries")
+	if err := os.MkdirAll(newSeriesDir, 0o755); err != nil {
+		t.Fatalf("mkdir NewSeries: %v", err)
+	}
+	writeSampleCbz(t, filepath.Join(newSeriesDir, "New 01.cbz"))
+
+	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	if _, err := s.OpenUnindexedComic("/NewSeries", "New 01.cbz", "new-01-hash"); err != nil {
+		t.Fatalf("OpenUnindexedComic() error = %v", err)
+	}
+	if _, err := s.NextPage(); err != nil {
+		t.Fatalf("NextPage() error = %v", err)
+	}
+	if err := s.CloseComic(); err != nil {
+		t.Fatalf("CloseComic() error = %v", err)
+	}
+
+	// Simulate YACReaderLibrary indexing "New 01.cbz" for real.
+	db, err := sql.Open("sqlite", filepath.Join(dir, "library.ydb"))
+	if err != nil {
+		t.Fatalf("sql.Open() error = %v", err)
+	}
+	if _, err := db.Exec(`
+		INSERT INTO folder (id, parentId, name, path) VALUES (3, 1, 'NewSeries', '/NewSeries');
+		INSERT INTO comic_info (id, title, numPages, hash, currentPage, read) VALUES (2, 'New 01', 5, 'new-01-hash', 1, 0);
+		INSERT INTO comic (id, parentId, comicInfoId, fileName, path) VALUES (2, 3, 2, 'New 01.cbz', '/NewSeries/New 01.cbz');
+	`); err != nil {
+		db.Close()
+		t.Fatalf("seed indexed comic: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close seed db: %v", err)
+	}
+
+	comics, err := s.ComicsInFolder(3)
+	if err != nil || len(comics) != 1 {
+		t.Fatalf("ComicsInFolder(3) = %+v, %v", comics, err)
+	}
+	if _, err := s.OpenComic(comics[0]); err != nil {
+		t.Fatalf("OpenComic() error = %v", err)
+	}
+	if s.CurrentPage() != 1 {
+		t.Errorf("CurrentPage() after indexing = %d, want 1 (local progress from before indexing must survive)", s.CurrentPage())
+	}
+	if err := s.CloseComic(); err != nil {
+		t.Fatalf("CloseComic() error = %v", err)
+	}
+
+	verifyDB, err := yacreader.Open(filepath.Join(dir, "library.ydb"))
+	if err != nil {
+		t.Fatalf("yacreader.Open() (verify) error = %v", err)
+	}
+	defer verifyDB.Close()
+	updated, err := verifyDB.ComicsInFolder(3)
+	if err != nil || len(updated) != 1 {
+		t.Fatalf("verify ComicsInFolder(3) = %+v, %v", updated, err)
+	}
+	if updated[0].CurrentPage != 1 {
+		t.Errorf("library.ydb CurrentPage = %d, want 1 (checkpoint should now succeed, the comic_info row exists)", updated[0].CurrentPage)
 	}
 }

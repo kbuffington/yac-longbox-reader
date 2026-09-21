@@ -487,6 +487,62 @@ func TestOpenArchive_UnsupportedExtension(t *testing.T) {
 	}
 }
 
+func TestPageCount(t *testing.T) {
+	if got, err := PageCount("../archive/testdata/sample.cbz"); err != nil || got != 5 {
+		t.Errorf("PageCount(sample.cbz) = %d, %v, want 5, nil", got, err)
+	}
+	if got, err := PageCount("../archive/testdata/sample.cbr"); err != nil || got != 5 {
+		t.Errorf("PageCount(sample.cbr) = %d, %v, want 5, nil", got, err)
+	}
+	if _, err := PageCount("../archive/testdata/corrupt.cbz"); err == nil {
+		t.Error("PageCount(corrupt.cbz) error = nil, want non-nil")
+	}
+
+	zipPath := filepath.Join(t.TempDir(), "empty.cbz")
+	f, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatalf("os.Create() error = %v", err)
+	}
+	zw := zip.NewWriter(f)
+	w, err := zw.Create("notes.txt")
+	if err != nil {
+		t.Fatalf("zip.Create() error = %v", err)
+	}
+	if _, err := w.Write([]byte("not a page")); err != nil {
+		t.Fatalf("write zip entry: %v", err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("zip.Close() error = %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close zip file: %v", err)
+	}
+	if _, err := PageCount(zipPath); err == nil {
+		t.Error("PageCount(empty.cbz) error = nil, want non-nil for zero recognized pages")
+	} else if !strings.Contains(err.Error(), "no readable pages") {
+		t.Errorf("PageCount(empty.cbz) error = %q, want it to mention no readable pages", err.Error())
+	}
+}
+
+func TestDecodeCoverPage(t *testing.T) {
+	img, err := DecodeCoverPage("../archive/testdata/sample.cbz")
+	if err != nil {
+		t.Fatalf("DecodeCoverPage(sample.cbz) error = %v", err)
+	}
+	if img == nil || img.Bounds().Empty() {
+		t.Error("DecodeCoverPage(sample.cbz) returned no decoded page data")
+	}
+
+	if _, err := DecodeCoverPage("../archive/testdata/corrupt.cbz"); err == nil {
+		t.Error("DecodeCoverPage(corrupt.cbz) error = nil, want non-nil")
+	}
+
+	path := newBadPageZip(t, 1, 0) // 1 page total, and it's bad
+	if _, err := DecodeCoverPage(path); !errors.Is(err, ErrPageLoadFailed) {
+		t.Errorf("DecodeCoverPage(bad first page) error = %v, want ErrPageLoadFailed", err)
+	}
+}
+
 func TestSession_MarkRead_Direct(t *testing.T) {
 	store := newTestStore(t)
 	s, err := Open("../archive/testdata/sample.cbz", "markread-hash", 0, false, store, nil)
@@ -825,66 +881,5 @@ func TestSession_PeekPage_DecodeFailure_ReturnsErrPageLoadFailed(t *testing.T) {
 	}
 	if s.CurrentPage() != 0 {
 		t.Errorf("CurrentPage() = %d, want 0 (PeekPage must not move current)", s.CurrentPage())
-	}
-}
-
-func TestOpenUntracked_NavigatesWithoutProgressStore(t *testing.T) {
-	s, err := OpenUntracked("../archive/testdata/sample.cbz")
-	if err != nil {
-		t.Fatalf("OpenUntracked() error = %v", err)
-	}
-	defer s.Close()
-
-	if got := s.PageCount(); got != 5 {
-		t.Fatalf("PageCount() = %d, want 5", got)
-	}
-	if s.CurrentPage() != 0 {
-		t.Fatalf("CurrentPage() = %d, want 0", s.CurrentPage())
-	}
-	if _, err := s.NextPage(); err != nil {
-		t.Fatalf("NextPage() error = %v", err)
-	}
-	if s.CurrentPage() != 1 {
-		t.Fatalf("CurrentPage() = %d, want 1", s.CurrentPage())
-	}
-	if _, err := s.PrevPage(); err != nil {
-		t.Fatalf("PrevPage() error = %v", err)
-	}
-	if s.CurrentPage() != 0 {
-		t.Fatalf("CurrentPage() = %d, want 0", s.CurrentPage())
-	}
-	// Navigate all the way to the last page -- an untracked session must
-	// tolerate the auto-mark-read branch without a progress store to
-	// write to (no panic).
-	if _, err := s.SetCurrentPage(4); err != nil {
-		t.Fatalf("SetCurrentPage(4) error = %v", err)
-	}
-	if s.CurrentPage() != 4 {
-		t.Fatalf("CurrentPage() = %d, want 4", s.CurrentPage())
-	}
-}
-
-func TestOpenUntracked_MarkReadAndUnread_AreNoOps(t *testing.T) {
-	s, err := OpenUntracked("../archive/testdata/sample.cbz")
-	if err != nil {
-		t.Fatalf("OpenUntracked() error = %v", err)
-	}
-	defer s.Close()
-
-	if err := s.MarkRead(); err != nil {
-		t.Errorf("MarkRead() error = %v, want nil", err)
-	}
-	if err := s.MarkUnread(); err != nil {
-		t.Errorf("MarkUnread() error = %v, want nil", err)
-	}
-}
-
-func TestOpenUntracked_Close_NoPanicWithNilWriter(t *testing.T) {
-	s, err := OpenUntracked("../archive/testdata/sample.cbz")
-	if err != nil {
-		t.Fatalf("OpenUntracked() error = %v", err)
-	}
-	if err := s.Close(); err != nil {
-		t.Errorf("Close() error = %v, want nil", err)
 	}
 }

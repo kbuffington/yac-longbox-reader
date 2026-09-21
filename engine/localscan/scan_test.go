@@ -22,7 +22,7 @@ func TestScan_ReportsOnlyUnknownDirsAndComicFiles(t *testing.T) {
 	if len(res.Dirs) != 1 || res.Dirs[0] != "NewSeries" {
 		t.Errorf("Dirs = %v, want [NewSeries]", res.Dirs)
 	}
-	if len(res.Files) != 2 || !contains(res.Files, "New 01.cbz") || !contains(res.Files, "New 02.cbr") {
+	if len(res.Files) != 2 || !containsFile(res.Files, "New 01.cbz") || !containsFile(res.Files, "New 02.cbr") {
 		t.Errorf("Files = %v, want [New 01.cbz New 02.cbr]", res.Files)
 	}
 }
@@ -53,7 +53,7 @@ func TestScan_EmptyKnownSets_ReportsEverything(t *testing.T) {
 	if len(res.Dirs) != 1 || res.Dirs[0] != "Sub" {
 		t.Errorf("Dirs = %v, want [Sub]", res.Dirs)
 	}
-	if len(res.Files) != 1 || res.Files[0] != "Issue 01.cbz" {
+	if len(res.Files) != 1 || res.Files[0].Name != "Issue 01.cbz" {
 		t.Errorf("Files = %v, want [Issue 01.cbz]", res.Files)
 	}
 }
@@ -101,9 +101,9 @@ func mustWriteFile(t *testing.T, path, contents string) {
 	}
 }
 
-func contains(ss []string, s string) bool {
-	for _, x := range ss {
-		if x == s {
+func containsFile(files []ScannedFile, name string) bool {
+	for _, f := range files {
+		if f.Name == name {
 			return true
 		}
 	}

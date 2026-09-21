@@ -107,6 +107,132 @@ func TestCoverLoader_Load_DedupsConcurrentRequestsForSameHash(t *testing.T) {
 	}
 }
 
+// TestCoverLoader_LoadArchiveCover_PopulatesCacheAndCallsDone mirrors
+// TestCoverLoader_Load_PopulatesCacheAndCallsDone for loadArchiveCover.
+func TestCoverLoader_LoadArchiveCover_PopulatesCacheAndCallsDone(t *testing.T) {
+	l := newCoverLoader(10, 2)
+	l.decodeArchive = func(path string) (image.Image, error) {
+		return fakeCoverImage(7), nil
+	}
+
+	done := make(chan bool, 1)
+	l.loadArchiveCover("h1", "irrelevant-path", func(img image.Image, ok bool) {
+		done <- ok && img != nil
+	})
+
+	select {
+	case ok := <-done:
+		if !ok {
+			t.Fatal("done callback reported failure, want success with a non-nil image")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("done callback was not invoked within 1s")
+	}
+
+	if _, ok := l.get("h1"); !ok {
+		t.Error("hash h1 should be cached after a successful archive decode")
+	}
+}
+
+// TestCoverLoader_LoadArchiveCover_DecodeErrorReportsNotOK mirrors
+// TestCoverLoader_Load_DecodeErrorReportsNotOK for loadArchiveCover.
+func TestCoverLoader_LoadArchiveCover_DecodeErrorReportsNotOK(t *testing.T) {
+	l := newCoverLoader(10, 2)
+	l.decodeArchive = func(path string) (image.Image, error) {
+		return nil, errors.New("boom")
+	}
+
+	done := make(chan bool, 1)
+	l.loadArchiveCover("h1", "irrelevant-path", func(img image.Image, ok bool) {
+		done <- ok
+	})
+
+	select {
+	case ok := <-done:
+		if ok {
+			t.Error("done reported ok=true after a decode error, want false")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("done callback was not invoked within 1s")
+	}
+	if _, ok := l.get("h1"); ok {
+		t.Error("hash h1 should not be cached after a failed archive decode")
+	}
+}
+
+// TestCoverLoader_LoadArchiveCover_DedupsConcurrentRequestsForSameHash
+// mirrors TestCoverLoader_Load_DedupsConcurrentRequestsForSameHash --
+// load and loadArchiveCover share the same pending map (loadWith).
+func TestCoverLoader_LoadArchiveCover_DedupsConcurrentRequestsForSameHash(t *testing.T) {
+	l := newCoverLoader(10, 2)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var decodeCalls atomic.Int32
+	l.decodeArchive = func(path string) (image.Image, error) {
+		decodeCalls.Add(1)
+		close(started)
+		<-release
+		return fakeCoverImage(1), nil
+	}
+
+	var got1, got2 atomic.Bool
+	l.loadArchiveCover("h1", "p", func(img image.Image, ok bool) { got1.Store(ok) })
+
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("first decode never started")
+	}
+
+	doneCh := make(chan struct{})
+	l.loadArchiveCover("h1", "p", func(img image.Image, ok bool) {
+		got2.Store(ok)
+		close(doneCh)
+	})
+	close(release)
+
+	select {
+	case <-doneCh:
+	case <-time.After(time.Second):
+		t.Fatal("second caller's done callback was not invoked within 1s")
+	}
+
+	if !got1.Load() || !got2.Load() {
+		t.Errorf("got1=%v got2=%v, want both true (both waiters notified from one decode)", got1.Load(), got2.Load())
+	}
+	if calls := decodeCalls.Load(); calls != 1 {
+		t.Errorf("decode called %d times, want exactly 1 (second request should join the in-flight one, not start a new decode)", calls)
+	}
+}
+
+// TestCoverLoader_LoadArchiveCover_CropsAndScales confirms
+// loadArchiveCover applies the same crop/scale steps as decodeCover,
+// rather than caching raw page-0 pixels.
+func TestCoverLoader_LoadArchiveCover_CropsAndScales(t *testing.T) {
+	l := newCoverLoader(10, 2)
+	l.decodeArchive = func(path string) (image.Image, error) {
+		return image.NewRGBA(image.Rect(0, 0, 900, 1200)), nil // exceeds coverMaxWidth/coverMaxHeight
+	}
+
+	done := make(chan image.Image, 1)
+	l.loadArchiveCover("h1", "p", func(img image.Image, ok bool) {
+		if !ok {
+			t.Error("done reported ok=false, want true")
+		}
+		done <- img
+	})
+
+	select {
+	case img := <-done:
+		b := img.Bounds()
+		if b.Dx() > coverMaxWidth || b.Dy() > coverMaxHeight {
+			t.Errorf("decoded image bounds = %v, want within %dx%d", b, coverMaxWidth, coverMaxHeight)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("done callback was not invoked within 1s")
+	}
+}
+
 // TestCoverLoader_DecodeCover_ReadsRealFile is a thin smoke test for the
 // default decode function (as opposed to the injected fake used above),
 // confirming it actually reads and decodes image bytes from disk rather

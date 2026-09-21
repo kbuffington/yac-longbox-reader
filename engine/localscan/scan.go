@@ -14,8 +14,22 @@ import (
 // Result is what Scan found at a folder that the caller's knownDirs/
 // knownFiles didn't already account for.
 type Result struct {
-	Dirs  []string // subdirectory names
-	Files []string // comic archive file names (archive.IsComicArchive)
+	Dirs  []string      // subdirectory names
+	Files []ScannedFile // comic archive files (archive.IsComicArchive)
+}
+
+// ScannedFile is one comic file Scan found. Scan itself only populates
+// Name -- enginestate.State.ScanFolder fills in the rest afterward, via
+// yacreader.ComputeHash, comic.PageCount, and progress.Store.GetMany.
+type ScannedFile struct {
+	Name string
+
+	Hash     string // "" if ScanFolder couldn't compute it
+	NumPages int    // meaningful only if Hash != ""
+
+	HasProgress bool // true if hash already has a local progress.Store row
+	CurrentPage int  // meaningful only if HasProgress
+	Read        bool // meaningful only if HasProgress
 }
 
 // Scan reads dirPath's immediate contents (no recursion) and reports every
@@ -50,7 +64,7 @@ func Scan(dirPath string, knownDirs, knownFiles map[string]bool) (Result, error)
 			continue
 		}
 		if archive.IsComicArchive(name) && !knownFiles[name] {
-			res.Files = append(res.Files, name)
+			res.Files = append(res.Files, ScannedFile{Name: name})
 		}
 	}
 	return res, nil

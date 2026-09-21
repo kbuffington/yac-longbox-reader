@@ -10,6 +10,8 @@ import (
 	"sync"
 
 	"golang.org/x/image/draw"
+
+	"longbox-reader/engine/comic"
 )
 
 // coverMaxWidth/coverMaxHeight bound the pixel dimensions decodeCover
@@ -66,10 +68,10 @@ type coverLoader struct {
 	cache *coverCache
 	sem   chan struct{}
 
-	// decode is a field (not a bare function call) so tests can inject
-	// a controllable fake instead of touching real files -- same
-	// dependency-injection shape as View.dispatch.
-	decode func(path string) (image.Image, error)
+	// decode/decodeArchive are fields, not bare calls, so tests can inject
+	// a fake instead of touching real files/archives.
+	decode        func(path string) (image.Image, error) // decodeCover: a real comic's disk-file cover
+	decodeArchive func(path string) (image.Image, error) // comic.DecodeCoverPage: an unindexed comic's first page
 
 	mu      sync.Mutex
 	pending map[string][]func(image.Image, bool)
@@ -86,10 +88,11 @@ func newCoverLoader(capacity, workers int) *coverLoader {
 		workers = 1
 	}
 	return &coverLoader{
-		cache:   newCoverCache(capacity),
-		sem:     make(chan struct{}, workers),
-		decode:  decodeCover,
-		pending: make(map[string][]func(image.Image, bool)),
+		cache:         newCoverCache(capacity),
+		sem:           make(chan struct{}, workers),
+		decode:        decodeCover,
+		decodeArchive: comic.DecodeCoverPage,
+		pending:       make(map[string][]func(image.Image, bool)),
 	}
 }
 
@@ -99,17 +102,33 @@ func (l *coverLoader) get(hash string) (image.Image, bool) {
 	return l.cache.get(hash)
 }
 
-// load decodes the cover file at path in the background and calls done
-// with the result once it's ready. If a decode for hash is already in
-// flight, done is queued as an additional waiter on that same decode
-// instead of starting a redundant one -- without this, a second tile
-// requesting a hash whose decode is already running would simply never
-// hear back, since a bare "already pending, skip" would silently drop
-// its done callback. done is invoked from a background goroutine, never
-// synchronously from load itself; callers touching Fyne widgets must
-// hop back to the UI thread themselves (see View.setTileCover's use of
-// dispatch), the same contract as engineworker.Worker.Submit.
+// load decodes a real comic's disk-file cover in the background and
+// calls done once ready. See loadWith for the dedup/decode mechanics.
 func (l *coverLoader) load(hash, path string, done func(img image.Image, ok bool)) {
+	l.loadWith(hash, func() (image.Image, error) { return l.decode(path) }, done)
+}
+
+// loadArchiveCover decodes an unindexed comic's own first page as its
+// cover (no covers/<hash>.jpg exists yet), applying the same crop/scale
+// as decodeCover. See loadWith for the dedup/decode mechanics.
+func (l *coverLoader) loadArchiveCover(hash, path string, done func(img image.Image, ok bool)) {
+	l.loadWith(hash, func() (image.Image, error) {
+		img, err := l.decodeArchive(path)
+		if err != nil {
+			return nil, err
+		}
+		img = cropToMinAspectRatio(img, minCoverHeightToWidthRatio)
+		return scaleToFit(img, coverMaxWidth, coverMaxHeight), nil
+	}, done)
+}
+
+// loadWith runs decode in the background and calls done once ready,
+// caching a successful result under hash. A decode already in flight for
+// hash queues done as an extra waiter instead of starting a redundant
+// one. done runs on a background goroutine, never synchronously; callers
+// touching Fyne widgets must hop back to the UI thread themselves (see
+// View.setTileCover's use of dispatch).
+func (l *coverLoader) loadWith(hash string, decode func() (image.Image, error), done func(img image.Image, ok bool)) {
 	l.mu.Lock()
 	if waiters, ok := l.pending[hash]; ok {
 		l.pending[hash] = append(waiters, done)
@@ -121,7 +140,7 @@ func (l *coverLoader) load(hash, path string, done func(img image.Image, ok bool
 
 	go func() {
 		l.sem <- struct{}{}
-		img, err := l.decode(path)
+		img, err := decode()
 		<-l.sem
 
 		l.mu.Lock()

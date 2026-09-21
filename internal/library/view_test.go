@@ -35,7 +35,7 @@ type fakeEngine struct {
 }
 
 type openUnindexedCall struct {
-	folderPath, fileName string
+	folderPath, fileName, hash string
 }
 
 type fakeResume struct {
@@ -78,9 +78,12 @@ func (f *fakeEngine) FolderResumeChild(folderPath string) (isFolder bool, key st
 func (f *fakeEngine) ScanFolder(folderPath string, knownDirs, knownFiles map[string]bool) (localscan.Result, error) {
 	return f.scanResults[folderPath], nil
 }
-func (f *fakeEngine) OpenUnindexedComic(folderPath, fileName string) (image.Image, error) {
-	f.openUnindexedCalls = append(f.openUnindexedCalls, openUnindexedCall{folderPath, fileName})
+func (f *fakeEngine) OpenUnindexedComic(folderPath, fileName, hash string) (image.Image, error) {
+	f.openUnindexedCalls = append(f.openUnindexedCalls, openUnindexedCall{folderPath, fileName, hash})
 	return nil, nil
+}
+func (f *fakeEngine) UnindexedComicPath(folderPath, fileName string) string {
+	return folderPath + "/" + fileName
 }
 func (f *fakeEngine) SetRead(c yacreader.Comic, read bool) error {
 	f.setReadCalls = append(f.setReadCalls, setReadCall{hash: c.Hash, read: read})
@@ -397,7 +400,7 @@ func TestBuildItems_MixesRealAndUnindexedNaturally(t *testing.T) {
 	}
 	scan := localscan.Result{
 		Dirs:  []string{"NewFolder"},
-		Files: []string{"Issue 5.cbz"},
+		Files: []localscan.ScannedFile{{Name: "Issue 5.cbz"}},
 	}
 
 	items := buildItems(path, comics, scan, false, false, false)
@@ -673,7 +676,7 @@ func TestNextUnreadComicIndexAfter_SkipsPastUnindexedComic(t *testing.T) {
 		{Hash: "h2", Title: "Issue 2", Read: true},
 		{Hash: "h4", Title: "Issue 4", Read: false},
 	}
-	scan := localscan.Result{Files: []string{"Issue 3.cbz"}} // sorts between Issue 2 and Issue 4
+	scan := localscan.Result{Files: []localscan.ScannedFile{{Name: "Issue 3.cbz"}}} // sorts between Issue 2 and Issue 4
 	items := buildItems(path, comics, scan, false, false, false)
 
 	anchor := -1
@@ -2076,7 +2079,7 @@ func TestNeighboringComic_SkipsPastUnindexedComic(t *testing.T) {
 			},
 		},
 		scanResults: map[string]localscan.Result{
-			"/": {Files: []string{"B.cbz"}}, // sorts between "A" and "C"
+			"/": {Files: []localscan.ScannedFile{{Name: "B.cbz"}}}, // sorts between "A" and "C"
 		},
 	}
 	worker := engineworker.New()
@@ -2147,22 +2150,22 @@ func TestActivateItem_UnindexedComic_CallsOnOpenUnindexedComic(t *testing.T) {
 	drainOne(t, pending) // 2/2: root folder's comics load
 
 	var got openUnindexedCall
-	v.onOpenUnindexedComic = func(folderPath, fileName string) { got = openUnindexedCall{folderPath, fileName} }
-	v.cachedItems = []gridItem{{unindexedComic: &UnindexedComic{Name: "New 01.cbz", FolderPath: "/"}}}
+	v.onOpenUnindexedComic = func(folderPath, fileName, hash string) { got = openUnindexedCall{folderPath, fileName, hash} }
+	v.cachedItems = []gridItem{{unindexedComic: &UnindexedComic{Name: "New 01.cbz", FolderPath: "/", Hash: "new-01-hash"}}}
 
 	v.activateItem(0)
 
-	if got != (openUnindexedCall{"/", "New 01.cbz"}) {
-		t.Errorf("onOpenUnindexedComic called with %+v, want {/ New 01.cbz}", got)
+	if got != (openUnindexedCall{"/", "New 01.cbz", "new-01-hash"}) {
+		t.Errorf("onOpenUnindexedComic called with %+v, want {/ New 01.cbz new-01-hash}", got)
 	}
 }
 
-// TestUpdateItem_UnindexedComic_ShowsFileIconStatusAndNoMenu is a direct
-// regression test for updateItem's unindexedComic branch -- the exact
-// code path that panicked (nil-dereferencing item.comic) before that
-// branch existed, when only the folder/real-comic two-way switch handled
-// grid rendering.
-func TestUpdateItem_UnindexedComic_ShowsFileIconStatusAndNoMenu(t *testing.T) {
+// TestUpdateItem_UnindexedComic_ShowsCoverStatusAndNoMenu is a direct
+// regression test for updateItem's unindexedComic branch. A never-opened
+// unindexed comic (HasProgress=false) shows the placeholder cover (the
+// real decode is async, unreachable here) and the fixed "Not indexed"
+// status with no progress bar.
+func TestUpdateItem_UnindexedComic_ShowsCoverStatusAndNoMenu(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}}}
 	worker := engineworker.New()
@@ -2173,7 +2176,7 @@ func TestUpdateItem_UnindexedComic_ShowsFileIconStatusAndNoMenu(t *testing.T) {
 	drainOne(t, pending) // 1/2
 	drainOne(t, pending) // 2/2
 
-	v.cachedItems = []gridItem{{unindexedComic: &UnindexedComic{Name: "New 01.cbz", FolderPath: "/"}, displayLabel: "New 01.cbz"}}
+	v.cachedItems = []gridItem{{unindexedComic: &UnindexedComic{Name: "New 01.cbz", FolderPath: "/", Hash: "new-01-hash"}, displayLabel: "New 01.cbz"}}
 
 	tl := v.createItem().(*tile)
 	v.updateItem(0, tl)
@@ -2184,17 +2187,65 @@ func TestUpdateItem_UnindexedComic_ShowsFileIconStatusAndNoMenu(t *testing.T) {
 	if tl.statusLabel.Text != unindexedStatusText {
 		t.Errorf("statusLabel.Text = %q, want %q", tl.statusLabel.Text, unindexedStatusText)
 	}
-	if tl.image.Resource != theme.FileIcon() {
-		t.Error("image.Resource should be theme.FileIcon() for an unindexed comic")
+	if tl.image.Image != coverPlaceholder {
+		t.Error("image.Image should be the grey placeholder while the real cover decodes")
 	}
 	if !tl.progressTrack.Hidden || !tl.progressFill.Hidden {
-		t.Error("progress bar should stay hidden for an unindexed comic (no comic_info row to report progress from)")
+		t.Error("progress bar should stay hidden for a never-opened unindexed comic")
 	}
 	if !tl.unindexed {
 		t.Error("tile.unindexed should be true after rendering an unindexed comic")
 	}
 	if tl.onTappedSecondary != nil {
 		t.Error("onTappedSecondary should be nil for an unindexed comic -- there's no comic_info row to act on")
+	}
+}
+
+// TestUpdateItem_UnindexedComic_WithProgress_ShowsRealStatusAndBar confirms
+// a tile renders real status/progress once its hash has a local progress
+// row, instead of the fixed placeholder.
+func TestUpdateItem_UnindexedComic_WithProgress_ShowsRealStatusAndBar(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}}}
+	worker := engineworker.New()
+	defer worker.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	cases := []struct {
+		name       string
+		uc         *UnindexedComic
+		wantStatus string
+		wantVis    bool
+	}{
+		{
+			name:       "in progress",
+			uc:         &UnindexedComic{Name: "New 01.cbz", FolderPath: "/", Hash: "h1", NumPages: 10, HasProgress: true, CurrentPage: 3},
+			wantStatus: "Page 4 of 10",
+			wantVis:    true,
+		},
+		{
+			name:       "read",
+			uc:         &UnindexedComic{Name: "New 02.cbz", FolderPath: "/", Hash: "h2", NumPages: 10, HasProgress: true, CurrentPage: 9, Read: true},
+			wantStatus: "Read",
+			wantVis:    true,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			v.cachedItems = []gridItem{{unindexedComic: c.uc, displayLabel: c.uc.Name}}
+			tl := v.createItem().(*tile)
+			v.updateItem(0, tl)
+			if tl.statusLabel.Text != c.wantStatus {
+				t.Errorf("statusLabel.Text = %q, want %q", tl.statusLabel.Text, c.wantStatus)
+			}
+			if tl.progressTrack.Hidden == c.wantVis {
+				t.Errorf("progress bar hidden = %v, want visible=%v", tl.progressTrack.Hidden, c.wantVis)
+			}
+		})
 	}
 }
 
@@ -4024,13 +4075,10 @@ func TestView_UpdateItem_RecycledFromFolderToComic_HidesFolderStack(t *testing.T
 	}
 }
 
-// TestView_UpdateItem_RecycledFromUnindexedComicToFolder_ShowsFolderIcon is
-// a regression test: the unindexed-comic branch sets image.Resource to
-// theme.FileIcon() while also clearing coverHash to "" -- the same state
-// a pristine, never-used tile already starts in -- so the folder
-// branch's old coverHash-only guard for "was this showing something
-// else?" never fired on that transition, leaving a recycled tile stuck
-// showing a file icon on what should now be a plain folder tile.
+// TestView_UpdateItem_RecycledFromUnindexedComicToFolder_ShowsFolderIcon
+// confirms an unindexed comic's real (non-empty) coverHash correctly
+// fires the folder branch's "was this showing something else?" guard on
+// a transition back to a plain, cover-less folder.
 func TestView_UpdateItem_RecycledFromUnindexedComicToFolder_ShowsFolderIcon(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}}}
@@ -4045,14 +4093,14 @@ func TestView_UpdateItem_RecycledFromUnindexedComicToFolder_ShowsFolderIcon(t *t
 
 	emptyFolder := &Node{Folder: yacreader.Folder{ID: 2, Name: "Empty", Path: "/Empty"}} // FirstChildHash left zero-value ""
 	v.cachedItems = []gridItem{
-		{unindexedComic: &UnindexedComic{Name: "New 01.cbz", FolderPath: "/"}, displayLabel: "New 01.cbz"},
+		{unindexedComic: &UnindexedComic{Name: "New 01.cbz", FolderPath: "/", Hash: "new-01-hash"}, displayLabel: "New 01.cbz"},
 		{folder: emptyFolder},
 	}
 
 	tl := v.createItem().(*tile)
-	v.updateItem(0, tl) // unindexed comic -- shows the file icon
-	if tl.image.Resource != theme.FileIcon() {
-		t.Fatal("image.Resource should be theme.FileIcon() after rendering the unindexed comic item")
+	v.updateItem(0, tl) // unindexed comic -- shows the placeholder cover
+	if tl.coverHash != "new-01-hash" {
+		t.Fatalf("coverHash = %q, want new-01-hash after rendering the unindexed comic item", tl.coverHash)
 	}
 
 	v.updateItem(1, tl) // simulate GridWrap recycling tl onto a cover-less folder
@@ -4235,7 +4283,7 @@ func TestRefreshComicsAndGrid_UnindexedFolder_SkipsDBCallsAndUsesScan(t *testing
 		folders:     []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
 		comicCounts: map[int64]yacreader.ComicCounts{},
 		scanResults: map[string]localscan.Result{
-			"/NewSeries": {Files: []string{"New 01.cbz"}},
+			"/NewSeries": {Files: []localscan.ScannedFile{{Name: "New 01.cbz"}}},
 		},
 	}
 	worker := engineworker.New()

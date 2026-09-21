@@ -103,29 +103,40 @@ func Open(path, hash string, yacCurrentPage int, yacRead bool, store *progress.S
 	return s, nil
 }
 
-// OpenUntracked opens path for reading with no progress tracking -- no
-// local Progress Store row, no library.ydb write-back, since neither
-// exists for a comic library.ydb hasn't indexed yet (there's no content
-// hash to key either one on). Navigation, the decoded-page cache, and
-// prefetch all work exactly as with Open; SetCurrentPage/MarkRead/
-// MarkUnread silently skip their progress/checkpoint side effects instead
-// of persisting anything (see their own s.progress == nil checks).
-func OpenUntracked(path string) (*Session, error) {
+// PageCount opens path just long enough to report its page count, then
+// closes it -- cheaper than a full Session since listing entries never
+// decodes page data. Errors on zero readable pages, like Open.
+func PageCount(path string) (int, error) {
+	arc, err := openArchive(path)
+	if err != nil {
+		return 0, err
+	}
+	defer arc.Close()
+	n := len(arc.Pages())
+	if n == 0 {
+		return 0, fmt.Errorf("no readable pages in archive: %s", path)
+	}
+	return n, nil
+}
+
+// DecodeCoverPage opens path, decodes its first page as a cover
+// thumbnail, and closes it again -- for a comic library.ydb hasn't
+// indexed yet, so has no covers/<hash>.jpg. Uses decodeArchivePage, same
+// as Session, so pixels match what actually opening it would show.
+func DecodeCoverPage(path string) (image.Image, error) {
 	arc, err := openArchive(path)
 	if err != nil {
 		return nil, err
 	}
+	defer arc.Close()
 	if len(arc.Pages()) == 0 {
-		arc.Close()
 		return nil, fmt.Errorf("no readable pages in archive: %s", path)
 	}
-
-	c := cache.NewLRU(lookahead + lookbehind + 1)
-	dc := &displayCap{}
-	pf := cache.NewPrefetcher(pageDecoder{arc: arc, cap: dc}, c, 2)
-	s := &Session{arc: arc, cache: c, prefetch: pf, displayCap: dc}
-	s.prefetchForward(0)
-	return s, nil
+	img, err := decodeArchivePage(arc, 0)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrPageLoadFailed, err)
+	}
+	return img, nil
 }
 
 // AdoptIfNotPending checks whether hash has a local change that hasn't yet
@@ -331,11 +342,6 @@ func (s *Session) SetCurrentPage(i int) (image.Image, error) {
 		return nil, fmt.Errorf("page index %d out of range (0-%d)", i, s.PageCount()-1)
 	}
 	data, loadErr := s.pageImage(i)
-	if s.progress == nil {
-		s.current = i
-		s.prefetchForward(i)
-		return data, loadErr
-	}
 	if err := s.progress.SetCurrentPage(s.hash, i); err != nil {
 		return nil, fmt.Errorf("persist current page %d: %w", i, err)
 	}
@@ -388,9 +394,6 @@ func (s *Session) PrevPage() (image.Image, error) { return s.SetCurrentPage(s.cu
 // with the override so a subsequent SetCurrentPage's own auto-mark/
 // auto-unmark logic keeps working from an accurate starting point.
 func (s *Session) MarkRead() error {
-	if s.progress == nil {
-		return nil
-	}
 	if err := s.progress.SetRead(s.hash, true); err != nil {
 		return err
 	}
@@ -399,9 +402,6 @@ func (s *Session) MarkRead() error {
 }
 
 func (s *Session) MarkUnread() error {
-	if s.progress == nil {
-		return nil
-	}
 	if err := s.progress.SetRead(s.hash, false); err != nil {
 		return err
 	}
