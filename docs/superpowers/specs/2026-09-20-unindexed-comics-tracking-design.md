@@ -444,9 +444,9 @@ initial-Read display; matches today's behavior).
 - No concurrency in `ScanFolder`'s per-file hash+page-count loop — sequential, same "revisit only if profiling
   shows otherwise" spirit as other accepted-cost notes in this codebase.
 - A corrupt/unreadable/zero-page unindexed archive (hash computation fails, or `PageCount` errors on it —
-  including a genuinely empty archive, which `PageCount` now explicitly rejects the same way `Open`/
-  `OpenUntracked` already do) simply doesn't appear in that scan pass, rather than appearing as a broken tile
-  the way a real comic with a missing cover file does.
+  including a genuinely empty archive, which `PageCount` now explicitly rejects the same way `Open` already
+  does) simply doesn't appear in that scan pass, rather than appearing as a broken tile the way a real comic
+  with a missing cover file does.
 - No caching of computed hashes/page-counts across scans of the same folder — re-browsing a folder recomputes
   both for every unindexed file in it every time, same lazy-rescan cost model the prior design already
   accepted for the scan itself.
@@ -476,7 +476,13 @@ initial-Read display; matches today's behavior).
   doesn't. `OpenUnindexedComic` with a real hash: progress persists across `SetCurrentPage`/`Close` (verified
   by reading the local `progress.Store` row back), `CloseComic` still doesn't bump folder-resume, and a
   second `OpenComic`/`OpenUnindexedComic` for the same hash after "indexing" (a fake real `Open` call) adopts
-  the previously-local progress instead of a fresh library.ydb default.
+  the previously-local progress instead of a fresh library.ydb default. The prior design's existing
+  `TestScanFolder_ReportsUnindexedDirsAndFiles` writes its fixture files as junk single-byte content (fine for
+  the old name-only `Scan`, but `comic.PageCount` will fail to open them as archives under the new
+  `ScanFolder`, silently dropping them per this design's own "drop on failure" rule) — its fixtures are
+  updated to real minimal comic archive bytes (matching the fixtures `engine/archive`'s own tests already use)
+  so the file still appears in `res.Files`, and its assertions updated for `[]ScannedFile` in place of
+  `[]string`.
 - `internal/library`: `buildItems` carries `Hash`/`NumPages`/`HasProgress`/etc. through from scan results, and
   a read-and-tracked unindexed comic sorts after unread ones under "Unread first" (`comicEntry.read()`);
   `keyOf` still returns the synthetic path-string key for an unindexed comic (unchanged from the prior
@@ -486,4 +492,6 @@ initial-Read display; matches today's behavior).
   injected fake `decodeArchive`, including the in-flight-dedup case already covered for `load`. The existing
   `fakeEngine.OpenUnindexedComic` test double and `TestActivateItem_UnindexedComic_CallsOnOpenUnindexedComic`
   (currently asserting a 2-field `openUnindexedCall{folderPath, fileName}`) are updated for the new 3-arg/hash
-  signature.
+  signature. Every existing `localscan.Result{Files: []string{...}}` test literal in `internal/library`
+  (`view_test.go`) is a mechanical update to `[]localscan.ScannedFile{{Name: ...}, ...}` — no ambiguity, just
+  the type change rippling through.
