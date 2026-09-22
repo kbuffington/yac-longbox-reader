@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"time"
 
+	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/theme"
 
@@ -12,8 +14,12 @@ import (
 )
 
 // backdropTintAlpha is the tint overlay's opacity (0-255) over the folder
-// backdrop image. Hand-tuned by eye.
+// backdrop image.
 const backdropTintAlpha = 0xD9
+
+// backdropFadeDuration is how long a newly shown backdrop takes to fade
+// in -- see setBackdrop.
+const backdropFadeDuration = 2 * time.Second
 
 // backdropLoader is *backdrop.Store's surface, an interface so tests can
 // inject a fake.
@@ -37,22 +43,45 @@ func newBackdropImage() *canvas.Image {
 	return img
 }
 
-// backdropTintColor is the active background color (black in Black mode,
-// the theme's own background otherwise) at backdropTintAlpha: dims the
-// image toward black in Black mode and washes it out in White mode, so
-// text stays readable either way.
+// backdropTintColor is backdropTintColorAt at the full backdropTintAlpha --
+// the tint's resting (not mid-fade) opacity.
 func (v *View) backdropTintColor() color.Color {
+	return v.backdropTintColorAt(backdropTintAlpha)
+}
+
+// backdropTintColorAt is the active background color (black in Black
+// mode, the theme's own background otherwise) at the given alpha: dims
+// the image toward black in Black mode and washes it out in White mode,
+// so text stays readable either way. A separate alpha parameter (rather
+// than always backdropTintAlpha) lets the fade-in animation share this
+// color logic while ramping its own opacity.
+func (v *View) backdropTintColorAt(alpha uint8) color.Color {
 	var bg color.Color = libraryDarkBackgroundColor
 	if !v.blackBackground {
 		bg = theme.Color(theme.ColorNameBackground)
 	}
 	r, g, b, _ := bg.RGBA()
-	return color.NRGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8), A: backdropTintAlpha}
+	return color.NRGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8), A: alpha}
 }
 
-// setBackdrop shows img under the tint, or (nil) clears and hides both
-// layers -- the tint too, so the no-backdrop look is unchanged.
+// backdropFadeTranslucency is canvas.Image.Translucency (0 opaque, 1
+// invisible) at progress (0 at fade start, 1 at fade end).
+func backdropFadeTranslucency(progress float32) float64 {
+	return float64(1 - progress)
+}
+
+// setBackdrop shows img, its backdropImage layer fading in over
+// backdropFadeDuration, or (nil) clears and hides both layers immediately
+// -- only an appearing backdrop fades, not a disappearing one.
+// backdropTint is set to its full resting alpha immediately and is never
+// touched by the fade -- only the image itself ramps in. Any fade already
+// in flight (a folder change landing before the previous one finished) is
+// stopped first, so the two don't fight over backdropImage's state.
 func (v *View) setBackdrop(img image.Image) {
+	if v.backdropFade != nil {
+		v.backdropFade.Stop()
+		v.backdropFade = nil
+	}
 	if img == nil {
 		v.backdropImage.Image = nil
 		v.backdropImage.Refresh()
@@ -60,10 +89,20 @@ func (v *View) setBackdrop(img image.Image) {
 		v.backdropTint.Hide()
 		return
 	}
+
 	v.backdropImage.Image = img
+	v.backdropImage.Translucency = backdropFadeTranslucency(0)
 	v.backdropImage.Refresh()
 	v.backdropImage.Show()
+	v.backdropTint.FillColor = v.backdropTintColor()
+	v.backdropTint.Refresh()
 	v.backdropTint.Show()
+
+	v.backdropFade = fyne.NewAnimation(backdropFadeDuration, func(progress float32) {
+		v.backdropImage.Translucency = backdropFadeTranslucency(progress)
+		v.backdropImage.Refresh()
+	})
+	v.backdropFade.Start()
 }
 
 // showBackdrop displays n's folder backdrop, called wherever v.path's tail

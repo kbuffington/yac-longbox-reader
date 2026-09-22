@@ -168,6 +168,30 @@ remembered for the session so re-entering a folder doesn't re-open a known-bad a
   opaque over the backdrop (the existing `bgRect` is transparent in White mode, which suggests it
   doesn't, but that's unverified for tiles' selection/hover fills over an image).
 
+## Fade-in (added after initial implementation)
+
+Every `View.setBackdrop(img)` call with a non-nil image (any backdrop change, not just the first
+appearance) starts a `backdropFadeDuration` (2s) `fyne.Animation` driving `backdropImage.Translucency`
+1→0 (default ease-in-out) -- only the image fades. `backdropTint` is set to its full resting alpha
+(`backdropTintColor()`) immediately when the image is set and is never touched by the tick, so the
+dimming itself doesn't ramp, only the artwork underneath it appearing. A fade already running (the
+previous folder's, if navigation is faster than the animation) is `Stop()`-ped before the next one
+starts. Clearing to no backdrop (`setBackdrop(nil)`) stays an instant hide -- only an appearing backdrop
+fades, not a disappearing one.
+
+Confirmed against Fyne's desktop driver source: its runloop ticks animations on the same goroutine that
+already runs Fyne callbacks, so the tick closure mutates `backdropImage` and calls `Refresh()` directly,
+no `v.dispatch` hop needed.
+
+Testing: `backdropFadeTranslucency` is a pure function, unit-tested directly at progress 0/mid/1.
+`TestSetBackdrop_FadesInOverTwoSeconds` confirms the image's end state via Fyne's test driver, which
+ticks a started animation synchronously to completion rather than over real time (see its
+`StartAnimation`), so the test doesn't wait out the real 2s. `TestSetBackdrop_TintDoesNotFade` covers
+the tint specifically: since the test driver only exposes an animation's end state, it manually invokes
+the stored `*fyne.Animation`'s own `Tick(0)` (an early frame) and asserts the tint's alpha is unaffected
+while the image's translucency does change. `TestSetBackdrop_SecondCallStopsFirstFade` covers two fades
+in a row not panicking or leaving stale state.
+
 ## Non-goals
 
 - Multiple images per folder, slideshow/crossfade, user-picked or per-folder images

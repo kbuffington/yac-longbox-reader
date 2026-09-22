@@ -23,7 +23,7 @@ const (
 	cropTopFraction    = 0.30 // top share of the page dropped: titles/logos
 	cropBottomFraction = 0.30 // bottom share dropped: credits/ads/barcodes
 	cropSidePx         = 2    // px dropped from each of the left/right edges: scan/border gutters
-	maxWidth           = 800 // px; wider pages are downscaled, narrower never upscaled
+	maxWidth           = 800  // px; wider pages are downscaled, narrower never upscaled
 	jpegQuality        = 35   // size over fidelity; the image sits under a heavy tint
 )
 

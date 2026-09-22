@@ -260,3 +260,83 @@ func TestShowBackdrop_ComicNotInLibrary_TreatedAsFailure(t *testing.T) {
 		t.Errorf("loader called %d times, want 0 (no archive path)", n)
 	}
 }
+
+func TestBackdropFadeTranslucency(t *testing.T) {
+	cases := []struct {
+		progress float32
+		want     float64
+	}{
+		{0, 1}, // fade start: fully invisible
+		{0.25, 0.75},
+		{1, 0}, // fade end: fully opaque
+	}
+	for _, c := range cases {
+		if got := backdropFadeTranslucency(c.progress); got != c.want {
+			t.Errorf("backdropFadeTranslucency(%v) = %v, want %v", c.progress, got, c.want)
+		}
+	}
+}
+
+// TestSetBackdrop_FadesInOverTwoSeconds confirms setBackdrop starts a
+// fyne.Animation ending at fully visible: Fyne's test driver ticks a
+// started animation synchronously to completion (see its StartAnimation),
+// so this doesn't need to wait out the real 2s duration.
+func TestSetBackdrop_FadesInOverTwoSeconds(t *testing.T) {
+	v, _ := startBackdropTestView(t, backdropTestEngine(), nil)
+
+	v.setBackdrop(image.NewRGBA(image.Rect(0, 0, 4, 4)))
+
+	if got := v.backdropImage.Translucency; got != 0 {
+		t.Errorf("backdropImage.Translucency after fade = %v, want 0 (fully opaque)", got)
+	}
+}
+
+// TestSetBackdrop_TintDoesNotFade confirms the tint jumps straight to its
+// full resting alpha and, unlike the image, is never touched by the fade
+// animation's own tick -- checked by manually invoking an early tick
+// (Fyne's test driver ticks a started animation synchronously to
+// completion, see TestSetBackdrop_FadesInOverTwoSeconds, so this can't be
+// observed by just calling setBackdrop and reading the end state).
+func TestSetBackdrop_TintDoesNotFade(t *testing.T) {
+	v, _ := startBackdropTestView(t, backdropTestEngine(), nil)
+
+	v.setBackdrop(image.NewRGBA(image.Rect(0, 0, 4, 4)))
+	if got := colorAlpha(v.backdropTint.FillColor); got != backdropTintAlpha {
+		t.Fatalf("backdropTint alpha right after setBackdrop = %#x, want the full %#x immediately", got, backdropTintAlpha)
+	}
+
+	if v.backdropFade == nil {
+		t.Fatal("setBackdrop did not record a running fade")
+	}
+	v.backdropFade.Tick(0) // simulate the fade's very first frame
+	if got := v.backdropImage.Translucency; got != 1 {
+		t.Errorf("backdropImage.Translucency at an early tick = %v, want 1 (the image does fade)", got)
+	}
+	if got := colorAlpha(v.backdropTint.FillColor); got != backdropTintAlpha {
+		t.Errorf("backdropTint alpha at an early tick = %#x, want it to stay the full %#x (the tint must not fade)", got, backdropTintAlpha)
+	}
+}
+
+// TestSetBackdrop_SecondCallStopsFirstFade confirms swapping to a second
+// image (e.g. a quick folder-to-folder navigation) doesn't panic and ends
+// with the second image fully visible, not fighting leftover state from
+// the first fade.
+func TestSetBackdrop_SecondCallStopsFirstFade(t *testing.T) {
+	v, _ := startBackdropTestView(t, backdropTestEngine(), nil)
+	imgB := image.NewRGBA(image.Rect(0, 0, 8, 8))
+
+	v.setBackdrop(image.NewRGBA(image.Rect(0, 0, 4, 4)))
+	v.setBackdrop(imgB)
+
+	if v.backdropImage.Image != image.Image(imgB) {
+		t.Error("backdropImage.Image is not the second image")
+	}
+	if got := v.backdropImage.Translucency; got != 0 {
+		t.Errorf("backdropImage.Translucency after second fade = %v, want 0", got)
+	}
+}
+
+func colorAlpha(c color.Color) uint8 {
+	_, _, _, a := c.RGBA()
+	return uint8(a >> 8)
+}

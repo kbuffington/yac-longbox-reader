@@ -558,6 +558,7 @@ type View struct {
 	backdropTint   *canvas.Rectangle
 	backdropWanted string
 	backdropFailed map[string]bool
+	backdropFade   *fyne.Animation // the fade-in currently running, if any -- see setBackdrop
 }
 
 // libraryDarkBackgroundColor/libraryDarkForegroundColor/
