@@ -192,6 +192,42 @@ the stored `*fyne.Animation`'s own `Tick(0)` (an early frame) and asserts the ti
 while the image's translucency does change. `TestSetBackdrop_SecondCallStopsFirstFade` covers two fades
 in a row not panicking or leaving stale state.
 
+## Root folder fallback (added after initial implementation)
+
+`library.ydb`'s `firstChildHash` column is genuinely SQL `NULL` for the root folder in every real
+library (confirmed empirically, see `yacreader.Folder.FirstChildHash`'s doc comment) -- unlike every
+other folder-of-folders, which YACReaderLibrary has already recursively resolved at scan time. Originally
+this meant no backdrop at the root at all (see the removed "no backdrop for the library root" non-goal
+below); now it borrows one instead.
+
+`backdropHashFor(n *Node) string` returns `n.FirstChildHash` if set, or else the first non-empty
+`FirstChildHash` found by a depth-first walk of `n.Children` -- purely client-side, over the tree
+`BuildTree` already holds in memory, no extra query. `""` if nothing in the subtree has a hash at all
+(a genuinely empty library, or an unindexed/synthetic folder, which never has `Children` populated).
+`showBackdrop` calls this instead of reading `n.FirstChildHash` directly.
+
+**Test-helper fix that came with this:** `internal/library/backdrop_test.go`'s `startBackdropTestView`
+used to drain a fixed two dispatches at startup (folder tree load, then root's comics load). Since root
+now triggers its own backdrop lookup/load too, a third dispatch races the second one in from an
+independent goroutine, and a fixed count could leave it stranded in the channel to surface mid-test
+later and corrupt an unrelated assertion -- reproduced concretely under repeated `-race` runs
+(`TestShowBackdrop_FolderWithoutHash_ClearsBackdrop` and `TestShowBackdrop_KeepsPreviousWhileNextLoads`
+both failed intermittently before the fix, never under a single run). The helper now drains in layers:
+one required `drainOne` for the folder tree load, a `drainUntil` on the real invariant every caller needs
+(`v.cachedItems != nil`, i.e. root's comics have landed), then a bounded `drainQuiet` to settle a
+same-batch backdrop dispatch if one shows up -- without a blind wait when there isn't one (`loader ==
+nil`). Confirmed clean over 15 repeated `-race` runs of the whole package after the fix (a 30-repeat run
+hit Go's default 10-minute test timeout and produced a cascade of unrelated-looking failures as an
+artifact of the kill, not a real regression -- distinguishable from the earlier real bug by the "panic:
+test timed out" line and the failures' generic, incoherent shape).
+
+Testing: `TestBackdropHashFor` is a pure-function table test (own hash; no hash and no children; one and
+two hash-less levels above a leaf; first-child-empty-second-has-hash). `backdropTestEngine`'s shared
+fixture gained a genuinely comic-less "Empty" folder so `TestShowBackdrop_FolderWithoutHash_ClearsBackdrop`
+has a real no-backdrop case to test now that root itself resolves via fallback.
+`TestShowBackdrop_RootFallsBackToDescendantHash` uses its own dedicated fixture (`root -> Empty (no hash)
+-> Deep (hash d1)`), with hashes distinct from every other fixture, so it can't pass by coincidence.
+
 ## Non-goals
 
 - Multiple images per folder, slideshow/crossfade, user-picked or per-folder images
@@ -199,5 +235,5 @@ in a row not panicking or leaving stale state.
 - A setting to disable it, or to customize dim level.
 - Cache pruning / size cap. Files orphan only when a folder's first comic changes (rare). If real
   usage shows growth is a problem, a size-capped oldest-first sweep is a separate follow-up.
-- Backdrops for the library root or unindexed folders.
+- Backdrops for unindexed folders (no `Children`/hash to resolve from) or a genuinely empty library.
 - Any change to the Reader view.

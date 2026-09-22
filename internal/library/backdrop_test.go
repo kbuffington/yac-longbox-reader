@@ -53,23 +53,48 @@ func (f *fakeBackdropLoader) callList() []string {
 	return append([]string(nil), f.calls...)
 }
 
-// backdropTestEngine: root -> A (first child a1) -> B (first child b1).
+// backdropTestEngine: root -> A (hash a1) -> B (hash b1); root -> Empty
+// (no comics anywhere -- the "no backdrop" case, since root itself now
+// falls back to a descendant's hash).
 func backdropTestEngine() *fakeEngine {
 	return &fakeEngine{
 		folders: []yacreader.Folder{
 			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
 			{ID: 2, ParentID: 1, Name: "A", Path: "/A", FirstChildHash: "a1"},
 			{ID: 3, ParentID: 2, Name: "B", Path: "/A/B", FirstChildHash: "b1"},
+			{ID: 6, ParentID: 1, Name: "Empty", Path: "/Empty"},
 		},
 		comics:       map[int64][]yacreader.Comic{},
 		archivePaths: map[string]string{"a1": "/lib/A/A 1.cbz", "b1": "/lib/A/B/B 1.cbz"},
 	}
 }
 
+// backdropTestEngineDeepFallback: root -> Empty -> Deep (hash d1), two
+// hash-less levels deep -- hashes distinct from backdropTestEngine's so
+// this can't pass by coincidence.
+func backdropTestEngineDeepFallback() *fakeEngine {
+	return &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 4, ParentID: 1, Name: "Empty", Path: "/Empty"},
+			{ID: 5, ParentID: 4, Name: "Deep", Path: "/Empty/Deep", FirstChildHash: "d1"},
+		},
+		comics:       map[int64][]yacreader.Comic{},
+		archivePaths: map[string]string{"d1": "/lib/Empty/Deep/D 1.cbz"},
+	}
+}
+
 // startBackdropTestView builds a View with loader as its backdrop source
-// (nil = feature off) and drains startup's two dispatches. Assigning
+// (nil = feature off) and drains startup fully before returning. Assigning
 // v.backdrops after newView is safe: it's only read from dispatched
 // closures (run on this goroutine) and goroutines they start.
+//
+// Draining is layered, not a fixed count: root's own backdrop fetch (see
+// backdropHashFor) races root's comics load on an independent goroutine,
+// so a fixed count could strand it in pending to surface mid-test later.
+// One drainOne for the folder tree load, drainUntil for the real
+// invariant (root's comics landed), then a bounded drainQuiet to settle
+// any trailing backdrop dispatch.
 func startBackdropTestView(t *testing.T, engine *fakeEngine, loader backdropLoader) (*View, chan func()) {
 	t.Helper()
 	_ = test.NewApp()
@@ -80,8 +105,9 @@ func startBackdropTestView(t *testing.T, engine *fakeEngine, loader backdropLoad
 	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
 	v.backdrops = loader
 	win.SetContent(v.CanvasObject())
-	drainOne(t, pending) // folder tree load
-	drainOne(t, pending) // root's comics load
+	drainOne(t, pending)                                                // folder tree load
+	drainUntil(t, pending, func() bool { return v.cachedItems != nil }) // root's comics land
+	drainQuiet(pending, 200*time.Millisecond)                           // let root's own backdrop request, if any, settle too
 	return v, pending
 }
 
@@ -158,19 +184,23 @@ func TestShowBackdrop_EnteringFolder_ShowsItsBackdrop(t *testing.T) {
 	}
 }
 
+// TestShowBackdrop_FolderWithoutHash_ClearsBackdrop: a folder with no
+// comics anywhere shows no backdrop. Root no longer qualifies as this
+// case's example -- it now falls back to a descendant's hash.
 func TestShowBackdrop_FolderWithoutHash_ClearsBackdrop(t *testing.T) {
 	loader := &fakeBackdropLoader{images: map[string]image.Image{"a1": image.NewRGBA(image.Rect(0, 0, 4, 4))}}
 	v, pending := startBackdropTestView(t, backdropTestEngine(), loader)
 	v.activateItem(0) // enter "A"
 	drainUntil(t, pending, func() bool { return v.backdropImage.Visible() })
 
-	v.openBreadcrumb(0) // back to root: no FirstChildHash
+	v.openBreadcrumb(0) // back to root
+	v.activateItem(1)   // enter "Empty": no comics anywhere
 
 	if v.backdropImage.Visible() || v.backdropTint.Visible() {
-		t.Error("backdrop should be hidden at the root")
+		t.Error("backdrop should be hidden for a folder with no comics anywhere in its subtree")
 	}
 	if v.backdropImage.Image != nil {
-		t.Error("backdropImage.Image should be released at the root")
+		t.Error("backdropImage.Image should be released")
 	}
 }
 
@@ -258,6 +288,41 @@ func TestShowBackdrop_ComicNotInLibrary_TreatedAsFailure(t *testing.T) {
 	}
 	if n := len(loader.callList()); n != 0 {
 		t.Errorf("loader called %d times, want 0 (no archive path)", n)
+	}
+}
+
+func TestBackdropHashFor(t *testing.T) {
+	leaf := &Node{Folder: yacreader.Folder{FirstChildHash: "leaf1"}}
+	empty := &Node{}
+
+	if got := backdropHashFor(&Node{Folder: yacreader.Folder{FirstChildHash: "own"}}); got != "own" {
+		t.Errorf("backdropHashFor(own hash) = %q, want %q", got, "own")
+	}
+	if got := backdropHashFor(empty); got != "" {
+		t.Errorf(`backdropHashFor(no hash, no children) = %q, want ""`, got)
+	}
+	if got := backdropHashFor(&Node{Children: []*Node{leaf}}); got != "leaf1" {
+		t.Errorf("backdropHashFor(one hash-less level over a leaf) = %q, want %q", got, "leaf1")
+	}
+	if got := backdropHashFor(&Node{Children: []*Node{{Children: []*Node{leaf}}}}); got != "leaf1" {
+		t.Errorf("backdropHashFor(two hash-less levels over a leaf) = %q, want %q", got, "leaf1")
+	}
+	if got := backdropHashFor(&Node{Children: []*Node{empty, leaf}}); got != "leaf1" {
+		t.Errorf("backdropHashFor(first child empty, second has hash) = %q, want %q", got, "leaf1")
+	}
+}
+
+// TestShowBackdrop_RootFallsBackToDescendantHash: root's own
+// FirstChildHash is never populated, but it still gets a backdrop,
+// borrowed from the first descendant that has one.
+func TestShowBackdrop_RootFallsBackToDescendantHash(t *testing.T) {
+	loader := &fakeBackdropLoader{images: map[string]image.Image{"d1": image.NewRGBA(image.Rect(0, 0, 4, 4))}}
+	v, pending := startBackdropTestView(t, backdropTestEngineDeepFallback(), loader)
+
+	drainUntil(t, pending, func() bool { return v.backdropImage.Visible() })
+
+	if got := loader.callList(); len(got) != 1 || got[0] != "d1@/lib/Empty/Deep/D 1.cbz" {
+		t.Errorf("loader calls = %v, want [d1@/lib/Empty/Deep/D 1.cbz]", got)
 	}
 }
 

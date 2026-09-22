@@ -105,17 +105,31 @@ func (v *View) setBackdrop(img image.Image) {
 	v.backdropFade.Start()
 }
 
-// showBackdrop displays n's folder backdrop, called wherever v.path's tail
-// changes. n.FirstChildHash is empty for the library root and unindexed
-// folders -> no backdrop. While a new one loads the previous one stays up
-// (a cache hit is one small JPEG decode; clearing first would flash).
-// Latest request wins: a load landing after the user navigated on is
-// dropped. No-op with backdrops off.
+// backdropHashFor returns n's own FirstChildHash, or (root's is always
+// empty -- see yacreader.Folder.FirstChildHash) the first non-empty one
+// found walking n.Children. "" if the subtree has no comics at all.
+func backdropHashFor(n *Node) string {
+	if n.FirstChildHash != "" {
+		return n.FirstChildHash
+	}
+	for _, c := range n.Children {
+		if hash := backdropHashFor(c); hash != "" {
+			return hash
+		}
+	}
+	return ""
+}
+
+// showBackdrop displays n's folder backdrop (see backdropHashFor), called
+// wherever v.path's tail changes. While a new one loads the previous one
+// stays up (a cache hit is one small JPEG decode; clearing first would
+// flash). Latest request wins: a load landing after the user navigated on
+// is dropped. No-op with backdrops off.
 func (v *View) showBackdrop(n *Node) {
 	if v.backdrops == nil {
 		return
 	}
-	hash := n.FirstChildHash
+	hash := backdropHashFor(n)
 	if hash == v.backdropWanted {
 		return
 	}
