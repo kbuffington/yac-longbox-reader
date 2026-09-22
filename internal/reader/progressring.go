@@ -28,10 +28,11 @@ const progressRingOpacity float64 = 0.8
 // centerline) lands on progressRingDiameter's boundary.
 const progressRingRadius float32 = progressRingDiameter/2 - progressRingThickness/2
 
-// progressRingBottomInset/progressRingRightInset position the ring
-// relative to the window's bottom-right corner -- see bottomRightLayout.
+// progressRingBottomInset/progressRingSideInset position the ring
+// relative to the window's bottom-right corner (bottom-left in manga
+// mode) -- see bottomCornerLayout.
 const progressRingBottomInset float32 = 46
-const progressRingRightInset float32 = 46
+const progressRingSideInset float32 = 46
 
 // progressRingPageTextSize is the current-page number's font size while
 // the ring circle is also shown alongside it (see progressRing.pageText).
@@ -66,7 +67,8 @@ const progressRingCompressionCap = 0.96
 // rgba(...) fails to parse and aborts rendering the whole ring.
 //
 // The arc is an explicit polyline of points this function computes
-// itself (clockwise from 12 o'clock). Fyne renders circles counter-clockwise
+// itself (clockwise from 12 o'clock, or counter-clockwise when
+// counterClockwise -- manga mode). Fyne renders circles counter-clockwise
 // so we took this approach instead.
 //
 // fraction is run through progressRingDisplayFraction first, not drawn
@@ -74,7 +76,7 @@ const progressRingCompressionCap = 0.96
 // of pages would read as "done" before it actually is, once the
 // mathematical endpoint gets close enough to the start for the caps' own
 // radius to visually bridge the remaining gap.
-func ringSVG(fraction float64, ringColor string, opacity float64) []byte {
+func ringSVG(fraction float64, ringColor string, opacity float64, counterClockwise bool) []byte {
 	fraction = progressRingDisplayFraction(fraction)
 	center := float64(progressRingDiameter) / 2
 	radius := float64(progressRingRadius)
@@ -84,10 +86,15 @@ func ringSVG(fraction float64, ringColor string, opacity float64) []byte {
 		n = 1
 	}
 
+	dir := 1.0
+	if counterClockwise {
+		dir = -1
+	}
+
 	var d strings.Builder
 	for i := 0; i <= n; i++ {
 		theta := fraction * 2 * math.Pi * float64(i) / float64(n)
-		x := center + radius*math.Sin(theta)
+		x := center + dir*radius*math.Sin(theta)
 		y := center - radius*math.Cos(theta)
 		if i == 0 {
 			fmt.Fprintf(&d, "M%g %g", x, y)
@@ -125,8 +132,9 @@ func progressRingDisplayFraction(fraction float64) float64 {
 }
 
 // progressRing is the Reader's always-visible page-progress indicator: a
-// partial ring that fills clockwise from 12 o'clock as the reader
-// advances through the comic (see View.showSpread's SetProgress call).
+// partial ring that fills clockwise (counter-clockwise in manga mode)
+// from 12 o'clock as the reader advances through the comic (see
+// View.showSpread's SetProgress call).
 // Rendered as an SVG-backed canvas.Image -- the same SVG rasterization
 // path theme.NavigateBackIcon() already goes through elsewhere in this
 // package (see backbutton.go's backArrowIcons).
@@ -136,6 +144,9 @@ type progressRing struct {
 	pageText *canvas.Text
 
 	fraction float64 // 0 < fraction <= 1; see SetProgress
+
+	// counterClockwise fills from 12 o'clock leftward -- manga mode.
+	counterClockwise bool
 
 	// pageWhite mirrors View.backgroundBlack negated (!backgroundBlack);
 	// the ring's actual drawn color is derived as its opposite
@@ -182,8 +193,8 @@ func (r *progressRing) refreshImage() {
 	if r.pageWhite {
 		ringColor = "black"
 	}
-	name := fmt.Sprintf("progressRing-%s-%.4f", ringColor, r.fraction)
-	r.image.Resource = fyne.NewStaticResource(name, ringSVG(r.fraction, ringColor, progressRingOpacity))
+	name := fmt.Sprintf("progressRing-%s-%.4f-ccw%t", ringColor, r.fraction, r.counterClockwise)
+	r.image.Resource = fyne.NewStaticResource(name, ringSVG(r.fraction, ringColor, progressRingOpacity, r.counterClockwise))
 	r.image.Refresh()
 }
 
@@ -195,6 +206,15 @@ func (r *progressRing) SetProgress(fraction float64) {
 		return
 	}
 	r.fraction = fraction
+	r.refreshImage()
+}
+
+// SetCounterClockwise sets the ring's fill direction (manga mode).
+func (r *progressRing) SetCounterClockwise(ccw bool) {
+	if ccw == r.counterClockwise {
+		return
+	}
+	r.counterClockwise = ccw
 	r.refreshImage()
 }
 
@@ -323,28 +343,33 @@ func (rr *progressRingRenderer) Refresh() {
 
 func (rr *progressRingRenderer) Destroy() {}
 
-// bottomRightLayout positions its single child at a fixed inset from the
-// bottom-right corner of the available space, sized to the child's own
-// MinSize -- used to pin progressRing 50px from the bottom and right
-// edges of the reader window regardless of window size/resize (see
-// View.newView's ringLayer).
-type bottomRightLayout struct {
-	bottom, right float32
+// bottomCornerLayout positions its single child at a fixed inset from the
+// bottom-right (or, with left, bottom-left) corner of the available
+// space, sized to the child's own MinSize -- used to pin progressRing
+// near the reader window's bottom corner regardless of window
+// size/resize (see View.newView's ringLayer).
+type bottomCornerLayout struct {
+	bottom, side float32
+	left         bool
 }
 
-func (l bottomRightLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
+func (l bottomCornerLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
 	if len(objects) == 0 {
 		return fyne.NewSize(0, 0)
 	}
 	return objects[0].MinSize()
 }
 
-func (l bottomRightLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+func (l bottomCornerLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	if len(objects) == 0 {
 		return
 	}
 	obj := objects[0]
 	objSize := obj.MinSize()
 	obj.Resize(objSize)
-	obj.Move(fyne.NewPos(size.Width-l.right-objSize.Width, size.Height-l.bottom-objSize.Height))
+	x := size.Width - l.side - objSize.Width
+	if l.left {
+		x = l.side
+	}
+	obj.Move(fyne.NewPos(x, size.Height-l.bottom-objSize.Height))
 }

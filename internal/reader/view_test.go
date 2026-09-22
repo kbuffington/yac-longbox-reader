@@ -3973,3 +3973,29 @@ func TestView_Manga_SetsPageAreaRightToLeft(t *testing.T) {
 		t.Error("pageArea.rightToLeft still true after disabling")
 	}
 }
+
+func TestView_Manga_ProgressRingLeftAndCounterClockwise(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithManga(win, worker, engine, engine.pages[0], PageDisplaySingle, false, true, nil)
+	win.SetContent(v.CanvasObject())
+	win.Resize(fyne.NewSize(800, 600))
+
+	if !v.progressRing.counterClockwise {
+		t.Error("progressRing not counter-clockwise in manga mode")
+	}
+	if x := v.progressRing.Position().X; x != progressRingSideInset {
+		t.Errorf("ring X = %v, want %v (left side)", x, progressRingSideInset)
+	}
+
+	v.setMangaMode(false, MangaScopeComic)
+	if v.progressRing.counterClockwise {
+		t.Error("progressRing still counter-clockwise after disabling")
+	}
+	if x := v.progressRing.Position().X; x <= 400 {
+		t.Errorf("ring X = %v after disabling, want right side", x)
+	}
+}

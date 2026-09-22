@@ -118,7 +118,7 @@ func (c *continueIndicator) CreateRenderer() fyne.WidgetRenderer {
 
 // edgeCenterLayout positions its single child vertically centered and
 // flush against the given side's edge, inset by margin -- like
-// progressring.go's bottomRightLayout, but edge-selectable.
+// progressring.go's bottomCornerLayout, but vertically centered.
 type edgeCenterLayout struct {
 	side   continueIndicatorSide
 	margin float32

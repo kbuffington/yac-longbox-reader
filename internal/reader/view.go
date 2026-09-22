@@ -207,6 +207,7 @@ type View struct {
 	topBar                *topBar
 	progressBar           *progressBar
 	progressRing          *progressRing
+	ringLayer             *fyne.Container
 	coverPanel            *coverPanel
 	backButton            *backButton
 	continueIndicator     *continueIndicator
@@ -405,8 +406,6 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	v.pageArea.SetOnMouseActivity(v.showCursor)
 	v.pageArea.SetOnSizeChanged(v.onPageAreaResized)
 	v.onPageAreaResized(win.Canvas().Size())
-	v.topBar.mangaBtn.onTapped = v.openMangaDialog
-	v.applyMangaChrome()
 
 	// pageArea is the sole layer that determines the window's content
 	// size: both fading bars float over it as a single barsSlideLayout
@@ -433,12 +432,15 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	// dismissOverlay/SetOverlayVisible) but not part of barsLayer itself,
 	// so it's unaffected by showBars/hideBars -- see this func's own
 	// setShowProgressRing method and design's "always visible" decision.
-	ringLayer := container.New(bottomRightLayout{bottom: progressRingBottomInset, right: progressRingRightInset}, v.progressRing)
+	v.ringLayer = container.New(bottomCornerLayout{bottom: progressRingBottomInset, side: progressRingSideInset}, v.progressRing)
 	// continueIndicatorLayer: independent of barsLayer, like ringLayer --
 	// its visibility (syncContinueIndicator) isn't just show/hide-driven.
 	continueIndicatorLayer := container.New(edgeCenterLayout{side: continueIndicatorRight, margin: continueIndicatorEdgeMargin}, v.continueIndicator)
 	continuePrevIndicatorLayer := container.New(edgeCenterLayout{side: continueIndicatorLeft, margin: continueIndicatorEdgeMargin}, v.continuePrevIndicator)
-	v.container = container.NewStack(v.pageArea, v.barsLayer, ringLayer, continueIndicatorLayer, continuePrevIndicatorLayer, backLayer)
+	v.container = container.NewStack(v.pageArea, v.barsLayer, v.ringLayer, continueIndicatorLayer, continuePrevIndicatorLayer, backLayer)
+
+	v.topBar.mangaBtn.onTapped = v.openMangaDialog
+	v.applyMangaChrome()
 
 	win.Canvas().SetOnTypedKey(v.typedKey)
 
@@ -1114,6 +1116,9 @@ func (v *View) applyMangaChrome() {
 	v.topBar.mangaBtn.SetActive(v.mangaMode)
 	v.progressBar.SetRightToLeft(v.mangaMode)
 	v.pageArea.SetRightToLeft(v.mangaMode)
+	v.progressRing.SetCounterClockwise(v.mangaMode)
+	v.ringLayer.Layout = bottomCornerLayout{bottom: progressRingBottomInset, side: progressRingSideInset, left: v.mangaMode}
+	v.ringLayer.Refresh()
 	v.continueIndicator.SetNext(!v.mangaMode)
 	v.continuePrevIndicator.SetNext(v.mangaMode)
 }

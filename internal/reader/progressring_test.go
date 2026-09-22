@@ -52,7 +52,7 @@ func extractPathEndpoint(t *testing.T, svg string) (x, y float64) {
 const ringCenter = float64(progressRingDiameter) / 2
 
 func TestRingSVG_QuarterFraction_EndpointNear3OClock(t *testing.T) {
-	svg := string(ringSVG(0.25, "white", progressRingOpacity))
+	svg := string(ringSVG(0.25, "white", progressRingOpacity, false))
 
 	x, y := extractPathEndpoint(t, svg)
 	wantX, wantY := ringCenter+float64(progressRingRadius), ringCenter
@@ -62,7 +62,7 @@ func TestRingSVG_QuarterFraction_EndpointNear3OClock(t *testing.T) {
 }
 
 func TestRingSVG_HalfFraction_EndpointNear6OClock(t *testing.T) {
-	svg := string(ringSVG(0.5, "white", progressRingOpacity))
+	svg := string(ringSVG(0.5, "white", progressRingOpacity, false))
 
 	x, y := extractPathEndpoint(t, svg)
 	wantX, wantY := ringCenter, ringCenter+float64(progressRingRadius)
@@ -72,7 +72,7 @@ func TestRingSVG_HalfFraction_EndpointNear6OClock(t *testing.T) {
 }
 
 func TestRingSVG_FullFraction_EndpointClosesNearStart(t *testing.T) {
-	svg := string(ringSVG(1.0, "white", progressRingOpacity))
+	svg := string(ringSVG(1.0, "white", progressRingOpacity, false))
 
 	x, y := extractPathEndpoint(t, svg)
 	wantX, wantY := ringCenter, ringCenter-float64(progressRingRadius) // 12 o'clock, same as the start point
@@ -136,7 +136,7 @@ func TestProgressRingDisplayFraction_CompressionZone_IsMonotonicallyIncreasing(t
 // a fraction merely close to 1.0 must not draw all the way back to the
 // 12 o'clock start.
 func TestRingSVG_NearFullFraction_EndpointStaysShortOf12OClock(t *testing.T) {
-	svg := string(ringSVG(0.999, "white", progressRingOpacity))
+	svg := string(ringSVG(0.999, "white", progressRingOpacity, false))
 
 	x, y := extractPathEndpoint(t, svg)
 	startX, startY := ringCenter, ringCenter-float64(progressRingRadius)
@@ -146,8 +146,8 @@ func TestRingSVG_NearFullFraction_EndpointStaysShortOf12OClock(t *testing.T) {
 }
 
 func TestRingSVG_ColorEmbeddedLiterally(t *testing.T) {
-	white := string(ringSVG(0.5, "white", progressRingOpacity))
-	black := string(ringSVG(0.5, "black", progressRingOpacity))
+	white := string(ringSVG(0.5, "white", progressRingOpacity, false))
+	black := string(ringSVG(0.5, "black", progressRingOpacity, false))
 
 	if !strings.Contains(white, `stroke="white"`) {
 		t.Errorf("ringSVG(_, \"white\") = %q, want it to contain stroke=\"white\"", white)
@@ -158,7 +158,7 @@ func TestRingSVG_ColorEmbeddedLiterally(t *testing.T) {
 }
 
 func TestRingSVG_OpacityAsSeparateAttribute(t *testing.T) {
-	svg := string(ringSVG(0.5, "white", 0.7))
+	svg := string(ringSVG(0.5, "white", 0.7, false))
 
 	if !strings.Contains(svg, `stroke-opacity="0.7"`) {
 		t.Errorf("ringSVG(_, _, 0.7) = %q, want it to contain stroke-opacity=\"0.7\"", svg)
@@ -362,12 +362,12 @@ func TestProgressRing_MinSize_Is60x60(t *testing.T) {
 	}
 }
 
-// TestBottomRightLayout_PositionsObjectAtInsetFromCorner covers the
+// TestBottomCornerLayout_PositionsObjectAtInsetFromCorner covers the
 // custom layout that pins progressRing 50px from the bottom and right
 // edges of the reader window regardless of its size, per design.
-func TestBottomRightLayout_PositionsObjectAtInsetFromCorner(t *testing.T) {
+func TestBottomCornerLayout_PositionsObjectAtInsetFromCorner(t *testing.T) {
 	r := newProgressRing(false)
-	c := container.New(bottomRightLayout{bottom: 50, right: 50}, r)
+	c := container.New(bottomCornerLayout{bottom: 50, side: 50}, r)
 
 	c.Resize(fyne.NewSize(800, 600))
 
@@ -376,5 +376,41 @@ func TestBottomRightLayout_PositionsObjectAtInsetFromCorner(t *testing.T) {
 	got := r.Position()
 	if got.X != wantX || got.Y != wantY {
 		t.Errorf("Position() = %v, want (%v, %v)", got, wantX, wantY)
+	}
+}
+
+func TestRingSVG_CounterClockwise_QuarterEndpointNear9OClock(t *testing.T) {
+	svg := string(ringSVG(0.25, "white", progressRingOpacity, true))
+
+	x, y := extractPathEndpoint(t, svg)
+	wantX, wantY := ringCenter-float64(progressRingRadius), ringCenter
+	if math.Abs(x-wantX) > 0.5 || math.Abs(y-wantY) > 0.5 {
+		t.Errorf("endpoint = (%v, %v), want ~(%v, %v) (9 o'clock -- a quarter counter-clockwise from 12)", x, y, wantX, wantY)
+	}
+}
+
+func TestProgressRing_SetCounterClockwise_ChangesResource(t *testing.T) {
+	r := newProgressRing(false)
+	r.SetProgress(0.25)
+	cw := r.image.Resource
+
+	r.SetCounterClockwise(true)
+	if r.image.Resource.Name() == cw.Name() {
+		t.Error("resource name unchanged after SetCounterClockwise(true) -- Fyne's SVG cache would keep serving the clockwise frame")
+	}
+	if string(r.image.Resource.Content()) == string(cw.Content()) {
+		t.Error("SVG content unchanged after SetCounterClockwise(true)")
+	}
+}
+
+func TestBottomCornerLayout_Left_PositionsObjectAtInsetFromBottomLeft(t *testing.T) {
+	r := newProgressRing(false)
+	c := container.New(bottomCornerLayout{bottom: 50, side: 50, left: true}, r)
+
+	c.Resize(fyne.NewSize(800, 600))
+
+	wantY := float32(600) - 50 - progressRingDiameter
+	if got := r.Position(); got.X != 50 || got.Y != wantY {
+		t.Errorf("Position() = %v, want (50, %v)", got, wantY)
 	}
 }
