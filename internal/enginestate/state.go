@@ -178,6 +178,17 @@ func (s *State) UnindexedComicPath(folderPath, fileName string) string {
 	return filepath.Join(libraryRoot, folderPath, fileName)
 }
 
+// ComicArchivePath returns the on-disk archive path of the indexed comic
+// with the given hash. ok is false if library.ydb has no such comic.
+func (s *State) ComicArchivePath(hash string) (string, bool, error) {
+	folderPath, fileName, ok, err := s.db.ComicArchivePath(hash)
+	if err != nil || !ok {
+		return "", false, err
+	}
+	libraryRoot := filepath.Dir(s.libraryDir)
+	return filepath.Join(libraryRoot, folderPath, fileName), true, nil
+}
+
 // CoverPath returns hash's expected cover thumbnail path. Callers must
 // still check the file exists (a rescan may not have generated one yet).
 func (s *State) CoverPath(hash string) string {

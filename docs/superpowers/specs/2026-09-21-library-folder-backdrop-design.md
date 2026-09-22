@@ -3,8 +3,8 @@
 ## Goal
 
 Library view background is bland. Show a dimmed, full-size cover image behind the grid, one per
-folder: the folder's first child comic (per `library.ydb`), top 30% cropped off to lose most of the
-title/logo art. Images are extracted from the comic archive, re-encoded as small JPEGs, and cached
+folder: the folder's first child comic (per `library.ydb`), top and bottom bands cropped off (titles/logos,
+credits/ads) plus a thin side gutter (values below; tuned by eye). Images are extracted from the comic archive, re-encoded as small JPEGs, and cached
 on disk so each is generated once.
 
 ## Decisions (confirmed during brainstorming)
@@ -76,8 +76,10 @@ A cache file that fails to decode (truncated, corrupt) is treated as a miss and 
 | Constant | Value | Notes |
 |---|---|---|
 | `cropTopFraction` | 0.30 | Top fraction of the page height discarded (titles/logos). |
-| `maxWidth` | 1500 | Downscale to this width if wider; never upscale. |
-| `jpegQuality` | 50 | Size over fidelity; image sits under a heavy tint. Tune on real covers. |
+| `cropBottomFraction` | 0.30 | Bottom fraction discarded (credits/ads/barcodes). |
+| `cropSidePx` | 2 | Pixels dropped from each of the left/right edges (scan/border gutters), before any scaling. |
+| `maxWidth` | 1000 | Downscale to this width if wider; never upscale. |
+| `jpegQuality` | 40 | Size over fidelity; image sits under a heavy tint. Tune on real covers. |
 
 Crop is applied via the source rectangle of a single `draw.ApproxBiLinear.Scale` call (no
 `SubImage`, works on any decoded type) into a fresh `*image.RGBA`, then `jpeg.Encode`. Crop happens
@@ -145,8 +147,9 @@ remembered for the session so re-entering a folder doesn't re-open a known-bad a
 - **`engine/backdrop`** (fixtures generated in-test, decoder injected where useful):
   - miss generates, persists `<hash>.jpg`, returns an image;
   - hit reads the file without invoking the archive decoder;
-  - crop removes exactly the top 30% (checked with a striped fixture);
-  - downscale caps width at 1500, aspect kept; narrower sources are not upscaled;
+  - crop removes exactly the top/bottom bands and side gutters (a fixture with loud cropped regions;
+    expectations derived from the constants, so retuning doesn't break tests);
+  - downscale caps width at `maxWidth`, aspect kept; narrower sources are not upscaled;
   - no `.tmp` files left after a successful `Load`;
   - corrupt cache file → regenerated;
   - unwritable cache dir → still returns the image, no error;

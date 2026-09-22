@@ -138,6 +138,28 @@ func TestCoverPath(t *testing.T) {
 	}
 }
 
+func TestComicArchivePath(t *testing.T) {
+	dir := newTestLibrary(t)
+	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	got, ok, err := s.ComicArchivePath("saga-01-hash")
+	if err != nil || !ok {
+		t.Fatalf("ComicArchivePath() = (%q, %v, %v), want a path", got, ok, err)
+	}
+	want := filepath.Join(filepath.Dir(dir), "Saga", "Saga 01.cbz")
+	if got != want {
+		t.Errorf("ComicArchivePath() = %q, want %q", got, want)
+	}
+
+	if got, ok, err := s.ComicArchivePath("no-such-hash"); err != nil || ok {
+		t.Errorf("ComicArchivePath(unknown) = (%q, %v, %v), want (\"\", false, nil)", got, ok, err)
+	}
+}
+
 func TestSetRead_MarksReadAndChecksPointsToLibrary(t *testing.T) {
 	dir := newTestLibrary(t)
 	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))

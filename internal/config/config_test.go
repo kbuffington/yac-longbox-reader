@@ -197,3 +197,14 @@ func TestPath_UnderUserConfigDir(t *testing.T) {
 		t.Errorf("Path() base = %q, want \"config.json\"", filepath.Base(p))
 	}
 }
+
+func TestBackdropCacheDir_UnderUserCacheDir(t *testing.T) {
+	userCacheDir, err := os.UserCacheDir()
+	if err != nil {
+		t.Skipf("os.UserCacheDir() unavailable in this environment: %v", err)
+	}
+	want := filepath.Join(userCacheDir, "longbox-reader", "backdrops")
+	if got := BackdropCacheDir(); got != want {
+		t.Errorf("BackdropCacheDir() = %q, want %q", got, want)
+	}
+}

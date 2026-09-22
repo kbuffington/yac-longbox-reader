@@ -276,6 +276,27 @@ func (db *DB) FolderPath(folderID int64) (string, error) {
 	return path, nil
 }
 
+// ComicArchivePath returns the library-relative folder path and file name
+// of the comic with the given hash, for resolving its archive on disk.
+// Uses folder.path + fileName, not comic.path (see Comic.Path's doc
+// comment). ok is false if no comic has that hash. Duplicate hashes: the
+// first row wins (same content by ComputeHash's definition).
+func (db *DB) ComicArchivePath(hash string) (folderPath, fileName string, ok bool, err error) {
+	err = db.sql.QueryRow(`
+		SELECT f.path, c.fileName
+		FROM comic c
+		JOIN comic_info ci ON c.comicInfoId = ci.id
+		JOIN folder f ON c.parentId = f.id
+		WHERE ci.hash = ? LIMIT 1`, hash).Scan(&folderPath, &fileName)
+	if err == sql.ErrNoRows {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, wrapQueryErr(fmt.Sprintf("query archive path for hash %q", hash), err)
+	}
+	return folderPath, fileName, true, nil
+}
+
 // CoverPath returns the expected path to a comic's pre-generated cover
 // thumbnail. Callers should check the file actually exists (a rescan
 // may not have generated one yet) before using it.

@@ -94,6 +94,8 @@ type Engine interface {
 	ScanFolder(folderPath string, knownDirs, knownFiles map[string]bool) (localscan.Result, error)
 	OpenUnindexedComic(folderPath, fileName, hash string) (image.Image, error)
 	UnindexedComicPath(folderPath, fileName string) string
+	// ComicArchivePath: see backdrop.go's showBackdrop.
+	ComicArchivePath(hash string) (path string, ok bool, err error)
 }
 
 // UnindexedComic identifies a comic archive found on disk that library.ydb
@@ -546,6 +548,16 @@ type View struct {
 	// loadingIndicator pulses centered over the grid while the current
 	// folder has nothing cached to show yet.
 	loadingIndicator *loadingDots
+
+	// Folder backdrop -- see backdrop.go. backdrops is nil when disabled.
+	// backdropWanted is the hash last requested (or "" for none);
+	// backdropFailed remembers hashes that failed this session. UI
+	// goroutine only.
+	backdrops      backdropLoader
+	backdropImage  *canvas.Image
+	backdropTint   *canvas.Rectangle
+	backdropWanted string
+	backdropFailed map[string]bool
 }
 
 // libraryDarkBackgroundColor/libraryDarkForegroundColor/
@@ -656,6 +668,9 @@ type Options struct {
 	Bookmarks        []BookmarkEntry
 	OnToggleBookmark func(path string)
 	OnOpenBookmark   func(BookmarkEntry)
+	// BackdropCacheDir is where folder backdrop images are cached (see
+	// engine/backdrop); empty disables backdrops.
+	BackdropCacheDir string
 	// OnToggleFullScreen is the shared F-key handler (see typedKey).
 	OnToggleFullScreen func()
 }
@@ -705,7 +720,12 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	)
 	v.outerTheme = container.NewThemeOverride(innerContent, v.baseTheme())
 	v.bgRect = canvas.NewRectangle(v.backgroundFillColor())
-	v.container = container.New(windowResizeObserverLayout{onResize: v.onWindowResized}, v.bgRect, v.outerTheme)
+	v.backdrops = newBackdropLoader(opts.BackdropCacheDir)
+	v.backdropFailed = make(map[string]bool)
+	v.backdropImage = newBackdropImage()
+	v.backdropTint = canvas.NewRectangle(v.backdropTintColor())
+	v.backdropTint.Hide()
+	v.container = container.New(windowResizeObserverLayout{onResize: v.onWindowResized}, v.bgRect, v.backdropImage, v.backdropTint, v.outerTheme)
 
 	win.Canvas().SetOnTypedKey(v.typedKey)
 
@@ -756,6 +776,9 @@ func (v *View) SetBlackBackground(black bool) {
 
 	v.bgRect.FillColor = v.backgroundFillColor()
 	v.bgRect.Refresh()
+
+	v.backdropTint.FillColor = v.backdropTintColor()
+	v.backdropTint.Refresh()
 
 	v.gridTheme.Theme = gridThemeOverride{v.baseTheme()}
 	v.gridTheme.Refresh()
@@ -1257,6 +1280,7 @@ func (v *View) refreshTree() {
 				v.path = chain
 			}
 			v.notifyFolderChanged()
+			v.showBackdrop(v.path[len(v.path)-1])
 			v.refreshComicsAndGrid(true, func() {})
 		})
 	})
@@ -1309,6 +1333,7 @@ func (v *View) enterFolder(mutatePath func()) {
 	v.notifyFolderChanged()
 	v.refreshBreadcrumb() // reflect the new v.path immediately, not just on a cache hit or once the fetch lands
 	current := v.path[len(v.path)-1]
+	v.showBackdrop(current)
 	if cached, ok := v.folderCache[current.Path]; ok {
 		v.applyFolderResult(current, cached)
 	} else {

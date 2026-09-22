@@ -78,6 +78,14 @@ The Reader's "Detect page borders" Reading Settings option crops each displayed 
 - **`image.Rectangle`'s Min-inclusive/Max-exclusive split matters here**: the top/left scans return the first non-border row/column index directly (`Min` is inclusive), but the bottom/right scans must add 1 to the first non-border index found scanning backward (`Max` is exclusive).
 - Applied via `SubImage` (a cheap bounds-adjusted view, no pixel copy) at the single choke point every navigation path already funnels through, `View.showSpread`. Deliberately **not** cached: a border scan is far cheaper than the ~200ms JPEG decode the existing decoded-pixel cache exists to avoid, and nearly every call site already runs off the Fyne UI goroutine via the existing worker round-trip — revisit only if profiling shows otherwise.
 
+## Library folder backdrop (`engine/backdrop`, `internal/library/backdrop.go`)
+
+Dimmed cover image behind the Library grid, one per folder: the folder's `FirstChildHash` comic's page 0 with top/bottom bands and a thin side gutter cropped before scaling, downscaled to a max width, low-quality JPEG. Crop fractions/gutter/width/quality are the tunable consts at the top of `engine/backdrop/backdrop.go` (cache files keep whatever values were current when generated -- delete the cache dir after retuning). Design doc: `docs/superpowers/specs/2026-09-21-library-folder-backdrop-design.md`.
+
+- `backdrop.Store.Load(hash, archivePath)`: hit decodes `<hash>.jpg` from `config.BackdropCacheDir()` (`os.UserCacheDir()`, deliberately not the roaming config dir); miss decodes page 0 full-size, renders, writes atomically (best-effort), then decodes the JPEG bytes -- so hit/miss pixels are identical and the held image is 4:2:0 YCbCr.
+- `View.showBackdrop` runs on every folder change: hash→path lookup on the engine worker; `Submit`'s callback runs *on* that worker goroutine, so the decode is spawned onto its own goroutine. Latest request wins, previous image stays up while the next loads, failures are silent and remembered per session.
+- The dim is a runtime tint (active background color at `backdropTintAlpha`), not baked into the cached JPEG, so it follows Black/White mode and can be retuned without invalidating the cache. No cache pruning yet.
+
 ### Concurrency gotchas (don't re-learn these the hard way)
 
 - **`PRAGMA busy_timeout` is per-connection, not per-database-file.** `sql.DB` is a pool; a one-off `Exec("PRAGMA busy_timeout=...")` only configures whichever single connection happened to serve that call — every other connection the pool opens keeps SQLite's default (fail instantly on lock contention). Fix depends on the use case: pin the pool to one connection (`SetMaxOpenConns(1)`, used in `progress`) for an app-owned writer, or put the pragma in the DSN (`?_pragma=busy_timeout(...)`, used in `yacreader`) for a shared reader where serializing to one connection would hurt concurrency.

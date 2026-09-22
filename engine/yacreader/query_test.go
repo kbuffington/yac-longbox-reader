@@ -333,3 +333,52 @@ func TestCoverPath(t *testing.T) {
 		t.Errorf("CoverPath() = %q, want %q", got, want)
 	}
 }
+
+func TestComicArchivePath(t *testing.T) {
+	db := newTestDB(t)
+	defer db.Close()
+
+	folderPath, fileName, ok, err := db.ComicArchivePath("hash-saga-1")
+	if err != nil {
+		t.Fatalf("ComicArchivePath() error = %v", err)
+	}
+	if !ok || folderPath != "/Saga" || fileName != "Saga 01.cbz" {
+		t.Errorf("ComicArchivePath() = (%q, %q, %v), want (\"/Saga\", \"Saga 01.cbz\", true)", folderPath, fileName, ok)
+	}
+}
+
+// comic.path can diverge from the real on-disk location (see Comic.Path's
+// doc comment) -- the result must come from folder.path + fileName.
+func TestComicArchivePath_IgnoresDivergentComicPath(t *testing.T) {
+	db := newTestDB(t)
+	defer db.Close()
+	if _, err := db.sql.Exec(`
+		INSERT INTO folder (id, parentId, name, path) VALUES (4, 1, '!Misc', '/!Misc');
+		INSERT INTO comic_info (id, title, numPages, hash) VALUES (3, 'Marvel Tales 30', 20, 'hash-misc-1');
+		INSERT INTO comic (id, parentId, comicInfoId, fileName, path)
+			VALUES (3, 4, 3, 'Marvel Tales 030.cbz', '/!Misc Tales 030.cbz');
+	`); err != nil {
+		t.Fatalf("seed divergent comic: %v", err)
+	}
+
+	folderPath, fileName, ok, err := db.ComicArchivePath("hash-misc-1")
+	if err != nil {
+		t.Fatalf("ComicArchivePath() error = %v", err)
+	}
+	if !ok || folderPath != "/!Misc" || fileName != "Marvel Tales 030.cbz" {
+		t.Errorf("ComicArchivePath() = (%q, %q, %v), want (\"/!Misc\", \"Marvel Tales 030.cbz\", true)", folderPath, fileName, ok)
+	}
+}
+
+func TestComicArchivePath_UnknownHash(t *testing.T) {
+	db := newTestDB(t)
+	defer db.Close()
+
+	folderPath, fileName, ok, err := db.ComicArchivePath("no-such-hash")
+	if err != nil {
+		t.Fatalf("ComicArchivePath() error = %v, want nil for an unknown hash", err)
+	}
+	if ok || folderPath != "" || fileName != "" {
+		t.Errorf("ComicArchivePath() = (%q, %q, %v), want (\"\", \"\", false)", folderPath, fileName, ok)
+	}
+}

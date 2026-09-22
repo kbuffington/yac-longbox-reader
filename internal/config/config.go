@@ -129,6 +129,18 @@ func Path() (string, error) {
 	return filepath.Join(dir, "longbox-reader", "config.json"), nil
 }
 
+// BackdropCacheDir returns where folder backdrop images are cached, under
+// the OS user-cache dir -- not the (on Windows, roaming) config dir: the
+// cache is disposable and can grow large. Empty if the OS reports no user
+// cache dir (backdrops are then simply off). Doesn't create it.
+func BackdropCacheDir() string {
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "longbox-reader", "backdrops")
+}
+
 // Load reads and parses the config file at path. Any failure -- the file
 // doesn't exist yet (first run), its contents are corrupt, the libraries
 // list is empty, or ActiveLibrary() resolves to an entry with an empty

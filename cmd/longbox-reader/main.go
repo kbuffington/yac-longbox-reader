@@ -96,6 +96,7 @@ func (a *application) openLibrary(dir, name string) {
 		OnToggleBookmark:         a.onToggleBookmark,
 		OnOpenBookmark:           a.onOpenBookmark,
 		OnToggleFullScreen:       a.toggleFullScreen,
+		BackdropCacheDir:         config.BackdropCacheDir(),
 	})
 	a.win.SetContent(a.libraryView.CanvasObject())
 	applyTitleBarDarkMode(a.cfg.LibraryBlackBackground)
