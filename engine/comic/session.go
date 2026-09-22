@@ -9,8 +9,6 @@ import (
 	"image"
 	_ "image/jpeg" // decoders for the page formats archive.isImageName recognizes that Go's stdlib supports directly
 	_ "image/png"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"longbox-reader/engine/archive"
@@ -234,12 +232,7 @@ func openArchive(path string) (archive.Archive, error) {
 	if !archive.IsComicArchive(path) {
 		return nil, fmt.Errorf("unsupported comic archive type: %s", path)
 	}
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".cbz":
-		return archive.OpenZip(path)
-	default: // ".cbr", guaranteed by IsComicArchive above
-		return archive.OpenRar(path)
-	}
+	return archive.Open(path) // by content: .cbz/.cbr are sometimes swapped
 }
 
 // decodeArchivePage fetches page i's raw bytes from arc and decodes them

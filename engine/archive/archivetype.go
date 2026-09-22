@@ -6,9 +6,10 @@ import (
 )
 
 // IsComicArchive reports whether name's extension is a recognized comic
-// archive type (.cbz/.cbr) -- the same set Open (via OpenZip/OpenRar)
-// supports. Exported so callers outside this package (engine/localscan's
-// disk scan) can filter to the same set without duplicating it.
+// archive type (.cbz/.cbr) -- the set Open is used for (it detects the
+// real format by content). Exported so callers outside this package
+// (engine/localscan's disk scan) can filter to the same set without
+// duplicating it.
 func IsComicArchive(name string) bool {
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".cbz", ".cbr":
