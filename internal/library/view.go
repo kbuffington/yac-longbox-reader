@@ -1200,6 +1200,21 @@ func (v *View) NeighboringComic(hash string, forward bool) (yacreader.Comic, boo
 	return *v.cachedItems[j].comic, true
 }
 
+// CurrentFolderComics returns the displayed folder's library-relative
+// path and the hashes of every comic in it (indexed and unindexed).
+func (v *View) CurrentFolderComics() (folderPath string, hashes []string) {
+	folderPath = v.path[len(v.path)-1].Path
+	for _, item := range v.cachedItems {
+		switch {
+		case item.comic != nil:
+			hashes = append(hashes, item.comic.Hash)
+		case item.unindexedComic != nil:
+			hashes = append(hashes, item.unindexedComic.Hash)
+		}
+	}
+	return folderPath, hashes
+}
+
 // setTileCover shows hash's cover on t: immediately from v.covers'
 // cache if it's already been decoded, otherwise a grey placeholder
 // while the decode runs in the background (see coverloader.go -- doing

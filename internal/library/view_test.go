@@ -4576,3 +4576,45 @@ func TestRefreshComicsAndGrid_UnindexedFolder_SkipsDBCallsAndUsesScan(t *testing
 		t.Errorf("cachedItems = %+v, want one unindexedComic New 01.cbz", v.cachedItems)
 	}
 }
+
+func TestCurrentFolderComics_ReturnsFolderPathAndComicHashes(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {
+				{ID: 1, FolderID: 1, Hash: "h1", Title: "A"},
+				{ID: 2, FolderID: 1, Hash: "h2", Title: "B"},
+			},
+		},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	// Folder entries are skipped; unindexed comics count.
+	v.cachedItems = append(v.cachedItems,
+		gridItem{folder: &Node{Folder: yacreader.Folder{Path: "/Sub"}}},
+		gridItem{unindexedComic: &UnindexedComic{Hash: "u1", FolderPath: "/"}},
+	)
+
+	path, hashes := v.CurrentFolderComics()
+	if path != "/" {
+		t.Errorf("path = %q, want /", path)
+	}
+	want := []string{"h1", "h2", "u1"}
+	if len(hashes) != len(want) {
+		t.Fatalf("hashes = %v, want %v", hashes, want)
+	}
+	for i := range want {
+		if hashes[i] != want[i] {
+			t.Errorf("hashes = %v, want %v", hashes, want)
+			break
+		}
+	}
+}

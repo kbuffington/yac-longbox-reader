@@ -78,6 +78,14 @@ The Reader's "Detect page borders" Reading Settings option crops each displayed 
 - **`image.Rectangle`'s Min-inclusive/Max-exclusive split matters here**: the top/left scans return the first non-border row/column index directly (`Min` is inclusive), but the bottom/right scans must add 1 to the first non-border index found scanning backward (`Max` is exclusive).
 - Applied via `SubImage` (a cheap bounds-adjusted view, no pixel copy) at the single choke point every navigation path already funnels through, `View.showSpread`. Deliberately **not** cached: a border scan is far cheaper than the ~200ms JPEG decode the existing decoded-pixel cache exists to avoid, and nearly every call site already runs off the Fyne UI goroutine via the existing worker round-trip — revisit only if profiling shows otherwise.
 
+## Reader manga mode (`internal/reader`, `engine/progress`)
+
+Right-to-left reading, toggled from topBar's "Manga" button via a Just this comic / Every comic in folder prompt. Design doc: `docs/superpowers/specs/2026-09-22-reader-manga-mode-design.md`.
+
+- Stored in `progress.db`: a `manga_comic(hash)` override beats the `manga_folder(library_dir, folder_path)` default, else off. Explicit `enabled` column so one comic can opt out of a manga folder. A folder choice clears overrides for the folder's comics — hashes passed in by the caller (`library.View.CurrentFolderComics`), since a comic row has no folder column (hashes can move folders).
+- `View.mangaMode` is the single flag: Left/Right keys and tap zones flip (Space/scroll/Home/End don't), `showSpread` swaps slot order, `pageArea.SetRightToLeft` mirrors the lone-page-before-a-wide-spread layout (page right, left-pointing icon left), `seekSlider.RightToLeft` mirrors, `progressBar.SetRightToLeft` rebuilds its containers with sides swapped, continue indicators stay on their edge but swap labels.
+- `progressBar.arrange` must not `Refresh` during construction — layout would read `neighborCover.hasNeighbor` while its background decode writes it (caught by `-race`).
+
 ## Library folder backdrop (`engine/backdrop`, `internal/library/backdrop.go`)
 
 Dimmed cover image behind the Library grid, one per folder: the folder's `FirstChildHash` comic's page 0 with top/bottom bands and a thin side gutter cropped before scaling, downscaled to a max width, low-quality JPEG. Crop fractions/gutter/width/quality are the tunable consts at the top of `engine/backdrop/backdrop.go` (cache files keep whatever values were current when generated -- delete the cache dir after retuning). Design doc: `docs/superpowers/specs/2026-09-21-library-folder-backdrop-design.md`.

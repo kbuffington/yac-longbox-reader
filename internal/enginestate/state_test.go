@@ -1247,3 +1247,29 @@ func TestOpenUnindexedComic_ThenIndexed_AdoptsLocalProgress(t *testing.T) {
 		t.Errorf("library.ydb CurrentPage = %d, want 1 (checkpoint should now succeed, the comic_info row exists)", updated[0].CurrentPage)
 	}
 }
+
+func TestMangaMode_WrapsProgressStore(t *testing.T) {
+	dir := newTestLibraryWithNestedFolder(t)
+	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	if err := s.SetFolderMangaMode("/Saga", true, []string{"hX"}); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := s.MangaMode("hY", "/Saga"); err != nil || !on {
+		t.Fatalf("MangaMode(folder default) = %v, %v, want true", on, err)
+	}
+	if err := s.SetComicMangaMode("hY", false); err != nil {
+		t.Fatal(err)
+	}
+	if on, _ := s.MangaMode("hY", "/Saga"); on {
+		t.Error("comic override not applied")
+	}
+	// Keyed by this State's libraryDir, not a global folder path.
+	if on, _ := s.progress.MangaMode("hZ", "some-other-lib", "/Saga"); on {
+		t.Error("folder row leaked across libraryDir")
+	}
+}

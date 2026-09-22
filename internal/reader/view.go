@@ -167,6 +167,12 @@ type View struct {
 	showPageNumber          bool
 	onShowPageNumberChanged func(show bool)
 
+	// mangaMode flips reading direction (keys, taps, spread order, bars).
+	// mangaDialog is non-nil while the manga prompt is open.
+	mangaMode          bool
+	onMangaModeChanged func(enabled bool, scope MangaScope)
+	mangaDialog        *mangaModeDialog
+
 	// continueToNextIssue mirrors ReaderContinueToNextIssue -- governs
 	// auto-continue in both directions (see showBarsOrContinueToNextIssue/
 	// showBarsOrContinueToPreviousIssue).
@@ -286,6 +292,11 @@ type Options struct {
 	ContinueToNextIssue          bool
 	OnContinueToNextIssueChanged func(continueToNext bool)
 
+	// MangaMode seeds right-to-left reading; OnMangaModeChanged reports a
+	// manga dialog choice so the caller can persist it at that scope.
+	MangaMode          bool
+	OnMangaModeChanged func(enabled bool, scope MangaScope)
+
 	// HasPreviousComic/HasNextComic seed progressBar's skip-to-previous/
 	// skip-to-next-comic buttons' initial enabled state: whether another
 	// comic exists before/after this one in the folder it was opened
@@ -350,6 +361,8 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 		onShowPageNumberChanged:      opts.OnShowPageNumberChanged,
 		continueToNextIssue:          opts.ContinueToNextIssue,
 		onContinueToNextIssueChanged: opts.OnContinueToNextIssueChanged,
+		mangaMode:                    opts.MangaMode,
+		onMangaModeChanged:           opts.OnMangaModeChanged,
 		hasNextComic:                 opts.HasNextComic,
 		onSkipNext:                   opts.OnSkipNext,
 		hasPreviousComic:             opts.HasPreviousComic,
@@ -382,7 +395,6 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	v.backButton = newBackButton(!opts.BackgroundBlack, v.back)
 	v.continueIndicator = newContinueIndicator(continueIndicatorRight)
 	v.continuePrevIndicator = newContinueIndicator(continueIndicatorLeft)
-
 	v.pageImageLeft = newReaderPageImage()
 	v.pageImageRight = newReaderPageImage()
 	v.pageImageRight.Hide()
@@ -393,6 +405,8 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	v.pageArea.SetOnMouseActivity(v.showCursor)
 	v.pageArea.SetOnSizeChanged(v.onPageAreaResized)
 	v.onPageAreaResized(win.Canvas().Size())
+	v.topBar.mangaBtn.onTapped = v.openMangaDialog
+	v.applyMangaChrome()
 
 	// pageArea is the sole layer that determines the window's content
 	// size: both fading bars float over it as a single barsSlideLayout
@@ -508,12 +522,23 @@ func (v *View) CanvasObject() fyne.CanvasObject {
 	return v.container
 }
 
+// typedKey handles the Reader's keyboard shortcuts. Left/Right follow
+// reading direction (flipped in manga mode); Space is always forward.
+// While the manga prompt is open, only Escape (closing it) is handled.
 func (v *View) typedKey(e *fyne.KeyEvent) {
+	if v.mangaDialog != nil {
+		if e.Name == fyne.KeyEscape {
+			v.mangaDialog.hide()
+		}
+		return
+	}
 	switch e.Name {
-	case fyne.KeyRight, fyne.KeySpace:
+	case fyne.KeySpace:
 		v.nextPage()
+	case fyne.KeyRight:
+		v.turnRight()
 	case fyne.KeyLeft:
-		v.prevPage()
+		v.turnLeft()
 	case fyne.KeyHome:
 		v.seekPage(0)
 	case fyne.KeyEnd:
@@ -550,7 +575,15 @@ func (v *View) typedKey(e *fyne.KeyEvent) {
 // recompute for right's new Visible() state -- same reasoning as showBars'
 // v.barsLayer.Refresh() call: a child's own Show()/Hide() doesn't itself
 // trigger its parent container's Layout.
+//
+// Manga mode swaps a two-page spread's slots so the earlier page is on
+// the right -- display only; page indices are untouched.
 func (v *View) showSpread(left, right image.Image, hasRight, showMore, leftFailed, rightFailed bool, leftAnimBytes, rightAnimBytes []byte) {
+	if v.mangaMode && hasRight {
+		left, right = right, left
+		leftFailed, rightFailed = rightFailed, leftFailed
+		leftAnimBytes, rightAnimBytes = rightAnimBytes, leftAnimBytes
+	}
 	v.pageGIFLeft, leftFailed = v.showPageSlot(v.pageImageLeft, v.pageGIFLeft, v.pageArea.SetLeftGIF, left, leftFailed, leftAnimBytes)
 	if hasRight {
 		v.pageGIFRight, rightFailed = v.showPageSlot(v.pageImageRight, v.pageGIFRight, v.pageArea.SetRightGIF, right, rightFailed, rightAnimBytes)
@@ -869,14 +902,18 @@ func (v *View) syncCursorForFullScreen() {
 // zones turn pages and the center zone shows them, mirroring typedKey's
 // KeyReturn/KeyEnter binding. pageArea itself has no notion of menu
 // visibility -- this is the one place that state-dependent decision is
-// made (see pagearea.go).
+// made (see pagearea.go). Manga mode swaps the left/right zones' meaning.
 func (v *View) pageAreaTapped(zone tapZone) {
+	forwardZone, backZone := tapZoneRight, tapZoneLeft
+	if v.mangaMode {
+		forwardZone, backZone = tapZoneLeft, tapZoneRight
+	}
 	if v.topBar.Visible() {
-		if zone == tapZoneRight && v.canContinueToNextIssue() {
+		if zone == forwardZone && v.canContinueToNextIssue() {
 			v.nextPage()
 			return
 		}
-		if zone == tapZoneLeft && v.canContinueToPreviousIssue() {
+		if zone == backZone && v.canContinueToPreviousIssue() {
 			v.prevPage()
 			return
 		}
@@ -884,11 +921,11 @@ func (v *View) pageAreaTapped(zone tapZone) {
 		return
 	}
 	switch zone {
-	case tapZoneLeft:
+	case backZone:
 		v.prevPage()
 	case tapZoneCenter:
 		v.showBars()
-	case tapZoneRight:
+	case forwardZone:
 		v.nextPage()
 	}
 }
@@ -1072,6 +1109,55 @@ func (v *View) setContinueToNextIssue(continueToNext bool) {
 	}
 }
 
+// applyMangaChrome syncs direction-dependent widgets to v.mangaMode.
+func (v *View) applyMangaChrome() {
+	v.topBar.mangaBtn.SetActive(v.mangaMode)
+	v.progressBar.SetRightToLeft(v.mangaMode)
+	v.pageArea.SetRightToLeft(v.mangaMode)
+	v.continueIndicator.SetNext(!v.mangaMode)
+	v.continuePrevIndicator.SetNext(v.mangaMode)
+}
+
+func (v *View) openMangaDialog() {
+	if v.mangaDialog != nil {
+		return
+	}
+	v.mangaDialog = showMangaModeDialog(v.win, v.mangaMode,
+		func(scope MangaScope) { v.setMangaMode(!v.mangaMode, scope) },
+		func() { v.mangaDialog = nil })
+}
+
+// setMangaMode applies a manga dialog choice immediately, reflows the
+// current spread (slot order depends on it), and reports it.
+func (v *View) setMangaMode(on bool, scope MangaScope) {
+	v.mangaMode = on
+	v.applyMangaChrome()
+	v.syncContinueIndicator()
+	if v.pageMode != PageDisplaySingle {
+		v.turnToSpread(v.state.CurrentPage())
+	}
+	if v.onMangaModeChanged != nil {
+		v.onMangaModeChanged(on, scope)
+	}
+}
+
+// turnLeft/turnRight map physical direction to reading direction.
+func (v *View) turnLeft() {
+	if v.mangaMode {
+		v.nextPage()
+	} else {
+		v.prevPage()
+	}
+}
+
+func (v *View) turnRight() {
+	if v.mangaMode {
+		v.prevPage()
+	} else {
+		v.nextPage()
+	}
+}
+
 // canContinueToNextIssue reports whether a forward action should skip
 // straight to the next comic right now: Auto-continue is on, there's a
 // next comic (or skipComic would close this, the folder's last comic,
@@ -1117,16 +1203,21 @@ func (v *View) showBarsOrContinueToPreviousIssue() {
 // syncContinueIndicator shows continueIndicator/continuePrevIndicator
 // exactly when canContinueToNextIssue/canContinueToPreviousIssue does.
 // Called from showSpread and showBars, not hideBars -- see its comment.
+// Manga mode swaps which edge's widget means next vs previous.
 func (v *View) syncContinueIndicator() {
+	nextInd, prevInd := v.continueIndicator, v.continuePrevIndicator
+	if v.mangaMode {
+		nextInd, prevInd = prevInd, nextInd
+	}
 	if v.canContinueToNextIssue() {
-		v.continueIndicator.Show()
+		nextInd.Show()
 	} else {
-		v.continueIndicator.Hide()
+		nextInd.Hide()
 	}
 	if v.canContinueToPreviousIssue() {
-		v.continuePrevIndicator.Show()
+		prevInd.Show()
 	} else {
-		v.continuePrevIndicator.Hide()
+		prevInd.Hide()
 	}
 }
 

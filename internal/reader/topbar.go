@@ -47,6 +47,7 @@ func (topBarLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 }
 
 // topBar is the Reader's top-of-screen overlay: a fixed black bar with a
+// manga-mode toggle (see mangabutton.go), a
 // pages-per-screen dropdown and a settings cog on the right (opens the
 // Reading Settings dialog -- see readingsettings.go). Like progressBar,
 // topBar shows together with a semi-transparent page overlay on
@@ -62,6 +63,7 @@ func (topBarLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 // show/hide lifecycle (View wires that layer separately).
 type topBar struct {
 	widget.BaseWidget
+	mangaBtn      *mangaButton
 	pagesDropdown *dropdown
 	settingsBtn   *settingsButton
 	divider       *canvas.Rectangle
@@ -78,7 +80,8 @@ func newTopBar(mode PageDisplayMode, onSettings func(), onPagesChanged func(mode
 	})
 	t.settingsBtn = newSettingsButton(onSettings)
 
-	right := container.NewHBox(t.pagesDropdown, t.settingsBtn)
+	t.mangaBtn = newMangaButton(false, nil) // View wires onTapped/active (see newView)
+	right := container.NewHBox(t.mangaBtn, t.pagesDropdown, t.settingsBtn)
 	bar := container.NewBorder(nil, nil, nil, right)
 	mutedBar := container.NewThemeOverride(bar, overlayBarColors{theme.DefaultTheme()})
 	padded := container.New(layout.NewCustomPaddedLayout(progressBarPadding, progressBarPadding, progressBarPadding, progressBarPadding), mutedBar)

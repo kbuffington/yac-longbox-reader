@@ -85,8 +85,11 @@ type progressBar struct {
 	prevCover    *neighborCover
 	nextCover    *neighborCover
 	bar          fyne.CanvasObject
+	bg           *canvas.Rectangle
 	onSeek       func(page int)
 	content      fyne.CanvasObject
+	// rightToLeft is manga mode: see SetRightToLeft.
+	rightToLeft bool
 }
 
 // progressBarOptions groups newProgressBar's construction-time
@@ -138,28 +141,57 @@ func newProgressBar(opts progressBarOptions) *progressBar {
 	p.nextCover = newNeighborCover(opts.NextCoverPath, opts.Dispatch)
 	p.nextCover.onTap = opts.OnSkipNext
 
-	// scrubber gets its own padding (independent of prevBtn/nextBtn) so
-	// that only *it* is inset from the bar's top/bottom edges -- the
-	// buttons instead stretch to the bar's full height, edge to edge,
-	// via Border/HBox's normal full-height child stretching, so their
-	// hover fill covers the whole red bar's height, not just a padded
-	// middle strip.
-	scrubber := container.NewBorder(nil, nil, p.currentLabel, p.totalLabel, p.slider)
-	mutedScrubber := container.NewThemeOverride(scrubber, overlayBarColors{theme.DefaultTheme()})
-	scrubberPadded := container.New(layout.NewCustomPaddedLayout(progressBarPadding, progressBarPadding, progressBarPadding, progressBarPadding), mutedScrubber)
-
-	// CustomPaddedHBoxLayout(0), not NewHBox: HBox's default inter-child
-	// theme.Padding() gap would otherwise leave a visible space between
-	// the button and its divider and we want it to sit flush.
-	left := container.New(layout.NewCustomPaddedHBoxLayout(0), p.prevBtn, newProgressBarDivider())
-	right := container.New(layout.NewCustomPaddedHBoxLayout(0), newProgressBarDivider(), p.nextBtn)
-	p.bar = container.NewBorder(nil, nil, left, right, scrubberPadded)
-
-	bg := canvas.NewRectangle(progressBarRed)
-	p.content = container.New(progressBarLayout{}, bg, p.bar, p.prevCover, p.nextCover)
+	p.bg = canvas.NewRectangle(progressBarRed)
+	p.content = container.New(progressBarLayout{})
+	p.arrange()
 
 	p.ExtendBaseWidget(p)
 	return p
+}
+
+// arrange (re)builds the bar's containers for the current direction.
+// Right-to-left puts next/total/nextCover on the left and
+// prev/current/prevCover on the right.
+func (p *progressBar) arrange() {
+	startLabel, endLabel := fyne.CanvasObject(p.currentLabel), fyne.CanvasObject(p.totalLabel)
+	startBtn, endBtn := fyne.CanvasObject(p.prevBtn), fyne.CanvasObject(p.nextBtn)
+	startCover, endCover := fyne.CanvasObject(p.prevCover), fyne.CanvasObject(p.nextCover)
+	if p.rightToLeft {
+		startLabel, endLabel = endLabel, startLabel
+		startBtn, endBtn = endBtn, startBtn
+		startCover, endCover = endCover, startCover
+	}
+
+	// scrubber gets its own padding (independent of the skip buttons) so
+	// that only *it* is inset from the bar's top/bottom edges -- the
+	// buttons instead stretch to the bar's full height, so their hover
+	// fill covers the whole red bar, not just a padded middle strip.
+	scrubber := container.NewBorder(nil, nil, startLabel, endLabel, p.slider)
+	mutedScrubber := container.NewThemeOverride(scrubber, overlayBarColors{theme.DefaultTheme()})
+	scrubberPadded := container.New(layout.NewCustomPaddedLayout(progressBarPadding, progressBarPadding, progressBarPadding, progressBarPadding), mutedScrubber)
+
+	// CustomPaddedHBoxLayout(0), not NewHBox: HBox's default gap would
+	// leave a visible space between a button and its divider.
+	left := container.New(layout.NewCustomPaddedHBoxLayout(0), startBtn, newProgressBarDivider())
+	right := container.New(layout.NewCustomPaddedHBoxLayout(0), newProgressBarDivider(), endBtn)
+	p.bar = container.NewBorder(nil, nil, left, right, scrubberPadded)
+
+	// No Refresh here: laying out during construction would read
+	// neighborCover.hasNeighbor while its background decode may be
+	// writing it. SetRightToLeft refreshes.
+	p.content.(*fyne.Container).Objects = []fyne.CanvasObject{p.bg, p.bar, startCover, endCover}
+}
+
+// SetRightToLeft mirrors the bar for manga mode.
+func (p *progressBar) SetRightToLeft(rtl bool) {
+	if rtl == p.rightToLeft {
+		return
+	}
+	p.rightToLeft = rtl
+	p.slider.RightToLeft = rtl
+	p.slider.Refresh()
+	p.arrange()
+	p.content.Refresh()
 }
 
 // progressBarCoverReserve is how much horizontal space, at each end of
@@ -172,8 +204,9 @@ const progressBarCoverReserve = neighborCoverSidePadding + neighborCoverWidth
 // fills the widget's own offered bounds exactly (same as the plain
 // container.NewStack(bg, bar) this replaced), but bar is inset by
 // progressBarCoverReserve on each side -- unlike bg, which stays full
-// width -- to leave room for prevCover/nextCover without either
-// overlapping bar's own content. prevCover/nextCover are each fixed at
+// width -- to leave room for the covers without either overlapping
+// bar's own content. objects[2]/[3] are the left/right covers (prev/next,
+// or swapped in right-to-left mode -- see arrange), each fixed at
 // neighborCoverWidth x neighborCoverHeight and bottom-anchored
 // neighborCoverBottomPadding above bar's own bottom edge, inset
 // neighborCoverSidePadding from the left/right edges -- deliberately
@@ -196,7 +229,7 @@ func (progressBarLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	if len(objects) < 4 {
 		return
 	}
-	bg, bar, prevCover, nextCover := objects[0], objects[1], objects[2].(*neighborCover), objects[3].(*neighborCover)
+	bg, bar, leftCover, rightCover := objects[0], objects[1], objects[2].(*neighborCover), objects[3].(*neighborCover)
 
 	bg.Resize(size)
 	bg.Move(fyne.NewPos(0, 0))
@@ -207,10 +240,10 @@ func (progressBarLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	// disabled skip button (no neighbor) shouldn't leave dead space
 	// behind for a cover that will never appear.
 	var leftReserve, rightReserve float32
-	if prevCover.hasNeighbor {
+	if leftCover.hasNeighbor {
 		leftReserve = progressBarCoverReserve
 	}
-	if nextCover.hasNeighbor {
+	if rightCover.hasNeighbor {
 		rightReserve = progressBarCoverReserve
 	}
 
@@ -224,11 +257,11 @@ func (progressBarLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	coverSize := fyne.NewSize(neighborCoverWidth, neighborCoverHeight)
 	coverY := size.Height - neighborCoverBottomPadding - neighborCoverHeight
 
-	prevCover.Resize(coverSize)
-	prevCover.Move(fyne.NewPos(neighborCoverSidePadding, coverY))
+	leftCover.Resize(coverSize)
+	leftCover.Move(fyne.NewPos(neighborCoverSidePadding, coverY))
 
-	nextCover.Resize(coverSize)
-	nextCover.Move(fyne.NewPos(size.Width-neighborCoverSidePadding-neighborCoverWidth, coverY))
+	rightCover.Resize(coverSize)
+	rightCover.Move(fyne.NewPos(size.Width-neighborCoverSidePadding-neighborCoverWidth, coverY))
 }
 
 // newProgressBarDivider builds one of the thin vertical lines separating

@@ -65,10 +65,9 @@ func (s *State) SetFolderMangaMode(folderPath string, enabled bool, hashes []str
 ## Wiring (`cmd/longbox-reader`)
 
 `openComicInReader` / the unindexed-open path resolve the comic's library-relative folder path
-and look up `MangaMode` on the worker before building the view (lookup error → treat as off).
+and look up `MangaMode` on the worker before building the view (lookup error → open with it off, then show an error dialog).
 The folder's comic hashes for `SetFolderMangaMode` come from the Library view's cached items for
-that folder (indexed + unindexed). Persist errors are logged, not surfaced — same as other
-Reader settings.
+that folder (indexed + unindexed). Save errors show an error dialog — same as other Reader settings.
 
 ## Reader (`internal/reader`)
 

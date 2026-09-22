@@ -122,3 +122,18 @@ func TestEdgeCenterLayout_NoObjects_DoesNotPanic(t *testing.T) {
 		t.Errorf("MinSize(nil) = %v, want zero size", got)
 	}
 }
+
+func TestContinueIndicator_SetNext_SwitchesLabel(t *testing.T) {
+	c := newContinueIndicator(continueIndicatorLeft)
+	c.SetNext(true)
+	if c.label.Text != continueNextLabel {
+		t.Errorf("label = %q after SetNext(true)", c.label.Text)
+	}
+	c.SetNext(false)
+	if c.label.Text != continuePrevLabel {
+		t.Errorf("label = %q after SetNext(false)", c.label.Text)
+	}
+	if got, want := c.icon.Resource.Name(), theme.NavigateBackIcon().Name(); got != want {
+		t.Errorf("icon changed to %q, want %q (edge icon fixed)", got, want)
+	}
+}

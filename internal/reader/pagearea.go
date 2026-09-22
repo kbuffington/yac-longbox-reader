@@ -133,6 +133,8 @@ type pageArea struct {
 	onScrolled            func(deltaY float32)
 	onMouseActivity       func()
 	onSizeChanged         func(size fyne.Size)
+	// rightToLeft mirrors the more-indicator spread for manga mode.
+	rightToLeft bool
 }
 
 func newPageArea(left, right *canvas.Image, leftGIF, rightGIF *xwidget.AnimatedGif, bgColor color.Color, onZoneTapped func(zone tapZone)) *pageArea {
@@ -159,7 +161,7 @@ func newPageArea(left, right *canvas.Image, leftGIF, rightGIF *xwidget.AnimatedG
 }
 
 func (p *pageArea) CreateRenderer() fyne.WidgetRenderer {
-	p.spread = container.New(pageSpreadLayout{}, p.left, p.right, p.leftGIF, p.rightGIF, p.seamLine, p.moreIcon, p.leftError, p.rightError)
+	p.spread = container.New(pageSpreadLayout{rightToLeft: func() bool { return p.rightToLeft }}, p.left, p.right, p.leftGIF, p.rightGIF, p.seamLine, p.moreIcon, p.leftError, p.rightError)
 	return widget.NewSimpleRenderer(container.NewStack(p.bg, p.spread, p.dismissOverlay))
 }
 
@@ -205,6 +207,20 @@ func (p *pageArea) ShowMoreIndicator(show bool) {
 	}
 }
 
+// SetRightToLeft mirrors the more-indicator spread for manga mode: the
+// lone page moves to the right half and the icon points left.
+func (p *pageArea) SetRightToLeft(rtl bool) {
+	p.rightToLeft = rtl
+	if rtl {
+		p.moreIcon.SetResource(theme.ContentUndoIcon())
+	} else {
+		p.moreIcon.SetResource(theme.ContentRedoIcon())
+	}
+	if p.spread != nil {
+		p.spread.Refresh()
+	}
+}
+
 // SetLoadErrors shows/hides each slot's inline "page can't load" card.
 func (p *pageArea) SetLoadErrors(left, right bool) {
 	setVisible(p.leftError, left)
@@ -216,8 +232,11 @@ func (p *pageArea) SetLoadErrors(left, right bool) {
 // width at full height, touching at the seam (see layoutBalancedSpread);
 // the seam sits at exact midpoint only when both widths match. With
 // right hidden, left fills the whole area (single-page mode, or a
-// two-page mode's dangling last page).
-type pageSpreadLayout struct{}
+// two-page mode's dangling last page). rightToLeft (nil = false) mirrors
+// the more-indicator branch for manga mode.
+type pageSpreadLayout struct {
+	rightToLeft func() bool
+}
 
 func (pageSpreadLayout) MinSize(_ []fyne.CanvasObject) fyne.Size {
 	return fyne.NewSize(0, 0)
@@ -233,7 +252,7 @@ func activeSlot(img *canvas.Image, gif *xwidget.AnimatedGif) fyne.CanvasObject {
 	return img
 }
 
-func (pageSpreadLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+func (l pageSpreadLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	left, right := objects[0].(*canvas.Image), objects[1].(*canvas.Image)
 	leftGIF, rightGIF := objects[2].(*xwidget.AnimatedGif), objects[3].(*xwidget.AnimatedGif)
 	seam, moreIcon := objects[4].(*canvas.Rectangle), objects[5].(*widget.Icon)
@@ -245,17 +264,29 @@ func (pageSpreadLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 
 	if moreIcon.Visible() {
 		half := size.Width / 2
-		leftSize := layoutFlushAgainstSeam(leftObj, left, fyne.NewPos(0, 0), fyne.NewSize(half, size.Height), true)
+		halfSize := fyne.NewSize(half, size.Height)
+		// Page half and icon half; the lone page is always the left slot.
+		pageX, iconX := float32(0), half
+		rtl := l.rightToLeft != nil && l.rightToLeft()
+		if rtl {
+			pageX, iconX = half, 0
+		}
+		leftSize := layoutFlushAgainstSeam(leftObj, left, fyne.NewPos(pageX, 0), halfSize, !rtl)
 
 		seam.Show()
 		seam.Move(fyne.NewPos(half, 0))
 		seam.Resize(fyne.NewSize(pageSpreadSeamLineWidth, size.Height))
 
-		// moreIcon mirrors left's rendered width (leftSize); leftError
-		// centers over the full half box instead -- deliberately different.
-		centerIn(moreIcon, fyne.NewPos(half, 0), fyne.NewSize(leftSize.Width, size.Height), fyne.NewSize(moreIndicatorIconSize, moreIndicatorIconSize))
+		// moreIcon mirrors the page's rendered width (leftSize), flush
+		// against the seam; leftError centers over the full half box
+		// instead -- deliberately different.
+		iconBoxX := iconX
+		if rtl {
+			iconBoxX = half - leftSize.Width
+		}
+		centerIn(moreIcon, fyne.NewPos(iconBoxX, 0), fyne.NewSize(leftSize.Width, size.Height), fyne.NewSize(moreIndicatorIconSize, moreIndicatorIconSize))
 		if leftError.Visible() {
-			centerIn(leftError, fyne.NewPos(0, 0), fyne.NewSize(half, size.Height), leftError.MinSize())
+			centerIn(leftError, fyne.NewPos(pageX, 0), halfSize, leftError.MinSize())
 		}
 		return
 	}

@@ -191,3 +191,56 @@ func TestSeekSlider_TrackFill_RendersAboveTrack(t *testing.T) {
 		t.Errorf("trackFill is at index %d, track at %d -- trackFill must come after track to render on top", fillIdx, trackIdx)
 	}
 }
+
+func TestSeekSlider_RightToLeft_TapRightEdgeIsMin(t *testing.T) {
+	var got int
+	s := newSeekSlider(0, 22, func(v int) { got = v })
+	s.RightToLeft = true
+	s.Resize(fyne.NewSize(200, 40))
+
+	s.Tapped(&fyne.PointEvent{Position: fyne.NewPos(200, 20)})
+	if got != 0 {
+		t.Errorf("tap at right edge = %d, want 0", got)
+	}
+	s.Tapped(&fyne.PointEvent{Position: fyne.NewPos(0, 20)})
+	if got != 22 {
+		t.Errorf("tap at left edge = %d, want 22", got)
+	}
+}
+
+func TestSeekSlider_RightToLeft_ValueRoundTripsThroughThumbPosition(t *testing.T) {
+	s := newSeekSlider(0, 22, func(int) {})
+	s.RightToLeft = true
+	s.Resize(fyne.NewSize(200, 40))
+
+	for _, want := range []int{0, 5, 11, 17, 22} {
+		s.Value = want
+		s.Refresh()
+		centerX := s.thumbOuter.Position().X + s.thumbOuter.Size().Width/2
+		s.Tapped(&fyne.PointEvent{Position: fyne.NewPos(centerX, 20)})
+		if s.Value != want {
+			t.Errorf("round trip for %d landed on %d", want, s.Value)
+		}
+	}
+}
+
+// Fill must run from the right edge to the thumb.
+func TestSeekSlider_RightToLeft_FillAnchoredRight(t *testing.T) {
+	s := newSeekSlider(0, 10, func(int) {})
+	s.RightToLeft = true
+	s.Resize(fyne.NewSize(200, 40))
+	s.Value = 0
+	s.Refresh()
+	if w := s.trackFill.Size().Width; w != 0 {
+		t.Errorf("fill width at value 0 = %v, want 0", w)
+	}
+	s.Value = 10
+	s.Refresh()
+	trackRight := float32(200 - thumbOuterDiameter/2)
+	if got := s.trackFill.Position().X + s.trackFill.Size().Width; got != trackRight {
+		t.Errorf("fill right edge = %v, want %v", got, trackRight)
+	}
+	if got := s.trackFill.Position().X; got != thumbOuterDiameter/2 {
+		t.Errorf("fill left edge at max = %v, want %v", got, thumbOuterDiameter/2)
+	}
+}

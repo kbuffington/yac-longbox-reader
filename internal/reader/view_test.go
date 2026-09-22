@@ -3775,3 +3775,201 @@ func TestView_TwoPageCoverMode_AutoDetect_NavigateBackToStart_CoverStaysAlone(t 
 		t.Errorf("engine.current = %d, want 0", engine.current)
 	}
 }
+
+// newTestViewWithManga is newTestView plus manga mode, pageMode,
+// autoDetectSpreads, and the manga change callback.
+func newTestViewWithManga(win fyne.Window, worker *engineworker.Worker, state Engine, firstPage image.Image, pageMode PageDisplayMode, autoDetect, manga bool, onChanged func(bool, MangaScope)) (*View, chan func()) {
+	pending := make(chan func(), 8)
+	opts := Options{
+		FirstPage:          firstPage,
+		OnBack:             func() {},
+		BackgroundBlack:    true,
+		PageMode:           pageMode,
+		AutoDetectSpreads:  autoDetect,
+		MangaMode:          manga,
+		OnMangaModeChanged: onChanged,
+		OnToggleFullScreen: testToggleFullScreen(win),
+	}
+	v := newView(win, worker, state, opts, func(fn func()) { pending <- fn })
+	return v, pending
+}
+
+func TestView_Manga_LeftKeyAdvances_RightKeyGoesBack(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 1}
+	worker := engineworker.New()
+	defer worker.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithManga(win, worker, engine, engine.pages[1], PageDisplaySingle, false, true, nil)
+	win.SetContent(v.CanvasObject())
+
+	v.typedKey(&fyne.KeyEvent{Name: fyne.KeyLeft})
+	drainOne(t, pending)
+	if engine.current != 2 {
+		t.Fatalf("Left in manga: current = %d, want 2", engine.current)
+	}
+	v.typedKey(&fyne.KeyEvent{Name: fyne.KeyRight})
+	drainOne(t, pending)
+	if engine.current != 1 {
+		t.Fatalf("Right in manga: current = %d, want 1", engine.current)
+	}
+	v.typedKey(&fyne.KeyEvent{Name: fyne.KeySpace})
+	drainOne(t, pending)
+	if engine.current != 2 {
+		t.Fatalf("Space in manga: current = %d, want 2 (still forward)", engine.current)
+	}
+}
+
+func TestView_Manga_TapZonesFlip(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 1}
+	worker := engineworker.New()
+	defer worker.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithManga(win, worker, engine, engine.pages[1], PageDisplaySingle, false, true, nil)
+	win.SetContent(v.CanvasObject())
+
+	v.pageAreaTapped(tapZoneLeft)
+	drainOne(t, pending)
+	if engine.current != 2 {
+		t.Fatalf("left tap in manga: current = %d, want 2", engine.current)
+	}
+	v.pageAreaTapped(tapZoneRight)
+	drainOne(t, pending)
+	if engine.current != 1 {
+		t.Fatalf("right tap in manga: current = %d, want 1", engine.current)
+	}
+}
+
+func TestView_Manga_TwoPageSpread_EarlierPageOnRight(t *testing.T) {
+	_ = test.NewApp()
+	pages := testPages(4)
+	engine := &fakeEngine{pages: pages, current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithManga(win, worker, engine, pages[0], PageDisplayTwoPage, false, true, nil)
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending)
+
+	if v.pageImageRight.Image != pages[0] || v.pageImageLeft.Image != pages[1] {
+		t.Error("manga spread: want page 0 on the right, page 1 on the left")
+	}
+}
+
+func TestView_Manga_AutoDetectSpread_EarlierPageOnRight(t *testing.T) {
+	_ = test.NewApp()
+	pages := []image.Image{testTallPage(), testTallPage(), testTallPage(), testTallPage()}
+	engine := &fakeEngine{pages: pages, current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithManga(win, worker, engine, pages[0], PageDisplayTwoPage, true, true, nil)
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending)
+
+	if v.pageImageRight.Image != pages[0] || v.pageImageLeft.Image != pages[1] {
+		t.Error("manga auto-detect spread: want page 0 on the right, page 1 on the left")
+	}
+}
+
+func TestView_Manga_InitialStateAppliedToChrome(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithManga(win, worker, engine, engine.pages[0], PageDisplaySingle, false, true, nil)
+
+	if !v.topBar.mangaBtn.active {
+		t.Error("mangaBtn not active")
+	}
+	if !v.progressBar.rightToLeft {
+		t.Error("progressBar not RTL")
+	}
+	if v.continuePrevIndicator.label.Text != continueNextLabel {
+		t.Errorf("left-edge indicator label = %q, want next-issue label", v.continuePrevIndicator.label.Text)
+	}
+}
+
+func TestView_MangaDialog_FolderScope_TogglesAndReports(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	var gotOn bool
+	var gotScope MangaScope = -1
+	v, _ := newTestViewWithManga(win, worker, engine, engine.pages[0], PageDisplaySingle, false, false, func(on bool, s MangaScope) { gotOn, gotScope = on, s })
+	win.SetContent(v.CanvasObject())
+
+	v.openMangaDialog()
+	if v.mangaDialog == nil {
+		t.Fatal("mangaDialog nil after open")
+	}
+	test.Tap(v.mangaDialog.folderBtn)
+
+	if !v.mangaMode || !gotOn || gotScope != MangaScopeFolder {
+		t.Errorf("after folder pick: mangaMode=%v cb=(%v,%v), want true/(true,Folder)", v.mangaMode, gotOn, gotScope)
+	}
+	if v.mangaDialog != nil {
+		t.Error("mangaDialog not cleared after choice")
+	}
+	if !v.topBar.mangaBtn.active || !v.progressBar.rightToLeft {
+		t.Error("chrome not updated after enabling")
+	}
+}
+
+func TestView_MangaDialog_Cancel_NoChange(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	called := false
+	v, _ := newTestViewWithManga(win, worker, engine, engine.pages[0], PageDisplaySingle, false, false, func(bool, MangaScope) { called = true })
+	win.SetContent(v.CanvasObject())
+
+	v.openMangaDialog()
+	test.Tap(v.mangaDialog.cancelBtn)
+	if v.mangaMode || called {
+		t.Error("Cancel changed state or fired callback")
+	}
+}
+
+func TestView_MangaDialog_Open_SwallowsPageKeys(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithManga(win, worker, engine, engine.pages[0], PageDisplaySingle, false, false, nil)
+	win.SetContent(v.CanvasObject())
+
+	v.openMangaDialog()
+	v.typedKey(&fyne.KeyEvent{Name: fyne.KeyRight})
+	if v.busy {
+		t.Error("page turn started while manga dialog open")
+	}
+	v.typedKey(&fyne.KeyEvent{Name: fyne.KeyEscape})
+	if v.mangaDialog != nil {
+		t.Error("Escape didn't close manga dialog")
+	}
+}
+
+func TestView_Manga_SetsPageAreaRightToLeft(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestViewWithManga(win, worker, engine, engine.pages[0], PageDisplaySingle, false, true, nil)
+
+	if !v.pageArea.rightToLeft {
+		t.Error("pageArea.rightToLeft = false with manga mode on")
+	}
+	v.setMangaMode(false, MangaScopeComic)
+	if v.pageArea.rightToLeft {
+		t.Error("pageArea.rightToLeft still true after disabling")
+	}
+}

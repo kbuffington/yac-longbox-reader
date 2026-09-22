@@ -91,6 +91,9 @@ func (s *Shell) SetButtons(buttons []fyne.CanvasObject) {
 	s.buttonsRow.Refresh()
 }
 
+// Title returns the dialog's title text.
+func (s *Shell) Title() string { return s.titleLabel.Text }
+
 // Show displays the dialog.
 func (s *Shell) Show() {
 	s.popup.Show()

@@ -42,6 +42,8 @@ type seekSlider struct {
 	widget.BaseWidget
 	Min, Max, Value int
 	OnSeek          func(value int)
+	// RightToLeft mirrors the slider: Min at the right edge, fill grows leftward.
+	RightToLeft bool
 
 	track      *canvas.Rectangle // the full-width "remaining" portion, dim/translucent
 	trackFill  *canvas.Rectangle // the "already covered" portion, opaque, from the start up to the thumb
@@ -112,6 +114,9 @@ func (s *seekSlider) valueAt(x float32) int {
 	} else if ratio > 1 {
 		ratio = 1
 	}
+	if s.RightToLeft {
+		ratio = 1 - ratio
+	}
 	return s.Min + int(math.Round(ratio*float64(s.Max-s.Min)))
 }
 
@@ -123,6 +128,9 @@ func (s *seekSlider) thumbCenterX(size fyne.Size) float32 {
 		return thumbOuterDiameter / 2
 	}
 	ratio := float64(s.Value-s.Min) / float64(s.Max-s.Min)
+	if s.RightToLeft {
+		ratio = 1 - ratio
+	}
 	return thumbOuterDiameter/2 + float32(ratio)*usable
 }
 
@@ -141,12 +149,17 @@ func (r *seekSliderRenderer) Layout(size fyne.Size) {
 	s.track.Resize(fyne.NewSize(size.Width-thumbOuterDiameter, trackHeight))
 	s.track.Move(fyne.NewPos(trackLeft, trackY))
 
+	fillLeft := trackLeft
 	fillWidth := centerX - trackLeft
+	if s.RightToLeft {
+		fillLeft = centerX
+		fillWidth = size.Width - thumbOuterDiameter/2 - centerX
+	}
 	if fillWidth < 0 {
 		fillWidth = 0
 	}
 	s.trackFill.Resize(fyne.NewSize(fillWidth, trackHeight))
-	s.trackFill.Move(fyne.NewPos(trackLeft, trackY))
+	s.trackFill.Move(fyne.NewPos(fillLeft, trackY))
 
 	s.thumbOuter.Resize(fyne.NewSize(thumbOuterDiameter, thumbOuterDiameter))
 	s.thumbOuter.Move(fyne.NewPos(centerX-thumbOuterDiameter/2, centerY-thumbOuterDiameter/2))

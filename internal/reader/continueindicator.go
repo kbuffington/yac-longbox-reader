@@ -90,11 +90,26 @@ func navigateIconForSide(side continueIndicatorSide) fyne.Resource {
 	return theme.NavigateNextIcon()
 }
 
+const (
+	continueNextLabel = "Continue to\nnext issue"
+	continuePrevLabel = "Continue to\nprevious issue"
+)
+
 func labelForSide(side continueIndicatorSide) string {
 	if side == continueIndicatorLeft {
-		return "Continue to\nprevious issue"
+		return continuePrevLabel
 	}
-	return "Continue to\nnext issue"
+	return continueNextLabel
+}
+
+// SetNext sets whether this indicator announces the next issue (true) or
+// the previous one -- flipped per edge in manga mode.
+func (c *continueIndicator) SetNext(next bool) {
+	if next {
+		c.label.SetText(continueNextLabel)
+	} else {
+		c.label.SetText(continuePrevLabel)
+	}
 }
 
 func (c *continueIndicator) CreateRenderer() fyne.WidgetRenderer {

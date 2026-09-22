@@ -32,6 +32,18 @@ CREATE TABLE IF NOT EXISTS folder_resume (
 	PRIMARY KEY (library_dir, folder_path)
 );`
 
+const mangaSchemaSQL = `
+CREATE TABLE IF NOT EXISTS manga_comic (
+	hash    TEXT PRIMARY KEY,
+	enabled INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS manga_folder (
+	library_dir TEXT NOT NULL,
+	folder_path TEXT NOT NULL,
+	enabled     INTEGER NOT NULL,
+	PRIMARY KEY (library_dir, folder_path)
+);`
+
 // Open opens (creating if needed) the progress store at path, in WAL
 // mode so a hard crash mid-write can't corrupt it.
 func Open(path string) (*Store, error) {
@@ -59,6 +71,10 @@ func Open(path string) (*Store, error) {
 	if _, err := sqlDB.Exec(folderResumeSchemaSQL); err != nil {
 		sqlDB.Close()
 		return nil, fmt.Errorf("create folder_resume schema: %w", err)
+	}
+	if _, err := sqlDB.Exec(mangaSchemaSQL); err != nil {
+		sqlDB.Close()
+		return nil, fmt.Errorf("create manga schema: %w", err)
 	}
 	if err := migrateAddPendingColumn(sqlDB); err != nil {
 		sqlDB.Close()
@@ -163,6 +179,63 @@ func (s *Store) GetFolderResume(libraryDir, folderPath string) (kind ResumeKind,
 		return "", "", false, fmt.Errorf("get folder resume for %q %q: %w", libraryDir, folderPath, err)
 	}
 	return ResumeKind(rawKind), key, true, nil
+}
+
+// MangaMode resolves hash's effective manga setting: its own override,
+// else its folder's, else false.
+func (s *Store) MangaMode(hash, libraryDir, folderPath string) (bool, error) {
+	var enabled bool
+	err := s.sql.QueryRow(`SELECT enabled FROM manga_comic WHERE hash = ?`, hash).Scan(&enabled)
+	if err == nil {
+		return enabled, nil
+	}
+	if err != sql.ErrNoRows {
+		return false, fmt.Errorf("get comic manga mode for %q: %w", hash, err)
+	}
+	err = s.sql.QueryRow(`SELECT enabled FROM manga_folder WHERE library_dir = ? AND folder_path = ?`, libraryDir, folderPath).Scan(&enabled)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("get folder manga mode for %q %q: %w", libraryDir, folderPath, err)
+	}
+	return enabled, nil
+}
+
+// SetComicMangaMode upserts hash's per-comic override.
+func (s *Store) SetComicMangaMode(hash string, enabled bool) error {
+	_, err := s.sql.Exec(`
+		INSERT INTO manga_comic (hash, enabled) VALUES (?, ?)
+		ON CONFLICT(hash) DO UPDATE SET enabled = excluded.enabled`, hash, enabled)
+	if err != nil {
+		return fmt.Errorf("set comic manga mode for %q: %w", hash, err)
+	}
+	return nil
+}
+
+// SetFolderMangaMode upserts the folder default and drops per-comic
+// overrides for hashes (the folder's comics), in one transaction.
+func (s *Store) SetFolderMangaMode(libraryDir, folderPath string, enabled bool, hashes []string) error {
+	tx, err := s.sql.Begin()
+	if err != nil {
+		return fmt.Errorf("set folder manga mode: begin: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`
+		INSERT INTO manga_folder (library_dir, folder_path, enabled) VALUES (?, ?, ?)
+		ON CONFLICT(library_dir, folder_path) DO UPDATE SET enabled = excluded.enabled`,
+		libraryDir, folderPath, enabled); err != nil {
+		return fmt.Errorf("set folder manga mode for %q %q: %w", libraryDir, folderPath, err)
+	}
+	for _, h := range hashes {
+		if _, err := tx.Exec(`DELETE FROM manga_comic WHERE hash = ?`, h); err != nil {
+			return fmt.Errorf("clear comic manga mode for %q: %w", h, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("set folder manga mode: commit: %w", err)
+	}
+	return nil
 }
 
 // ImportIfMissing seeds a record from YACReaderLibrary's existing state,

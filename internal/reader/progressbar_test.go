@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
 )
 
@@ -496,4 +497,54 @@ func TestProgressBar_MinSize_UnaffectedByCovers(t *testing.T) {
 	if got, want := withCovers.MinSize(), withoutCovers.MinSize(); got != want {
 		t.Errorf("MinSize() with covers = %v, want %v (same as without)", got, want)
 	}
+}
+
+func TestProgressBar_SetRightToLeft_SwapsSides(t *testing.T) {
+	_ = test.NewApp()
+	p := newProgressBarForTest(t, testProgressBarOptions())
+	p.SetRightToLeft(true)
+	layoutInWindow(t, p)
+
+	if !p.slider.RightToLeft {
+		t.Error("slider.RightToLeft = false, want true")
+	}
+	objs := p.content.(*fyne.Container).Objects
+	if objs[2] != p.nextCover || objs[3] != p.prevCover {
+		t.Error("covers not swapped: want nextCover left, prevCover right")
+	}
+	if absX(p.nextBtn) >= absX(p.prevBtn) {
+		t.Error("nextBtn should be left of prevBtn in RTL")
+	}
+	if absX(p.totalLabel) >= absX(p.currentLabel) {
+		t.Error("totalLabel should be left of currentLabel in RTL")
+	}
+}
+
+func TestProgressBar_SetRightToLeft_FalseRestoresLTR(t *testing.T) {
+	_ = test.NewApp()
+	p := newProgressBarForTest(t, testProgressBarOptions())
+	p.SetRightToLeft(true)
+	p.SetRightToLeft(false)
+	layoutInWindow(t, p)
+
+	if p.slider.RightToLeft {
+		t.Error("slider.RightToLeft still true")
+	}
+	objs := p.content.(*fyne.Container).Objects
+	if objs[2] != p.prevCover || objs[3] != p.nextCover {
+		t.Error("covers not restored")
+	}
+	if absX(p.prevBtn) >= absX(p.nextBtn) || absX(p.currentLabel) >= absX(p.totalLabel) {
+		t.Error("LTR order not restored")
+	}
+}
+
+func layoutInWindow(t *testing.T, o fyne.CanvasObject) {
+	t.Helper()
+	w := test.NewTempWindow(t, o)
+	w.Resize(fyne.NewSize(800, 80))
+}
+
+func absX(o fyne.CanvasObject) float32 {
+	return fyne.CurrentApp().Driver().AbsolutePositionForObject(o).X
 }

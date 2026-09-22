@@ -8,6 +8,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/theme"
 	xwidget "fyne.io/x/fyne/widget"
 )
 
@@ -763,5 +764,62 @@ func TestPageArea_SetLeftGIF_SwapsRenderedWidget(t *testing.T) {
 	}
 	if got := secondGIF.Size(); got != fyne.NewSize(300, 100) {
 		t.Errorf("secondGIF.Size() = %v, want (300, 100) -- layout must position the new widget", got)
+	}
+}
+
+// Manga mode mirrors the indicator spread: page in the right half flush
+// against the seam, indicator box in the left half, left-pointing icon.
+func TestPageArea_Layout_MoreIndicator_RightToLeft_Mirrored(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	left.Image = image.NewRGBA(image.Rect(0, 0, 100, 1000)) // renders 10x100
+	right := canvas.NewImageFromResource(nil)
+	right.Hide()
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
+	p.SetRightToLeft(true)
+	p.ShowMoreIndicator(true)
+	w := test.NewTempWindow(t, p)
+	w.Resize(fyne.NewSize(300, 100))
+	p.Resize(fyne.NewSize(300, 100))
+
+	if got := left.Position(); got != fyne.NewPos(150, 0) {
+		t.Errorf("page Position() = %v, want (150, 0) (right half, flush against seam)", got)
+	}
+	wantIconX := float32(150-10) + (float32(10)-moreIndicatorIconSize)/2
+	wantIconY := (float32(100) - moreIndicatorIconSize) / 2
+	if got := p.moreIcon.Position(); got != fyne.NewPos(wantIconX, wantIconY) {
+		t.Errorf("moreIcon.Position() = %v, want (%v, %v)", got, wantIconX, wantIconY)
+	}
+	if got, want := p.moreIcon.Resource.Name(), theme.ContentUndoIcon().Name(); got != want {
+		t.Errorf("moreIcon resource = %q, want %q (left-pointing)", got, want)
+	}
+}
+
+func TestPageArea_Layout_MoreIndicator_RightToLeft_LeftErrorCentersOverRightHalf(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	right := canvas.NewImageFromResource(nil)
+	right.Hide()
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
+	p.SetRightToLeft(true)
+	p.ShowMoreIndicator(true)
+	p.SetLoadErrors(true, false)
+	w := test.NewTempWindow(t, p)
+	w.Resize(fyne.NewSize(300, 100))
+	p.Resize(fyne.NewSize(300, 100))
+
+	wantCenter := fyne.NewPos(225, 50) // centered over [150,300]x[0,100]
+	gotCenter := p.leftError.Position().Add(fyne.NewPos(p.leftError.Size().Width/2, p.leftError.Size().Height/2))
+	if gotCenter != wantCenter {
+		t.Errorf("leftError center = %v, want %v", gotCenter, wantCenter)
+	}
+}
+
+func TestPageArea_SetRightToLeft_False_RestoresRedoIcon(t *testing.T) {
+	left := canvas.NewImageFromResource(nil)
+	right := canvas.NewImageFromResource(nil)
+	p := newTestPageArea(t, left, right, color.Black, func(tapZone) {})
+	p.SetRightToLeft(true)
+	p.SetRightToLeft(false)
+	if got, want := p.moreIcon.Resource.Name(), theme.ContentRedoIcon().Name(); got != want {
+		t.Errorf("moreIcon resource = %q, want %q", got, want)
 	}
 }

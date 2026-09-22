@@ -525,3 +525,94 @@ func TestFolderResume_NoCrossLibraryCollision(t *testing.T) {
 		t.Errorf("cross-library collision: lib1 key=%q, lib2 key=%q -- two different libraries with the same folder path must not share a row", key1, key2)
 	}
 }
+
+func TestMangaMode_DefaultsOff(t *testing.T) {
+	s := newTestStore(t)
+	on, err := s.MangaMode("h1", "lib", "/A")
+	if err != nil || on {
+		t.Fatalf("MangaMode() = %v, %v, want false, nil", on, err)
+	}
+}
+
+func TestMangaMode_FolderAppliesToComicWithoutOverride(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.SetFolderMangaMode("lib", "/A", true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if on, _ := s.MangaMode("h1", "lib", "/A"); !on {
+		t.Error("comic in manga folder: MangaMode = false, want true")
+	}
+	if on, _ := s.MangaMode("h1", "lib", "/B"); on {
+		t.Error("comic in other folder: MangaMode = true, want false")
+	}
+	if on, _ := s.MangaMode("h1", "otherlib", "/A"); on {
+		t.Error("same folder path, other library: MangaMode = true, want false")
+	}
+}
+
+func TestMangaMode_ComicOverrideBeatsFolder(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.SetFolderMangaMode("lib", "/A", true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetComicMangaMode("h1", false); err != nil {
+		t.Fatal(err)
+	}
+	if on, _ := s.MangaMode("h1", "lib", "/A"); on {
+		t.Error("explicit comic disable inside manga folder: MangaMode = true, want false")
+	}
+	if on, _ := s.MangaMode("h2", "lib", "/A"); !on {
+		t.Error("sibling without override: MangaMode = false, want true")
+	}
+}
+
+func TestSetFolderMangaMode_ClearsListedComicOverrides(t *testing.T) {
+	s := newTestStore(t)
+	for _, h := range []string{"h1", "h2", "h3"} {
+		if err := s.SetComicMangaMode(h, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SetFolderMangaMode("lib", "/A", false, []string{"h1", "h2"}); err != nil {
+		t.Fatal(err)
+	}
+	if on, _ := s.MangaMode("h1", "lib", "/A"); on {
+		t.Error("h1 override should be cleared, folder says off")
+	}
+	if on, _ := s.MangaMode("h3", "lib", "/A"); !on {
+		t.Error("h3 not listed: its override should survive")
+	}
+}
+
+func TestSetComicMangaMode_Overwrites(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.SetComicMangaMode("h1", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetComicMangaMode("h1", false); err != nil {
+		t.Fatal(err)
+	}
+	if on, _ := s.MangaMode("h1", "lib", "/A"); on {
+		t.Error("second SetComicMangaMode(false) didn't overwrite")
+	}
+}
+
+func TestMangaMode_SurvivesReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "progress.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetComicMangaMode("h1", true); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s, err = Open(path) // schema creation must be idempotent
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer s.Close()
+	if on, _ := s.MangaMode("h1", "lib", "/A"); !on {
+		t.Error("MangaMode lost across reopen")
+	}
+}

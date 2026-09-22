@@ -368,3 +368,17 @@ func (s *State) FolderResumeChild(folderPath string) (isFolder bool, key string,
 	}
 	return kind == progress.ResumeKindFolder, key, true, nil
 }
+
+// MangaMode returns hash's effective manga setting (see progress.Store.MangaMode).
+func (s *State) MangaMode(hash, folderPath string) (bool, error) {
+	return s.progress.MangaMode(hash, s.libraryDir, folderPath)
+}
+
+func (s *State) SetComicMangaMode(hash string, enabled bool) error {
+	return s.progress.SetComicMangaMode(hash, enabled)
+}
+
+// SetFolderMangaMode sets folderPath's default and clears overrides for hashes.
+func (s *State) SetFolderMangaMode(folderPath string, enabled bool, hashes []string) error {
+	return s.progress.SetFolderMangaMode(s.libraryDir, folderPath, enabled, hashes)
+}

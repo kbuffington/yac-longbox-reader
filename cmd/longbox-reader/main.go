@@ -462,6 +462,9 @@ func (a *application) openComicInReader(c yacreader.Comic, landOnLastPageIfRead 
 	}
 	title := issueDisplayName(c)
 	coverPath := a.state.CoverPath(c.Hash)
+	mangaFolder, mangaHashes := a.libraryView.CurrentFolderComics()
+	var mangaMode bool
+	var mangaErr error
 
 	loading := reader.NewLoading(title, coverPath, a.win, a.cfg.ReaderBackgroundBlack, fyne.Do)
 	a.win.SetContent(loading.CanvasObject())
@@ -472,6 +475,7 @@ func (a *application) openComicInReader(c yacreader.Comic, landOnLastPageIfRead 
 		if err != nil && !errors.Is(err, comic.ErrPageLoadFailed) {
 			return nil, err
 		}
+		mangaMode, mangaErr = a.state.MangaMode(c.Hash, mangaFolder)
 		if landOnLastPageIfRead && c.Read && a.state.CurrentPage() != a.state.PageCount()-1 {
 			img, err = a.state.SetCurrentPage(a.state.PageCount() - 1)
 			if err != nil && !errors.Is(err, comic.ErrPageLoadFailed) {
@@ -512,6 +516,8 @@ func (a *application) openComicInReader(c yacreader.Comic, landOnLastPageIfRead 
 				OnShowPageNumberChanged:      a.onReaderShowPageNumberChanged,
 				ContinueToNextIssue:          a.cfg.ReaderContinueToNextIssue,
 				OnContinueToNextIssueChanged: a.onReaderContinueToNextIssueChanged,
+				MangaMode:                    mangaMode,
+				OnMangaModeChanged:           a.mangaModeSaver(c.Hash, mangaFolder, mangaHashes),
 				HasPreviousComic:             hasPrevious,
 				HasNextComic:                 hasNext,
 				PreviousCoverPath:            prevCoverPath,
@@ -524,6 +530,9 @@ func (a *application) openComicInReader(c yacreader.Comic, landOnLastPageIfRead 
 			a.win.SetContent(view.CanvasObject())
 			a.win.SetTitle(windowTitleForComic(c))
 			applyTitleBarDarkMode(a.cfg.ReaderBackgroundBlack)
+			if mangaErr != nil {
+				dialog.ShowError(mangaErr, a.win)
+			}
 		})
 	})
 }
@@ -540,6 +549,9 @@ func (a *application) openComicInReader(c yacreader.Comic, landOnLastPageIfRead 
 // etc.) still come from a.cfg like any other comic.
 func (a *application) onOpenUnindexedComic(folderPath, fileName, hash string) {
 	title := stripKnownExtension(fileName)
+	_, mangaHashes := a.libraryView.CurrentFolderComics()
+	var mangaMode bool
+	var mangaErr error
 
 	loading := reader.NewLoading(title, "", a.win, a.cfg.ReaderBackgroundBlack, fyne.Do)
 	a.win.SetContent(loading.CanvasObject())
@@ -550,6 +562,7 @@ func (a *application) onOpenUnindexedComic(folderPath, fileName, hash string) {
 		if err != nil && !errors.Is(err, comic.ErrPageLoadFailed) {
 			return nil, err
 		}
+		mangaMode, mangaErr = a.state.MangaMode(hash, folderPath)
 		return img, err
 	}, func(result any, err error) {
 		fyne.Do(func() {
@@ -590,6 +603,8 @@ func (a *application) onOpenUnindexedComic(folderPath, fileName, hash string) {
 				OnShowPageNumberChanged:      a.onReaderShowPageNumberChanged,
 				ContinueToNextIssue:          a.cfg.ReaderContinueToNextIssue,
 				OnContinueToNextIssueChanged: a.onReaderContinueToNextIssueChanged,
+				MangaMode:                    mangaMode,
+				OnMangaModeChanged:           a.mangaModeSaver(hash, folderPath, mangaHashes),
 				HasPreviousComic:             false,
 				HasNextComic:                 false,
 				OnToggleFullScreen:           a.toggleFullScreen,
@@ -598,6 +613,9 @@ func (a *application) onOpenUnindexedComic(folderPath, fileName, hash string) {
 			a.win.SetContent(view.CanvasObject())
 			a.win.SetTitle(title + " - " + appTitle)
 			applyTitleBarDarkMode(a.cfg.ReaderBackgroundBlack)
+			if mangaErr != nil {
+				dialog.ShowError(mangaErr, a.win)
+			}
 		})
 	})
 }
@@ -713,6 +731,24 @@ func (a *application) onReaderContinueToNextIssueChanged(continueToNext bool) {
 	a.cfg.ReaderContinueToNextIssue = continueToNext
 	if err := config.Save(a.configPath, a.cfg); err != nil {
 		dialog.ShowError(err, a.win)
+	}
+}
+
+// mangaModeSaver persists a Reader manga-mode choice on the worker.
+// folderHashes are the folder's comics, whose per-comic overrides a
+// folder-scope choice clears.
+func (a *application) mangaModeSaver(hash, folderPath string, folderHashes []string) func(bool, reader.MangaScope) {
+	return func(on bool, scope reader.MangaScope) {
+		a.worker.Submit(func() (any, error) {
+			if scope == reader.MangaScopeFolder {
+				return nil, a.state.SetFolderMangaMode(folderPath, on, folderHashes)
+			}
+			return nil, a.state.SetComicMangaMode(hash, on)
+		}, func(_ any, err error) {
+			if err != nil {
+				fyne.Do(func() { dialog.ShowError(err, a.win) })
+			}
+		})
 	}
 }
 
