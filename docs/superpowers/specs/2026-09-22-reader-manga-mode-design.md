@@ -7,7 +7,7 @@ navigation, spread order, and the progress bar all run right-to-left.
 
 ## Decisions (confirmed during brainstorming)
 
-- **Folder default + per-comic override.** "Every comic in folder" stores a folder-level flag;
+- **Folder default + per-comic override.** "The entire folder" stores a folder-level flag;
   a comic's own flag wins if set, else its folder's, else off. Choosing the folder option clears
   per-comic overrides for comics in that folder. Comics added later inherit the folder flag.
   Direct folder only — no inheritance from ancestor folders.
@@ -97,8 +97,9 @@ calls `OnMangaModeChanged`.
 ### Modal
 
 Click opens a `dialogshell` modal centered on the window, title "Enable Manga Mode" or
-"Disable Manga Mode" per current state, no body text. Buttons: **Just this comic**,
-**Every comic in folder**, **Cancel**. Both action buttons set the opposite of the current
+"Disable Manga Mode" per current state, body "Which comics do you want to present for
+right-to-left reading?" ("left-to-right" when disabling). Buttons: **Just this comic**,
+**The entire folder**, **Cancel**. Both action buttons set the opposite of the current
 state at that scope. Cancel/Escape closes without change. While the modal is open, the
 Reader's own key handling must not fire (arrow keys etc.).
 

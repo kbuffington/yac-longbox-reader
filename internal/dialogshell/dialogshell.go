@@ -21,13 +21,15 @@ const TitleTextSize float32 = 18
 // outerPadding surrounds the whole dialog, replacing the padding Fyne's
 // own dialogLayout used to supply. titleBottomPadding separates the
 // title from the content below it; buttonsTopPadding separates the
-// button row from the content above it. Starting values, not final --
+// button row from the content above it; buttonGap separates adjacent
+// buttons. Starting values, not final --
 // see the design doc's Verification section: adjust after looking at a
 // real screenshot.
 const (
 	outerPadding       float32 = 20
 	titleBottomPadding float32 = 16
 	buttonsTopPadding  float32 = 16
+	buttonGap          float32 = 8
 )
 
 // sizedTextTheme redirects widget.Label's text-size lookup
@@ -68,7 +70,7 @@ func New(title string, content fyne.CanvasObject, win fyne.Window) *Shell {
 	sizedTitle := container.NewThemeOverride(titleLabel, sizedTextTheme{theme.DefaultTheme(), TitleTextSize})
 	titleRow := container.New(layout.NewCustomPaddedLayout(0, titleBottomPadding, 0, 0), sizedTitle)
 
-	buttonsRow := container.NewHBox()
+	buttonsRow := container.New(layout.NewCustomPaddedHBoxLayout(buttonGap))
 	buttonsAligned := container.NewBorder(nil, nil, nil, buttonsRow)
 	buttonsWrap := container.New(layout.NewCustomPaddedLayout(buttonsTopPadding, 0, 0, 0), buttonsAligned)
 

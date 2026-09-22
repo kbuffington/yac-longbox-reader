@@ -80,7 +80,7 @@ The Reader's "Detect page borders" Reading Settings option crops each displayed 
 
 ## Reader manga mode (`internal/reader`, `engine/progress`)
 
-Right-to-left reading, toggled from topBar's "Manga" button via a Just this comic / Every comic in folder prompt. Design doc: `docs/superpowers/specs/2026-09-22-reader-manga-mode-design.md`.
+Right-to-left reading, toggled from topBar's "Manga" button via a Just this comic / The entire folder prompt. Design doc: `docs/superpowers/specs/2026-09-22-reader-manga-mode-design.md`.
 
 - Stored in `progress.db`: a `manga_comic(hash)` override beats the `manga_folder(library_dir, folder_path)` default, else off. Explicit `enabled` column so one comic can opt out of a manga folder. A folder choice clears overrides for the folder's comics — hashes passed in by the caller (`library.View.CurrentFolderComics`), since a comic row has no folder column (hashes can move folders).
 - `View.mangaMode` is the single flag: Left/Right keys and tap zones flip (Space/scroll/Home/End don't), `showSpread` swaps slot order, `pageArea.SetRightToLeft` mirrors the lone-page-before-a-wide-spread layout (page right, left-pointing icon left), `seekSlider.RightToLeft` mirrors, `progressBar.SetRightToLeft` rebuilds its containers with sides swapped, continue indicators stay on their edge but swap labels.

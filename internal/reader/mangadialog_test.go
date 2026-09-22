@@ -47,3 +47,20 @@ func TestMangaDialog_Buttons(t *testing.T) {
 		}
 	}
 }
+
+func TestMangaDialog_DescriptionAndButtonText(t *testing.T) {
+	_ = test.NewApp()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	d := showMangaModeDialog(win, false, func(MangaScope) {}, func() {})
+	if got, want := d.description.Text, "Which comics do you want to present for right-to-left reading?"; got != want {
+		t.Errorf("enable description = %q, want %q", got, want)
+	}
+	if d.comicBtn.Text != "Just this comic" || d.folderBtn.Text != "The entire folder" || d.cancelBtn.Text != "Cancel" {
+		t.Errorf("buttons = %q/%q/%q", d.comicBtn.Text, d.folderBtn.Text, d.cancelBtn.Text)
+	}
+	d.hide()
+	d = showMangaModeDialog(win, true, func(MangaScope) {}, func() {})
+	if got, want := d.description.Text, "Which comics do you want to present for left-to-right reading?"; got != want {
+		t.Errorf("disable description = %q, want %q", got, want)
+	}
+}

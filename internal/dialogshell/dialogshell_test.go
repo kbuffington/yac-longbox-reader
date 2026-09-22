@@ -98,3 +98,19 @@ func TestShell_SetButtons_ReplacesPreviousButtons(t *testing.T) {
 		t.Error("buttonsRow.Objects[0] is not the second button -- SetButtons should replace, not append")
 	}
 }
+
+func TestShell_SetButtons_GapBetweenButtons(t *testing.T) {
+	_ = test.NewApp()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+
+	s := New("Title", widget.NewLabel("body"), win)
+	a := widget.NewButton("One", func() {})
+	b := widget.NewButton("Two", func() {})
+	s.SetButtons([]fyne.CanvasObject{a, b})
+	s.popup.Content.Resize(fyne.NewSize(400, 300))
+
+	gap := b.Position().X - (a.Position().X + a.Size().Width)
+	if math.Abs(float64(gap-buttonGap)) > 0.5 {
+		t.Errorf("gap between buttons = %v, want %v", gap, buttonGap)
+	}
+}
