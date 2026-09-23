@@ -512,8 +512,8 @@ func TestProgressBar_SetRightToLeft_SwapsSides(t *testing.T) {
 	if objs[2] != p.nextCover || objs[3] != p.prevCover {
 		t.Error("covers not swapped: want nextCover left, prevCover right")
 	}
-	if absX(p.nextBtn) >= absX(p.prevBtn) {
-		t.Error("nextBtn should be left of prevBtn in RTL")
+	if absX(p.prevBtn) >= absX(p.nextBtn) {
+		t.Error("prevBtn should stay left of nextBtn in RTL (skip buttons never mirror)")
 	}
 	if absX(p.totalLabel) >= absX(p.currentLabel) {
 		t.Error("totalLabel should be left of currentLabel in RTL")

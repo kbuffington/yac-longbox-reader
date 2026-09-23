@@ -150,15 +150,13 @@ func newProgressBar(opts progressBarOptions) *progressBar {
 }
 
 // arrange (re)builds the bar's containers for the current direction.
-// Right-to-left puts next/total/nextCover on the left and
-// prev/current/prevCover on the right.
+// Right-to-left puts total/nextCover on the left and current/prevCover
+// on the right; the skip buttons never mirror (prev always left).
 func (p *progressBar) arrange() {
 	startLabel, endLabel := fyne.CanvasObject(p.currentLabel), fyne.CanvasObject(p.totalLabel)
-	startBtn, endBtn := fyne.CanvasObject(p.prevBtn), fyne.CanvasObject(p.nextBtn)
 	startCover, endCover := fyne.CanvasObject(p.prevCover), fyne.CanvasObject(p.nextCover)
 	if p.rightToLeft {
 		startLabel, endLabel = endLabel, startLabel
-		startBtn, endBtn = endBtn, startBtn
 		startCover, endCover = endCover, startCover
 	}
 
@@ -172,8 +170,8 @@ func (p *progressBar) arrange() {
 
 	// CustomPaddedHBoxLayout(0), not NewHBox: HBox's default gap would
 	// leave a visible space between a button and its divider.
-	left := container.New(layout.NewCustomPaddedHBoxLayout(0), startBtn, newProgressBarDivider())
-	right := container.New(layout.NewCustomPaddedHBoxLayout(0), newProgressBarDivider(), endBtn)
+	left := container.New(layout.NewCustomPaddedHBoxLayout(0), p.prevBtn, newProgressBarDivider())
+	right := container.New(layout.NewCustomPaddedHBoxLayout(0), newProgressBarDivider(), p.nextBtn)
 	p.bar = container.NewBorder(nil, nil, left, right, scrubberPadded)
 
 	// No Refresh here: laying out during construction would read

@@ -120,9 +120,9 @@ Page indices/current-page bookkeeping unchanged; display only.
 
 - `seekSlider` gets a `rightToLeft bool`: `valueAt` and `thumbCenterX` mirror, and the filled
   portion draws from the right edge. Tap/drag still report the correct 0-based page.
-- `progressBar.SetRightToLeft(on)`: swaps prev/next skip buttons (and dividers), neighbor
-  covers, and current/total labels to the opposite sides. Previous comic sits on the right,
-  next on the left. `progressBarLayout` cover reserves follow the swap.
+- `progressBar.SetRightToLeft(on)`: swaps neighbor covers and current/total labels to the
+  opposite sides (next cover on the left, previous on the right). The prev/next skip buttons
+  never move -- previous always left, next always right.
 
 ### Continue indicators
 
@@ -141,7 +141,7 @@ the direction a press would travel.
 - `engine/progress`: precedence (comic > folder > default), explicit disable overrides an
   enabled folder, folder set clears listed comic overrides, idempotent schema on reopen.
 - `seekSlider`: mirrored `valueAt`/`thumbCenterX` round-trip.
-- `progressBar`: side swap of buttons/covers/labels.
+- `progressBar`: side swap of covers/labels; skip buttons stay put.
 - `View`: key and tap flipping, spread slot swap (plain + auto-detect), button highlight,
   modal title by state, callback scope values, Cancel = no change.
 - Manual: `build-gui.ps1` → `run-gui.ps1` → `screenshot.ps1` in both modes, single and

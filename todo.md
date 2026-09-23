@@ -35,4 +35,4 @@ Do not ever reference todo item numbers in the code. These are ephemeral and sub
 - [x] The Manga Mode modal needs a few changes. Let's add a description text to the comment that says "Which comics do you want to present for right-to-left reading?" (left-to-right when disabling) and the buttons should update to "Just this comic", "The entire folder", "Cancel".
 - [x] In Manga Mode, the progress ring should be on the left side and rotation should be counter-clockwise.
 - [x] Sometimes CBZs will incorrectly have .cbr extensions. We should not fail to open these just because the extension is wrong. Auto detect and open correctly.
-- [ ] In manga mode, the next/previous arrows outside the reading progress bar are incorrectly reversed. Those should never change based on manga mode.
+- [x] In manga mode, the next/previous arrows outside the reading progress bar are incorrectly reversed. Those should never change based on manga mode.
