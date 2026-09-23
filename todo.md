@@ -36,3 +36,4 @@ Do not ever reference todo item numbers in the code. These are ephemeral and sub
 - [x] In Manga Mode, the progress ring should be on the left side and rotation should be counter-clockwise.
 - [x] Sometimes CBZs will incorrectly have .cbr extensions. We should not fail to open these just because the extension is wrong. Auto detect and open correctly.
 - [x] In manga mode, the next/previous arrows outside the reading progress bar are incorrectly reversed. Those should never change based on manga mode.
+- [ ] Manga Mode button should be to the right of reading order and to the left of the settings button
