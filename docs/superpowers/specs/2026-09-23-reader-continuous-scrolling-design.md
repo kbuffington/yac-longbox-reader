@@ -21,16 +21,16 @@ Custom virtualized widget (`internal/reader/continuous.go`), not `container.Scro
 
 - Page width `pw = min(windowWidth, windowHeight * continuousWidthFactor)`, horizontally centered; sides show the letterbox background color (`backgroundColor`, follows Black/White setting).
 - Page i height = `pw / aspect(i)`. Aspect known once page i has decoded; unknown pages use the most recently learned aspect (initial default `continuousDefaultAspect`, ~2:3).
-- Fixed `continuousPageGap` between pages, background-colored.
-- Tunable consts at top of continuous.go: `continuousWidthFactor` (start 1.0), `continuousPageGap` (start 8), `continuousDefaultAspect`, step fractions and animation duration (below).
+- `continuousPageGap` between pages, background-colored. Default is 0: pages sit edge to edge, and a page's own margins act as the separator.
+- Tunable consts at top of continuous_layout.go: `continuousWidthFactor` (start 1.0), `continuousPageGap` (0), `continuousDefaultAspect`, step fractions and animation duration (below).
 
-**Height correction anchoring:** when a page's real aspect replaces an estimate and it lies entirely above the viewport top, adjust the scroll offset by the height delta so visible content doesn't jump. Pages at/below the viewport top just reflow.
+**Height correction anchoring:** any geometry change (a real aspect replacing an estimate, or a resize) keeps the page at the viewport top at the same fraction scrolled through it. An in-flight animation's target is anchored the same way, so visible content doesn't jump.
 
 ## Scrolling
 
 - Wheel notch / Up / Down: step `continuousLineStep` (~15% of window height).
 - Space / PageDown / PageUp: `continuousPageStep` (~90% of window height). Space is forward only, as today.
-- Each step eases to its target over `continuousScrollDuration` (~120ms) with a `fyne.Animation`. New input during an animation retargets from the current *target*, not the current position, so held keys and fast wheel spins accumulate smoothly. Replaces `scrollPageTurnCooldown` throttling in this mode.
+- Each step eases to its target over `continuousScrollDuration` (~120ms) with a `fyne.Animation`. New input during an animation retargets from the current *target*, not the current position, so held keys and fast wheel spins accumulate smoothly. `scrollPageTurnCooldown` still throttles wheel events that hit an edge.
 - Left/Right keys and left/right tap zones: animate to previous/next page's top (flipped in manga mode, same as `turnLeft`/`turnRight`). Center tap toggles the bars as today; while the bars are shown, taps behave as today (dismiss).
 - Home/End and progress-bar seek: jump instantly (no animation) to that page's top.
 - Offset clamped to `[0, totalHeight - windowHeight]` (0 if content shorter than window). Scrolling down while already at the bottom runs `showBarsOrContinueToNextIssue`; scrolling up at the top runs `showBarsOrContinueToPreviousIssue`.
@@ -38,7 +38,7 @@ Custom virtualized widget (`internal/reader/continuous.go`), not `container.Scro
 
 ## Current page / progress
 
-- The current page is the page covering the viewport's vertical center line (in a gap, use the page below).
+- The current page is the page at the viewport top until less than `min(viewH, pageH)/2` of it remains visible, then the next page. This way, jumping to a page's top always makes it current. A pure center-line rule would report page i+1 after a jump to page i whenever page i is shorter than half the viewport. Last page when scrolled to the bottom, page 0 at the top. Exception: a jump (open/seek/Home/End) pins the jumped-to page as current until the user scrolls. Without the pin, a resume near the end whose last pages are short would clamp to the bottom and mark the comic read.
 - When it changes, `SetCurrentPage(i)` runs on the engine worker. It persists progress and prefetches forward from i, and it auto-marks read when the last page becomes current (existing Session logic, unchanged). The UI side updates `progressBar.SetCurrentPage`, the progress ring, and `syncContinueIndicator` the same way `showSpread` does.
 - Current-page changes coalesce: while a `SetCurrentPage` is in flight, only the latest pending index is submitted next. Scrolling is never blocked on it, unlike paged mode's `v.busy`.
 - Opening a comic, or switching into continuous mode, aligns the current page's top with the window top.
@@ -48,7 +48,7 @@ Custom virtualized widget (`internal/reader/continuous.go`), not `container.Scro
 
 - A page entering the fetch window (viewport ± 1 window height) submits `PeekPage(i)` on the engine worker. Until it arrives the page shows an empty background-colored slot at its estimated height. A failure shows a `pageLoadError` card centered in the slot.
 - A page leaving the fetch window drops its image reference (`canvas.Image.Image = nil`, object returned to the pool). Results that arrive for a page that has already left the window are discarded.
-- A per-page request-in-flight set stops duplicate submits.
+- A slot exists from fetch request to release, so a page is never requested twice while it stays in the window.
 - Engine LRU (7 pages) and forward prefetch unchanged. Scrolling backward fetches pages above on demand, the same as a backward seek today.
 - Display cap: `downscaleToFit` only applies when both w and h are > 0, so continuous mode calls `SetDisplayCap(pw, pw*continuousCapHeightFactor)` (e.g. 4 -- effectively width-bound for any real comic page) instead of the window size. Mode switches re-call `SetDisplayCap` with the new mode's cap (clears the cache once, acceptable).
 

@@ -86,6 +86,18 @@ Right-to-left reading, toggled from topBar's "Manga" button via a Just this comi
 - `View.mangaMode` is the single flag: Left/Right keys and tap zones flip (Space/scroll/Home/End don't), `showSpread` swaps slot order, `pageArea.SetRightToLeft` mirrors the lone-page-before-a-wide-spread layout (page right, left-pointing icon left), `seekSlider.RightToLeft` mirrors, `progressBar.SetRightToLeft` rebuilds its containers with the neighbor covers and page labels swapped (skip buttons deliberately never move), the progress ring moves to the bottom-left corner and fills counter-clockwise (`progressRing.SetCounterClockwise` -- direction is part of its SVG resource name, since Fyne caches SVG rasters by name), continue indicators stay on their edge but swap labels.
 - `progressBar.arrange` must not `Refresh` during construction — layout would read `neighborCover.hasNeighbor` while its background decode writes it (caught by `-race`).
 
+## Reader continuous scrolling (`internal/reader`)
+
+`PageDisplayContinuous` ("Continuous scrolling" in the page-display dropdown): pages stacked vertically, scrolled smoothly. Design doc: `docs/superpowers/specs/2026-09-23-reader-continuous-scrolling-design.md`.
+
+- `continuous_layout.go`'s `pageStack` is pure geometry (tops/heights, current page, next/prev page tops, anchors) -- unit-test there, not through Fyne. Tunables are its consts.
+- `continuous.go`'s `continuousArea` replaces `pageArea` in the container stack while active. Virtualized: only pages within one window height of the viewport hold a slot, fetched via `onFetch` (PeekPage, or an animated page's first GIF frame -- never the bounds-only placeholder) and delivered through `SetPageImage`, tagged with `gen` so stale results drop.
+- **Per-frame repaint refreshes only the background rect, never page images**: refreshing a `canvas.Image` frees its texture (`common.Canvas.FreeDirtyTextures`), forcing a full-res re-upload every scroll frame.
+- Any geometry change (a page's real aspect arriving, resize) goes through `reanchor`, which keeps the top page's fractional position (and an in-flight animation's target) stable.
+- A jump (open/seek/Home/End) pins the jumped-to page as current until the user scrolls -- clamping near the end would otherwise report (and auto-mark-read) the last page on resume.
+- Edge actions (show bars / continue to next issue) need a fresh gesture (`continuousEdgeGap` since the previous input) -- wheel momentum or key repeat into an edge would otherwise skip straight into the neighboring comic.
+- Display cap is width-bound (`displayCapFor`): `downscaleToFit` needs both dims > 0, so height is `pw * continuousCapHeightFactor`.
+
 ## Library folder backdrop (`engine/backdrop`, `internal/library/backdrop.go`)
 
 Dimmed cover image behind the Library grid, one per folder: the folder's `FirstChildHash` comic's page 0 with top/bottom bands and a thin side gutter cropped before scaling, downscaled to a max width, low-quality JPEG. Crop fractions/gutter/width/quality are the tunable consts at the top of `engine/backdrop/backdrop.go` (cache files keep whatever values were current when generated -- delete the cache dir after retuning). Design doc: `docs/superpowers/specs/2026-09-21-library-folder-backdrop-design.md`.

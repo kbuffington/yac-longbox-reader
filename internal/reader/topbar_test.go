@@ -92,8 +92,8 @@ func TestTopBar_PagesDropdown_ThirdOption_SelectsTwoPageCover(t *testing.T) {
 	tb := newTopBar(PageDisplaySingle, func() {}, func(mode PageDisplayMode) { called = true; got = mode })
 	_ = test.NewTempWindow(t, tb)
 
-	if len(tb.pagesDropdown.Options) != 3 {
-		t.Fatalf("pagesDropdown.Options = %v, want 3 options", tb.pagesDropdown.Options)
+	if len(tb.pagesDropdown.Options) != 4 {
+		t.Fatalf("pagesDropdown.Options = %v, want 4 options", tb.pagesDropdown.Options)
 	}
 
 	tb.pagesDropdown.Tapped(&fyne.PointEvent{})
@@ -101,5 +101,22 @@ func TestTopBar_PagesDropdown_ThirdOption_SelectsTwoPageCover(t *testing.T) {
 
 	if !called || got != PageDisplayTwoPageCover {
 		t.Errorf("onPagesChanged called = %v with %v, want true with PageDisplayTwoPageCover", called, got)
+	}
+}
+
+func TestTopBar_PagesDropdown_FourthOption_SelectsContinuous(t *testing.T) {
+	_ = test.NewApp()
+	var got PageDisplayMode
+	tb := newTopBar(PageDisplaySingle, func() {}, func(mode PageDisplayMode) { got = mode })
+	_ = test.NewTempWindow(t, tb)
+
+	tb.pagesDropdown.Tapped(&fyne.PointEvent{})
+	tb.pagesDropdown.rows[3].Tapped(&fyne.PointEvent{})
+
+	if got != PageDisplayContinuous {
+		t.Errorf("onPagesChanged got %v, want PageDisplayContinuous", got)
+	}
+	if tb.pagesDropdown.Options[3] != "Continuous scrolling" {
+		t.Errorf("Options[3] = %q, want %q", tb.pagesDropdown.Options[3], "Continuous scrolling")
 	}
 }

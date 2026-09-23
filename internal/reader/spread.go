@@ -13,13 +13,16 @@ import (
 // cmd/longbox-reader/main.go can pass a value across the package boundary
 // without reaching into reader-internal details -- same role
 // ReaderBackgroundBlack's plain bool plays for the background-color
-// setting, just three-valued instead of two.
+// setting, just multi-valued instead of two.
 type PageDisplayMode int
 
 const (
 	PageDisplaySingle PageDisplayMode = iota
 	PageDisplayTwoPage
 	PageDisplayTwoPageCover
+	// PageDisplayContinuous stacks pages vertically and scrolls them (see
+	// continuous.go) -- spreadFor treats it like single-page.
+	PageDisplayContinuous
 )
 
 // spreadFor returns the spread containing page index (0-based) out of

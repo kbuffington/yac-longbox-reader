@@ -477,13 +477,18 @@ func (p *pageArea) Resize(size fyne.Size) {
 }
 
 func (p *pageArea) Tapped(e *fyne.PointEvent) {
-	third := p.Size().Width / 3
+	p.onZoneTapped(zoneAt(e.Position.X, p.Size().Width))
+}
+
+// zoneAt maps a tap's x to its third of width.
+func zoneAt(x, width float32) tapZone {
+	third := width / 3
 	switch {
-	case e.Position.X < third:
-		p.onZoneTapped(tapZoneLeft)
-	case e.Position.X < third*2:
-		p.onZoneTapped(tapZoneCenter)
+	case x < third:
+		return tapZoneLeft
+	case x < third*2:
+		return tapZoneCenter
 	default:
-		p.onZoneTapped(tapZoneRight)
+		return tapZoneRight
 	}
 }

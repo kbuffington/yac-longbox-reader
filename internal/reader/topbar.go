@@ -14,7 +14,7 @@ import (
 // dropdownPagesPerScreenOptions is the pages-per-screen selector's fixed
 // option list -- order matches PageDisplayMode's constants (see spread.go),
 // so a selected index converts directly to a mode with no separate lookup.
-var dropdownPagesPerScreenOptions = []string{"1 page", "2 pages", "2 pages, first is cover"}
+var dropdownPagesPerScreenOptions = []string{"1 page", "2 pages", "2 pages, first is cover", "Continuous scrolling"}
 
 // topBarDividerHeight/topBarDividerColor are a thin line along topBar's
 // bottom edge that separates it from the page content below.

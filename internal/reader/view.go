@@ -75,6 +75,11 @@ const (
 // another.
 var scrollPageTurnCooldown = 333 * time.Millisecond
 
+// continuousEdgeGap is how long continuous-mode navigation input must
+// pause before input at an edge counts as a fresh gesture (see
+// View.continuousInput). A var so tests can shrink it.
+var continuousEdgeGap = 400 * time.Millisecond
+
 // resizeDebounceDelay is how long a window resize must settle before
 // onPageAreaResized actually pushes the new size down to the Engine --
 // a drag-resize fires many Resize calls in quick succession, and
@@ -225,6 +230,15 @@ type View struct {
 	pageGIFRight      *xwidget.AnimatedGif
 	pageArea          *pageArea
 	container         *fyne.Container
+
+	// continuous replaces pageArea in PageDisplayContinuous (see
+	// view_continuous.go). contPendingPage/contSyncInFlight coalesce its
+	// current-page syncs (see syncContinuousCurrentPage).
+	continuous       *continuousArea
+	contPendingPage  int
+	contSyncInFlight bool
+	// lastContinuousInput gates edge actions -- see continuousInput.
+	lastContinuousInput time.Time
 
 	backgroundBlack bool
 	pageMode        PageDisplayMode
@@ -405,6 +419,13 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	v.pageArea.SetOnScrolled(v.pageAreaScrolled)
 	v.pageArea.SetOnMouseActivity(v.showCursor)
 	v.pageArea.SetOnSizeChanged(v.onPageAreaResized)
+	v.continuous = newContinuousArea(backgroundColor(!opts.BackgroundBlack), v.pageAreaTapped)
+	v.continuous.onScrolled = v.continuousScrolled
+	v.continuous.onMouseActivity = v.showCursor
+	v.continuous.onFetch = v.fetchContinuousPage
+	v.continuous.onCurrentPage = v.syncContinuousCurrentPage
+	v.continuous.Hide()
+	v.contPendingPage = -1
 	v.onPageAreaResized(win.Canvas().Size())
 
 	// pageArea is the sole layer that determines the window's content
@@ -437,14 +458,16 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	// its visibility (syncContinueIndicator) isn't just show/hide-driven.
 	continueIndicatorLayer := container.New(edgeCenterLayout{side: continueIndicatorRight, margin: continueIndicatorEdgeMargin}, v.continueIndicator)
 	continuePrevIndicatorLayer := container.New(edgeCenterLayout{side: continueIndicatorLeft, margin: continueIndicatorEdgeMargin}, v.continuePrevIndicator)
-	v.container = container.NewStack(v.pageArea, v.barsLayer, v.ringLayer, continueIndicatorLayer, continuePrevIndicatorLayer, backLayer)
+	v.container = container.NewStack(v.pageArea, v.continuous, v.barsLayer, v.ringLayer, continueIndicatorLayer, continuePrevIndicatorLayer, backLayer)
 
 	v.topBar.mangaBtn.onTapped = v.openMangaDialog
 	v.applyMangaChrome()
 
 	win.Canvas().SetOnTypedKey(v.typedKey)
 
-	if v.pageMode == PageDisplaySingle {
+	if v.pageMode == PageDisplayContinuous {
+		v.enterContinuous(state.CurrentPage())
+	} else if v.pageMode == PageDisplaySingle {
 		// Single-page mode keeps this instant, zero-round-trip path:
 		// firstPage was already fetched by enginestate.State.OpenComic
 		// before this View was constructed (see this func's own doc
@@ -534,6 +557,9 @@ func (v *View) typedKey(e *fyne.KeyEvent) {
 		}
 		return
 	}
+	if v.pageMode == PageDisplayContinuous && v.continuousKey(e.Name) {
+		return
+	}
 	switch e.Name {
 	case fyne.KeySpace:
 		v.nextPage()
@@ -598,9 +624,15 @@ func (v *View) showSpread(left, right image.Image, hasRight, showMore, leftFaile
 	v.pageArea.ShowMoreIndicator(showMore)
 	v.pageArea.SetLoadErrors(leftFailed, rightFailed)
 	v.pageArea.Refresh()
-	v.progressBar.SetCurrentPage(v.state.CurrentPage())
-	v.progressRing.SetProgress(float64(v.state.CurrentPage()+1) / float64(v.state.PageCount()))
-	v.progressRing.SetPage(v.state.CurrentPage())
+	v.syncPageIndicators(v.state.CurrentPage())
+}
+
+// syncPageIndicators points the progress bar, ring, and continue
+// indicators at page.
+func (v *View) syncPageIndicators(page int) {
+	v.progressBar.SetCurrentPage(page)
+	v.progressRing.SetProgress(float64(page+1) / float64(v.state.PageCount()))
+	v.progressRing.SetPage(page)
 	v.syncContinueIndicator()
 }
 
@@ -721,6 +753,7 @@ func (v *View) showBars() {
 	// alongside progressBar's own scrubber.
 	v.progressRing.Hide()
 	v.pageArea.SetOverlayVisible(true)
+	v.continuous.SetOverlayVisible(true)
 	// barsSlideLayout resizes/repositions topBar/progressBar
 	// unconditionally on every Layout() call regardless of their Hidden
 	// state so this Refresh() only needs to force a
@@ -756,6 +789,7 @@ func (v *View) hideBars() {
 	v.continuePrevIndicator.Hide()
 	v.progressBar.SetCoversVisible(false)
 	v.pageArea.SetOverlayVisible(false)
+	v.continuous.SetOverlayVisible(false)
 	v.backButton.SetBarVisible(false)
 	if v.showProgressRingWanted() {
 		v.progressRing.Show()
@@ -967,7 +1001,7 @@ func (v *View) onPageAreaResized(size fyne.Size) {
 	}
 	v.resizeDebounceTimer = time.AfterFunc(resizeDebounceDelay, func() {
 		v.dispatch(func() {
-			v.state.SetDisplayCap(int(size.Width), int(size.Height))
+			v.state.SetDisplayCap(v.displayCapFor(size))
 		})
 	})
 }
@@ -991,6 +1025,7 @@ func (v *View) setBackgroundBlack(black bool) {
 	v.backgroundBlack = black
 	white := !black
 	v.pageArea.SetBackgroundColor(backgroundColor(white))
+	v.continuous.SetBackgroundColor(backgroundColor(white))
 	v.backButton.SetPageBackgroundWhite(white)
 	v.progressRing.SetPageBackgroundWhite(white)
 	if v.onBackgroundColorChanged != nil {
@@ -1006,11 +1041,28 @@ func (v *View) setBackgroundBlack(black bool) {
 // label internally when tapped, so there's nothing to push back to
 // topBar here.
 func (v *View) setPageDisplayMode(mode PageDisplayMode) {
+	prev := v.pageMode
+	page := v.state.CurrentPage()
+	if prev == PageDisplayContinuous {
+		page = v.continuous.CurrentPage()
+	}
 	v.pageMode = mode
 	if v.onPageDisplayModeChanged != nil {
 		v.onPageDisplayModeChanged(mode)
 	}
-	v.turnToSpread(v.state.CurrentPage())
+	if (prev == PageDisplayContinuous) != (mode == PageDisplayContinuous) {
+		v.onPageAreaResized(v.pageArea.Size()) // display cap differs
+	}
+	switch {
+	case mode == PageDisplayContinuous && prev != mode:
+		v.enterContinuous(page)
+	case mode == PageDisplayContinuous:
+	case prev == PageDisplayContinuous:
+		v.exitContinuous()
+		v.turnToSpread(page)
+	default:
+		v.turnToSpread(page)
+	}
 }
 
 // setSpreadAutoDetect applies a Reading Settings "Auto-detect double-page
@@ -1027,6 +1079,9 @@ func (v *View) setSpreadAutoDetect(auto bool) {
 	if v.onSpreadAutoDetectChanged != nil {
 		v.onSpreadAutoDetectChanged(auto)
 	}
+	if v.pageMode == PageDisplayContinuous {
+		return
+	}
 	v.turnToSpread(v.state.CurrentPage())
 }
 
@@ -1040,7 +1095,7 @@ func (v *View) setDetectBorders(detect bool) {
 	if v.onDetectBordersChanged != nil {
 		v.onDetectBordersChanged(detect)
 	}
-	v.turnToSpread(v.state.CurrentPage())
+	v.reflowForBorders()
 }
 
 // setBorderSensitivity applies a Reading Settings "Border sensitivity"
@@ -1050,6 +1105,16 @@ func (v *View) setBorderSensitivity(sensitive bool) {
 	v.borderSensitive = sensitive
 	if v.onBorderSensitivityChanged != nil {
 		v.onBorderSensitivityChanged(sensitive)
+	}
+	v.reflowForBorders()
+}
+
+// reflowForBorders redisplays the current page(s) after a border
+// setting change.
+func (v *View) reflowForBorders() {
+	if v.pageMode == PageDisplayContinuous {
+		v.continuous.Reload()
+		return
 	}
 	v.turnToSpread(v.state.CurrentPage())
 }
@@ -1138,7 +1203,7 @@ func (v *View) setMangaMode(on bool, scope MangaScope) {
 	v.mangaMode = on
 	v.applyMangaChrome()
 	v.syncContinueIndicator()
-	if v.pageMode != PageDisplaySingle {
+	if v.pageMode != PageDisplaySingle && v.pageMode != PageDisplayContinuous {
 		v.turnToSpread(v.state.CurrentPage())
 	}
 	if v.onMangaModeChanged != nil {
@@ -1246,6 +1311,10 @@ func (v *View) showProgressRingWanted() bool {
 // additionally checks each candidate page's aspect ratio and may show
 // fewer pages than spreadFor's naive pairing would.
 func (v *View) turnToSpread(target int) {
+	if v.pageMode == PageDisplayContinuous {
+		v.continuous.JumpToPage(target)
+		return
+	}
 	if v.pageMode == PageDisplaySingle || !v.autoDetectSpreads {
 		v.turnToSpreadPlain(target)
 		return
@@ -1357,6 +1426,10 @@ func (v *View) syncCurrentPageForSpread(target, left, right int, hasRight bool, 
 // true last page shows the bars instead of doing nothing -- see
 // showBarsOrContinueToNextIssue.
 func (v *View) nextPage() {
+	if v.pageMode == PageDisplayContinuous {
+		v.continuousInput(v.continuous.NextPage(), true)
+		return
+	}
 	if v.pageMode == PageDisplaySingle || !v.autoDetectSpreads {
 		if v.busy {
 			return
@@ -1379,6 +1452,10 @@ func (v *View) nextPage() {
 }
 
 func (v *View) prevPage() {
+	if v.pageMode == PageDisplayContinuous {
+		v.continuousInput(v.continuous.PrevPage(), false)
+		return
+	}
 	if v.pageMode == PageDisplaySingle || !v.autoDetectSpreads {
 		if v.busy {
 			return
@@ -1434,6 +1511,7 @@ func (v *View) closeComicThen(then func()) {
 	v.pageGIFLeft.Hide()
 	v.pageGIFRight.Stop()
 	v.pageGIFRight.Hide()
+	v.continuous.Release()
 	v.forceShowCursor()
 	v.worker.Submit(func() (any, error) {
 		return nil, v.state.CloseComic()
