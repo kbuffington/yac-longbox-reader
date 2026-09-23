@@ -1960,8 +1960,7 @@ func TestView_PageDisplayMode_SeedsDropdownAndInvokesCallback(t *testing.T) {
 		t.Errorf("topBar.pagesDropdown.Selected = %d, want 1 (pageMode=PageDisplayTwoPage seeds index 1)", v.topBar.pagesDropdown.Selected)
 	}
 
-	v.topBar.pagesDropdown.Tapped(&fyne.PointEvent{})
-	v.topBar.pagesDropdown.rows[0].Tapped(&fyne.PointEvent{})
+	v.topBar.pagesDropdown.Choose(0)
 	drainOne(t, pending) // settles setPageDisplayMode's reflow turnToSpread call
 
 	if !called || got != PageDisplaySingle {

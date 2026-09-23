@@ -9,6 +9,8 @@ import (
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+
+	"longbox-reader/internal/dropdown"
 )
 
 // dropdownPagesPerScreenOptions is the pages-per-screen selector's fixed
@@ -64,7 +66,7 @@ func (topBarLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 type topBar struct {
 	widget.BaseWidget
 	mangaBtn      *mangaButton
-	pagesDropdown *dropdown
+	pagesDropdown *dropdown.Dropdown
 	settingsBtn   *settingsButton
 	divider       *canvas.Rectangle
 	content       fyne.CanvasObject
@@ -75,7 +77,7 @@ type topBar struct {
 func newTopBar(mode PageDisplayMode, onSettings func(), onPagesChanged func(mode PageDisplayMode)) *topBar {
 	t := &topBar{}
 
-	t.pagesDropdown = newDropdown(dropdownPagesPerScreenOptions, int(mode), color.Black, true, func(i int) {
+	t.pagesDropdown = dropdown.New(dropdownPagesPerScreenOptions, int(mode), dropdown.Dark, true, func(i int) {
 		onPagesChanged(PageDisplayMode(i))
 	})
 	t.settingsBtn = newSettingsButton(onSettings)

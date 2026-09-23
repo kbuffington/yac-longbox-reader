@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"strings"
 	"testing"
 	"time"
 
@@ -4598,7 +4599,7 @@ func TestCurrentFolderComics_ReturnsFolderPathAndComicHashes(t *testing.T) {
 	drainOne(t, pending)
 
 	// Folder entries are skipped; unindexed comics count.
-	v.cachedItems = append(v.cachedItems,
+	v.allItems = append(v.allItems,
 		gridItem{folder: &Node{Folder: yacreader.Folder{Path: "/Sub"}}},
 		gridItem{unindexedComic: &UnindexedComic{Hash: "u1", FolderPath: "/"}},
 	)
@@ -4616,5 +4617,81 @@ func TestCurrentFolderComics_ReturnsFolderPathAndComicHashes(t *testing.T) {
 			t.Errorf("hashes = %v, want %v", hashes, want)
 			break
 		}
+	}
+}
+
+// newFilterTestView opens a root folder holding comics A (read), B
+// (unread), C (read), D (unread).
+func newFilterTestView(t *testing.T) *View {
+	t.Helper()
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
+		comics: map[int64][]yacreader.Comic{
+			1: {
+				{ID: 1, FolderID: 1, Hash: "a", Title: "A", Read: true},
+				{ID: 2, FolderID: 1, Hash: "b", Title: "B"},
+				{ID: 3, FolderID: 1, Hash: "c", Title: "C", Read: true},
+				{ID: 4, FolderID: 1, Hash: "d", Title: "D"},
+			},
+		},
+	}
+	worker := engineworker.New()
+	t.Cleanup(worker.Close)
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending)
+	drainOne(t, pending)
+	return v
+}
+
+func hashesOf(items []gridItem) string {
+	var hs []string
+	for _, it := range items {
+		if it.comic != nil {
+			hs = append(hs, it.comic.Hash)
+		}
+	}
+	return strings.Join(hs, ",")
+}
+
+func TestView_FilterDropdown_HidesNonMatchingComics(t *testing.T) {
+	v := newFilterTestView(t)
+
+	v.filterDropdown.Choose(int(filterUnread))
+	if got := hashesOf(v.cachedItems); got != "b,d" {
+		t.Errorf("Unread shows %q, want b,d", got)
+	}
+	v.filterDropdown.Choose(int(filterRead))
+	if got := hashesOf(v.cachedItems); got != "a,c" {
+		t.Errorf("Read shows %q, want a,c", got)
+	}
+	v.filterDropdown.Choose(int(filterEverything))
+	if got := hashesOf(v.cachedItems); got != "a,b,c,d" {
+		t.Errorf("Everything shows %q, want a,b,c,d", got)
+	}
+}
+
+func TestView_NeighboringComic_SkipsFilteredOut(t *testing.T) {
+	v := newFilterTestView(t)
+	v.filterDropdown.Choose(int(filterUnread))
+
+	if c, ok := v.NeighboringComic("b", true); !ok || c.Hash != "d" {
+		t.Errorf("next after b = %q,%v, want d (c is read, hidden)", c.Hash, ok)
+	}
+	// a is itself filtered out (read), but still has visible neighbors.
+	if c, ok := v.NeighboringComic("a", true); !ok || c.Hash != "b" {
+		t.Errorf("next after hidden a = %q,%v, want b", c.Hash, ok)
+	}
+}
+
+// The open list must contrast with its text in black mode.
+func TestView_FilterPalette_DarkPopupIsDark(t *testing.T) {
+	v := newFilterTestView(t)
+	v.SetBlackBackground(true)
+	p := v.filterPalette()
+	if p.PopupBG != libraryDarkBackgroundColor || p.FG != libraryDarkForegroundColor {
+		t.Errorf("dark palette = %+v, want dark popup with light text", p)
 	}
 }

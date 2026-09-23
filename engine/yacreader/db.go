@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	sqlite "modernc.org/sqlite"
@@ -17,6 +18,11 @@ import (
 // DB provides read-only access to a YACReaderLibrary library.ydb file.
 type DB struct {
 	sql *sql.DB
+
+	// optionalCols resolves, once, the select expressions for columns
+	// older YACReaderLibrary schemas lack -- see optionalColumns.
+	optionalColsOnce sync.Once
+	optionalCols     optionalColumns
 }
 
 // ErrLibraryBusy indicates a read against library.ydb hit SQLite lock

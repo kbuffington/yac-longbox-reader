@@ -14,7 +14,8 @@ CREATE TABLE comic_info (
 	currentPage INTEGER DEFAULT 1,
 	read BOOLEAN DEFAULT 0,
 	hasBeenOpened BOOLEAN DEFAULT 0,
-	lastTimeOpened INTEGER DEFAULT 0
+	lastTimeOpened INTEGER DEFAULT 0,
+	added INTEGER
 );
 CREATE TABLE folder (
 	id INTEGER PRIMARY KEY,
@@ -22,6 +23,7 @@ CREATE TABLE folder (
 	name TEXT NOT NULL,
 	path TEXT NOT NULL,
 	firstChildHash TEXT,
+	added INTEGER,
 	FOREIGN KEY(parentId) REFERENCES folder(id)
 );
 CREATE TABLE comic (

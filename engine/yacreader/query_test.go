@@ -382,3 +382,61 @@ func TestComicArchivePath_UnknownHash(t *testing.T) {
 		t.Errorf("ComicArchivePath() = (%q, %q, %v), want (\"\", \"\", false)", folderPath, fileName, ok)
 	}
 }
+
+func TestComicAndFolderDates(t *testing.T) {
+	db := newTestDB(t)
+	if _, err := db.sql.Exec(`
+		UPDATE comic_info SET added = 1700000000, lastTimeOpened = 1700000500 WHERE id = 1;
+		UPDATE folder SET added = 1690000000 WHERE id = 2;`); err != nil {
+		t.Fatalf("seed dates: %v", err)
+	}
+
+	comics, err := db.ComicsInFolder(2)
+	if err != nil || len(comics) != 1 {
+		t.Fatalf("ComicsInFolder(2) = %v, %v", comics, err)
+	}
+	if comics[0].Added != 1700000000 || comics[0].LastTimeOpened != 1700000500 {
+		t.Errorf("Added/LastTimeOpened = %d/%d, want 1700000000/1700000500", comics[0].Added, comics[0].LastTimeOpened)
+	}
+
+	folders, err := db.FolderTree()
+	if err != nil {
+		t.Fatalf("FolderTree() error = %v", err)
+	}
+	for _, f := range folders {
+		if f.ID == 2 && f.Added != 1690000000 {
+			t.Errorf("folder 2 Added = %d, want 1690000000", f.Added)
+		}
+	}
+}
+
+// Older YACReaderLibrary schemas have no added columns; queries must still
+// work, reporting 0.
+func TestDates_ColumnsMissing_ReadAsZero(t *testing.T) {
+	sqlDB, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("sql.Open() error = %v", err)
+	}
+	if _, err := sqlDB.Exec(`
+		CREATE TABLE comic_info (id INTEGER PRIMARY KEY, title TEXT, numPages INTEGER, hash TEXT,
+			currentPage INTEGER, read BOOLEAN, hasBeenOpened BOOLEAN);
+		CREATE TABLE folder (id INTEGER PRIMARY KEY, parentId INTEGER, name TEXT, path TEXT, firstChildHash TEXT);
+		CREATE TABLE comic (id INTEGER PRIMARY KEY, parentId INTEGER, comicInfoId INTEGER, fileName TEXT, path TEXT);
+		INSERT INTO folder VALUES (1, 1, 'root', '/', NULL);
+		INSERT INTO comic_info VALUES (1, 'A', 10, 'h', 1, 0, 0);
+		INSERT INTO comic VALUES (1, 1, 1, 'A.cbz', '/A.cbz');`); err != nil {
+		t.Fatalf("create old schema: %v", err)
+	}
+	db := &DB{sql: sqlDB}
+
+	comics, err := db.ComicsInFolder(1)
+	if err != nil || len(comics) != 1 {
+		t.Fatalf("ComicsInFolder(1) = %v, %v", comics, err)
+	}
+	if comics[0].Added != 0 || comics[0].LastTimeOpened != 0 {
+		t.Errorf("Added/LastTimeOpened = %d/%d, want 0/0", comics[0].Added, comics[0].LastTimeOpened)
+	}
+	if _, err := db.FolderTree(); err != nil {
+		t.Errorf("FolderTree() error = %v", err)
+	}
+}

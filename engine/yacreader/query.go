@@ -11,6 +11,10 @@ type Folder struct {
 	ParentID int64
 	Name     string
 	Path     string
+	// Added is when YACReaderLibrary first indexed the folder, Unix
+	// seconds; 0 if unknown (column absent in older schemas). Only
+	// populated by FolderTree.
+	Added int64
 	// FirstChildHash is a descendant comic's hash, already recursively
 	// resolved by YACReaderLibrary itself (confirmed against a real
 	// library: a pure folder-of-folders with zero comics directly inside
@@ -46,6 +50,38 @@ type Comic struct {
 	CurrentPage   int
 	Read          bool
 	HasBeenOpened bool
+	// Added is when YACReaderLibrary first indexed the comic and
+	// LastTimeOpened when it was last read (by either app), both Unix
+	// seconds; 0 if unknown or never. Not populated by FindComicByPath.
+	Added          int64
+	LastTimeOpened int64
+}
+
+// optionalColumns are select expressions for columns some library.ydb
+// schemas lack (comic_info.added and folder.added arrived in newer
+// YACReaderLibrary versions): the real column when present, else a
+// literal 0, so one query shape works against both.
+type optionalColumns struct {
+	comicAdded, comicLastOpened, folderAdded string
+}
+
+func (db *DB) optionalColumns() optionalColumns {
+	db.optionalColsOnce.Do(func() {
+		pick := func(table, col, expr string) string {
+			var n int
+			err := db.sql.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, table, col).Scan(&n)
+			if err != nil || n == 0 {
+				return "0"
+			}
+			return expr
+		}
+		db.optionalCols = optionalColumns{
+			comicAdded:      pick("comic_info", "added", "ci.added"),
+			comicLastOpened: pick("comic_info", "lastTimeOpened", "ci.lastTimeOpened"),
+			folderAdded:     pick("folder", "added", "added"),
+		}
+	})
+	return db.optionalCols
 }
 
 // yacToZeroBasedPage converts YACReaderLibrary's 1-based currentPage
@@ -60,7 +96,7 @@ func yacToZeroBasedPage(yacCurrentPage int) int {
 
 // FolderTree returns every folder in the library, including the root.
 func (db *DB) FolderTree() ([]Folder, error) {
-	rows, err := db.sql.Query(`SELECT id, parentId, name, path, firstChildHash FROM folder`)
+	rows, err := db.sql.Query(`SELECT id, parentId, name, path, firstChildHash, ` + db.optionalColumns().folderAdded + ` FROM folder`)
 	if err != nil {
 		return nil, wrapQueryErr("query folders", err)
 	}
@@ -70,12 +106,14 @@ func (db *DB) FolderTree() ([]Folder, error) {
 	for rows.Next() {
 		var f Folder
 		var firstChildHash sql.NullString
-		if err := rows.Scan(&f.ID, &f.ParentID, &f.Name, &f.Path, &firstChildHash); err != nil {
+		var added sql.NullInt64
+		if err := rows.Scan(&f.ID, &f.ParentID, &f.Name, &f.Path, &firstChildHash, &added); err != nil {
 			return nil, wrapQueryErr("scan folder", err)
 		}
 		if firstChildHash.Valid {
 			f.FirstChildHash = firstChildHash.String
 		}
+		f.Added = added.Int64
 		folders = append(folders, f)
 	}
 	if err := rows.Err(); err != nil {
@@ -121,8 +159,12 @@ func (db *DB) FolderAncestors(folderID int64) ([]Folder, error) {
 	return folders, nil
 }
 
-const comicSelectColumns = `c.id, c.parentId, c.fileName, c.path, ci.hash, ci.title,
-	       ci.numPages, ci.currentPage, ci.read, ci.hasBeenOpened`
+// comicSelectColumns is the column list scanComics expects.
+func (db *DB) comicSelectColumns() string {
+	cols := db.optionalColumns()
+	return `c.id, c.parentId, c.fileName, c.path, ci.hash, ci.title,
+	       ci.numPages, ci.currentPage, ci.read, ci.hasBeenOpened, ` + cols.comicAdded + `, ` + cols.comicLastOpened
+}
 
 // scanComics reads every row of a query selecting comicSelectColumns
 // (in that order) into Comics, tolerating NULLs in every comic_info
@@ -139,10 +181,13 @@ func scanComics(rows *sql.Rows) ([]Comic, error) {
 		var rawCurrentPage sql.NullInt64
 		var read sql.NullBool
 		var hasBeenOpened sql.NullBool
+		var added, lastOpened sql.NullInt64
 		if err := rows.Scan(&c.ID, &c.FolderID, &c.FileName, &path, &c.Hash,
-			&title, &numPages, &rawCurrentPage, &read, &hasBeenOpened); err != nil {
+			&title, &numPages, &rawCurrentPage, &read, &hasBeenOpened, &added, &lastOpened); err != nil {
 			return nil, wrapQueryErr("scan comic", err)
 		}
+		c.Added = added.Int64
+		c.LastTimeOpened = lastOpened.Int64
 		if path.Valid {
 			c.Path = path.String
 		}
@@ -174,7 +219,7 @@ func scanComics(rows *sql.Rows) ([]Comic, error) {
 // ComicsInFolder returns every comic directly inside the given folder.
 func (db *DB) ComicsInFolder(folderID int64) ([]Comic, error) {
 	rows, err := db.sql.Query(`
-		SELECT `+comicSelectColumns+`
+		SELECT `+db.comicSelectColumns()+`
 		FROM comic c
 		JOIN comic_info ci ON c.comicInfoId = ci.id
 		WHERE c.parentId = ?`, folderID)
@@ -210,7 +255,7 @@ func (db *DB) ComicsInFolderSubtree(folderID int64) ([]Comic, error) {
 		return nil, err
 	}
 	rows, err := db.sql.Query(`
-		SELECT `+comicSelectColumns+`
+		SELECT `+db.comicSelectColumns()+`
 		FROM comic c
 		JOIN comic_info ci ON c.comicInfoId = ci.id
 		JOIN folder f ON c.parentId = f.id

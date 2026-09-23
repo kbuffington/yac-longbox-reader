@@ -19,6 +19,7 @@ import (
 	"longbox-reader/engine/archive"
 	"longbox-reader/engine/localscan"
 	"longbox-reader/engine/yacreader"
+	"longbox-reader/internal/dropdown"
 	"longbox-reader/internal/engineworker"
 	"longbox-reader/internal/seriesname"
 )
@@ -483,11 +484,15 @@ type View struct {
 	comics                   []yacreader.Comic
 	scan                     localscan.Result // current folder's engine/localscan.Scan result -- see refreshComicsAndGrid
 	unreadFirst              bool
+	filter                   libraryFilter
 	hideDuplicateSeriesNames bool
 	hideFileExtensions       bool
 	selectNextUnread         bool
 	libraryName              string
-	cachedItems              []gridItem
+	// allItems is every item in the current folder, in display order;
+	// cachedItems is the subset the filter keeps -- what the grid shows.
+	allItems    []gridItem
+	cachedItems []gridItem
 
 	// folderCache holds the last successfully fetched comicsAndCounts per
 	// folder path this session -- see enterFolder (instant cache-hit
@@ -515,13 +520,14 @@ type View struct {
 	// resize -- see onWindowResized.
 	lastColumnCount int
 
-	breadcrumbRow *fyne.Container
-	grid          *widget.GridWrap
-	gridContainer *fyne.Container
-	container     *fyne.Container
-	settingsBtn   *librarySettingsButton
-	storageBtn    *libraryStorageButton
-	bookmarkBtn   *bookmarkButton
+	breadcrumbRow  *fyne.Container
+	grid           *widget.GridWrap
+	gridContainer  *fyne.Container
+	container      *fyne.Container
+	settingsBtn    *librarySettingsButton
+	storageBtn     *libraryStorageButton
+	bookmarkBtn    *bookmarkButton
+	filterDropdown *dropdown.Dropdown
 
 	// libraries/activeLibraryDir/onSwitchLibrary back the breadcrumb
 	// row's library-switcher popup (see openLibrarySwitcher) -- unrelated
@@ -699,9 +705,14 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 		v.unreadFirst = checked
 		v.refreshGrid()
 	})
+	v.filterDropdown = dropdown.New(filterOptions, int(filterEverything), v.filterPalette(), true, func(i int) {
+		v.filter = libraryFilter(i)
+		v.refreshGrid()
+	})
+	filterIcon := widget.NewIcon(theme.NewThemedResource(filterIconResource))
 	v.settingsBtn = newLibrarySettingsButton(v.blackBackground, opts.OnSettings)
 	v.bookmarkBtn = newBookmarkButton(v.blackBackground, v.toggleBookmark)
-	toolbar := container.NewHBox(unreadCheck, layout.NewSpacer(), v.bookmarkBtn, v.settingsBtn)
+	toolbar := container.NewHBox(filterIcon, v.filterDropdown, unreadCheck, layout.NewSpacer(), v.bookmarkBtn, v.settingsBtn)
 
 	v.storageBtn = newLibraryStorageButton(v.blackBackground, v.openLibrarySwitcher)
 	v.breadcrumbRow = container.NewHBox()
@@ -790,6 +801,20 @@ func (v *View) SetBlackBackground(black bool) {
 	v.settingsBtn.SetDark(black)
 	v.storageBtn.SetDark(black)
 	v.bookmarkBtn.SetDark(black)
+	v.filterDropdown.SetPalette(v.filterPalette())
+}
+
+// filterPalette colors the filter dropdown from baseTheme: literal colors
+// (dropdown never reads the theme itself), transparent button over the
+// toolbar.
+func (v *View) filterPalette() dropdown.Palette {
+	th := v.baseTheme()
+	variant := fyne.CurrentApp().Settings().ThemeVariant()
+	return dropdown.Palette{
+		FG:      th.Color(theme.ColorNameForeground, variant),
+		BG:      color.Transparent,
+		PopupBG: th.Color(theme.ColorNameBackground, variant), // libraryDarkTheme doesn't override OverlayBackground
+	}
 }
 
 // typedKey handles F (toggle fullscreen), Backspace (go up one folder
@@ -1157,7 +1182,7 @@ func (v *View) activateItem(idx int) {
 // isn't a comic currently in the list -- shared by NeighboringComic's
 // two callers (cmd/longbox-reader's openComicInReader/onSkipComic).
 func (v *View) comicIndex(hash string) int {
-	for i, item := range v.cachedItems {
+	for i, item := range v.allItems {
 		if item.comic != nil && item.comic.Hash == hash {
 			return i
 		}
@@ -1190,21 +1215,22 @@ func (v *View) NeighboringComic(hash string, forward bool) (yacreader.Comic, boo
 	if forward {
 		step = 1
 	}
+	f := v.itemFilter()
 	j := i + step
-	for j >= 0 && j < len(v.cachedItems) && v.cachedItems[j].unindexedComic != nil {
+	for j >= 0 && j < len(v.allItems) && (v.allItems[j].unindexedComic != nil || !f.passes(v.allItems[j])) {
 		j += step
 	}
-	if j < 0 || j >= len(v.cachedItems) || v.cachedItems[j].comic == nil {
+	if j < 0 || j >= len(v.allItems) || v.allItems[j].comic == nil {
 		return yacreader.Comic{}, false
 	}
-	return *v.cachedItems[j].comic, true
+	return *v.allItems[j].comic, true
 }
 
 // CurrentFolderComics returns the displayed folder's library-relative
 // path and the hashes of every comic in it (indexed and unindexed).
 func (v *View) CurrentFolderComics() (folderPath string, hashes []string) {
 	folderPath = v.path[len(v.path)-1].Path
-	for _, item := range v.cachedItems {
+	for _, item := range v.allItems {
 		switch {
 		case item.comic != nil:
 			hashes = append(hashes, item.comic.Hash)
@@ -1353,7 +1379,7 @@ func (v *View) enterFolder(mutatePath func()) {
 	if cached, ok := v.folderCache[current.Path]; ok {
 		v.applyFolderResult(current, cached)
 	} else {
-		v.cachedItems = nil
+		v.allItems, v.cachedItems = nil, nil
 		v.clearSelection()
 		v.grid.Refresh()
 		v.scheduleLoadingIndicator()
@@ -1586,7 +1612,8 @@ func (v *View) restoreRememberedChild(parentPath string) {
 func (v *View) refreshGrid() {
 	v.loadingIndicator.Hide()
 	priorKey, hadSelection := v.selectedKey()
-	v.cachedItems = buildItems(v.path, v.comics, v.scan, v.unreadFirst, v.hideDuplicateSeriesNames, v.hideFileExtensions)
+	v.allItems = buildItems(v.path, v.comics, v.scan, v.unreadFirst, v.hideDuplicateSeriesNames, v.hideFileExtensions)
+	v.cachedItems = v.itemFilter().apply(v.allItems)
 	v.clearSelection()
 	if hadSelection {
 		if idx, ok := v.findItemIndex(priorKey); ok {
@@ -1594,6 +1621,11 @@ func (v *View) refreshGrid() {
 		}
 	}
 	v.grid.Refresh()
+}
+
+// itemFilter is the toolbar filter's current selection, as of now.
+func (v *View) itemFilter() itemFilter {
+	return newItemFilter(v.filter, v.folderProgress, time.Now())
 }
 
 // selectedKey returns the currently selected item's identity key, if

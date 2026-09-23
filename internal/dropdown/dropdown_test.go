@@ -1,7 +1,6 @@
-package reader
+package dropdown
 
 import (
-	"image/color"
 	"testing"
 
 	"fyne.io/fyne/v2"
@@ -10,7 +9,7 @@ import (
 
 func TestNewDropdown_InitialState(t *testing.T) {
 	_ = test.NewApp()
-	d := newDropdown([]string{"1 page", "2 pages"}, 0, color.Black, true, nil)
+	d := New([]string{"1 page", "2 pages"}, 0, Dark, true, nil)
 
 	if d.Selected != 0 {
 		t.Errorf("Selected = %d, want 0", d.Selected)
@@ -22,7 +21,7 @@ func TestNewDropdown_InitialState(t *testing.T) {
 
 func TestNewDropdown_InitialState_SecondOption(t *testing.T) {
 	_ = test.NewApp()
-	d := newDropdown([]string{"1 page", "2 pages"}, 1, color.Black, true, nil)
+	d := New([]string{"1 page", "2 pages"}, 1, Dark, true, nil)
 
 	if d.label.Text != "2 pages" {
 		t.Errorf("label.Text = %q, want %q", d.label.Text, "2 pages")
@@ -31,8 +30,8 @@ func TestNewDropdown_InitialState_SecondOption(t *testing.T) {
 
 func TestDropdown_MinSize_SameRegardlessOfSelected(t *testing.T) {
 	_ = test.NewApp()
-	a := newDropdown([]string{"1 page", "2 pages"}, 0, color.Black, true, nil)
-	b := newDropdown([]string{"1 page", "2 pages"}, 1, color.Black, true, nil)
+	a := New([]string{"1 page", "2 pages"}, 0, Dark, true, nil)
+	b := New([]string{"1 page", "2 pages"}, 1, Dark, true, nil)
 
 	if a.MinSize() != b.MinSize() {
 		t.Errorf("MinSize() differs by Selected: %v (index 0) vs %v (index 1), want equal (fixed-width contract)", a.MinSize(), b.MinSize())
@@ -41,7 +40,7 @@ func TestDropdown_MinSize_SameRegardlessOfSelected(t *testing.T) {
 
 func TestDropdown_Tapped_OpensPopup(t *testing.T) {
 	_ = test.NewApp()
-	d := newDropdown([]string{"1 page", "2 pages"}, 0, color.Black, true, nil)
+	d := New([]string{"1 page", "2 pages"}, 0, Dark, true, nil)
 	_ = test.NewTempWindow(t, d)
 
 	d.Tapped(&fyne.PointEvent{})
@@ -57,7 +56,7 @@ func TestDropdown_Tapped_OpensPopup(t *testing.T) {
 func TestDropdown_TapRow_SelectsAndFiresOnChangedAndCloses(t *testing.T) {
 	_ = test.NewApp()
 	var got []int
-	d := newDropdown([]string{"1 page", "2 pages"}, 0, color.Black, true, func(i int) { got = append(got, i) })
+	d := New([]string{"1 page", "2 pages"}, 0, Dark, true, func(i int) { got = append(got, i) })
 	_ = test.NewTempWindow(t, d)
 
 	d.Tapped(&fyne.PointEvent{})
@@ -77,7 +76,7 @@ func TestDropdown_TapRow_SelectsAndFiresOnChangedAndCloses(t *testing.T) {
 func TestDropdown_TapRow_SameSelection_DoesNotFireOnChanged(t *testing.T) {
 	_ = test.NewApp()
 	called := false
-	d := newDropdown([]string{"1 page", "2 pages"}, 0, color.Black, true, func(int) { called = true })
+	d := New([]string{"1 page", "2 pages"}, 0, Dark, true, func(int) { called = true })
 	_ = test.NewTempWindow(t, d)
 
 	d.Tapped(&fyne.PointEvent{})
@@ -92,7 +91,7 @@ func TestDropdown_Keyboard_OpenNavigateCommit(t *testing.T) {
 	_ = test.NewApp()
 	var got int
 	called := false
-	d := newDropdown([]string{"1 page", "2 pages"}, 0, color.Black, true, func(i int) { called = true; got = i })
+	d := New([]string{"1 page", "2 pages"}, 0, Dark, true, func(i int) { called = true; got = i })
 	_ = test.NewTempWindow(t, d)
 
 	d.FocusGained()
@@ -124,7 +123,7 @@ func TestDropdown_Keyboard_OpenNavigateCommit(t *testing.T) {
 func TestDropdown_Escape_ClosesWithoutChangingSelected(t *testing.T) {
 	_ = test.NewApp()
 	called := false
-	d := newDropdown([]string{"1 page", "2 pages"}, 0, color.Black, true, func(int) { called = true })
+	d := New([]string{"1 page", "2 pages"}, 0, Dark, true, func(int) { called = true })
 	_ = test.NewTempWindow(t, d)
 
 	d.FocusGained()
@@ -145,7 +144,7 @@ func TestDropdown_Escape_ClosesWithoutChangingSelected(t *testing.T) {
 
 func TestDropdown_FocusLost_ClosesPopupWithoutChangingSelected(t *testing.T) {
 	_ = test.NewApp()
-	d := newDropdown([]string{"1 page", "2 pages"}, 0, color.Black, true, nil)
+	d := New([]string{"1 page", "2 pages"}, 0, Dark, true, nil)
 	_ = test.NewTempWindow(t, d)
 
 	d.Tapped(&fyne.PointEvent{})
@@ -165,7 +164,7 @@ func TestDropdown_FocusLost_ClosesPopupWithoutChangingSelected(t *testing.T) {
 
 func TestDropdown_Hover_ShowsAndHidesBorder(t *testing.T) {
 	_ = test.NewApp()
-	d := newDropdown([]string{"1 page", "2 pages"}, 0, color.Black, true, nil)
+	d := New([]string{"1 page", "2 pages"}, 0, Dark, true, nil)
 
 	d.MouseIn(nil)
 	if d.btnBg.StrokeWidth == 0 {

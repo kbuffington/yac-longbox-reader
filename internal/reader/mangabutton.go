@@ -8,6 +8,8 @@ import (
 	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+
+	"longbox-reader/internal/dropdown"
 )
 
 // mangaButton is topBar's manga-mode toggle: white "漫 Manga" text (漫, from 漫画) styled
@@ -85,7 +87,7 @@ func (r *mangaButtonRenderer) Objects() []fyne.CanvasObject {
 // MinSize matches dropdown's height so the two sit flush in topBar.
 func (r *mangaButtonRenderer) MinSize() fyne.Size {
 	icon := r.b.Theme().Size(theme.SizeNameInlineIcon)
-	return fyne.NewSize(r.textWidth()+dropdownInset*2, icon+dropdownInset)
+	return fyne.NewSize(r.textWidth()+dropdown.Inset*2, icon+dropdown.Inset)
 }
 
 func (r *mangaButtonRenderer) textWidth() float32 {

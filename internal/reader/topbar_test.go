@@ -75,8 +75,7 @@ func TestTopBar_PagesDropdown_InvokesOnPagesChanged(t *testing.T) {
 	tb := newTopBar(PageDisplaySingle, func() {}, func(mode PageDisplayMode) { called = true; got = mode })
 	_ = test.NewTempWindow(t, tb)
 
-	tb.pagesDropdown.Tapped(&fyne.PointEvent{})
-	tb.pagesDropdown.rows[1].Tapped(&fyne.PointEvent{})
+	tb.pagesDropdown.Choose(1)
 
 	if !called || got != PageDisplayTwoPage {
 		t.Errorf("onPagesChanged called = %v with %v, want true with PageDisplayTwoPage", called, got)
@@ -96,8 +95,7 @@ func TestTopBar_PagesDropdown_ThirdOption_SelectsTwoPageCover(t *testing.T) {
 		t.Fatalf("pagesDropdown.Options = %v, want 4 options", tb.pagesDropdown.Options)
 	}
 
-	tb.pagesDropdown.Tapped(&fyne.PointEvent{})
-	tb.pagesDropdown.rows[2].Tapped(&fyne.PointEvent{})
+	tb.pagesDropdown.Choose(2)
 
 	if !called || got != PageDisplayTwoPageCover {
 		t.Errorf("onPagesChanged called = %v with %v, want true with PageDisplayTwoPageCover", called, got)
@@ -110,8 +108,7 @@ func TestTopBar_PagesDropdown_FourthOption_SelectsContinuous(t *testing.T) {
 	tb := newTopBar(PageDisplaySingle, func() {}, func(mode PageDisplayMode) { got = mode })
 	_ = test.NewTempWindow(t, tb)
 
-	tb.pagesDropdown.Tapped(&fyne.PointEvent{})
-	tb.pagesDropdown.rows[3].Tapped(&fyne.PointEvent{})
+	tb.pagesDropdown.Choose(3)
 
 	if got != PageDisplayContinuous {
 		t.Errorf("onPagesChanged got %v, want PageDisplayContinuous", got)

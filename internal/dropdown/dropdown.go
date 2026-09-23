@@ -1,6 +1,9 @@
-package reader
+// Package dropdown is a hand-rolled replacement for widget.Select, shared by
+// the Reader's page-display selector and the Library's filter.
+package dropdown
 
 import (
+	"fmt"
 	"image/color"
 
 	"fyne.io/fyne/v2"
@@ -11,24 +14,31 @@ import (
 	"fyne.io/fyne/v2/widget"
 )
 
-// dropdownInset is the padding between the dropdown button/option-row
+// Inset is the padding between the dropdown button/option-row
 // text and their own edges -- matches the literal 8px inset
 // backButton/settingsButton already use for their icon insets.
-const dropdownInset float32 = 8
+const Inset float32 = 8
 
-// dropdownSelectedFill/dropdownHoverFill are the open list's row
-// highlight fills -- both a literal, low-alpha white, since the list
-// always sits on the literal-black content box built in openPopup
-// (never routed through theme colors). dropdownHoverFill is
-// deliberately stronger than dropdownSelectedFill: when a row is both
-// the persistently selected option and the one currently under the
-// mouse/keyboard highlight (true at open time, since the keyboard
-// highlight starts on the selected option), hover wins rather than the
-// two fills stacking into an ambiguous double-strength look.
-var (
-	dropdownSelectedFill = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x26}
-	dropdownHoverFill    = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x40}
-)
+// Palette is a dropdown's literal colors (never routed through theme
+// colors): FG for text, caret, and borders; BG for the button; PopupBG for
+// the open list. Row highlight fills are FG at low alpha -- hover
+// deliberately stronger than selected, so a row that's both (true at open
+// time, since the keyboard highlight starts on the selected option) shows
+// hover rather than an ambiguous double-strength fill.
+type Palette struct {
+	FG, BG, PopupBG color.Color
+}
+
+// Dark is white on black -- the Reader's top bar.
+var Dark = Palette{FG: color.White, BG: color.Black, PopupBG: color.Black}
+
+func (p Palette) fill(alpha uint8) color.Color {
+	r, g, b, _ := p.FG.RGBA()
+	return color.NRGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8), A: alpha}
+}
+
+func (p Palette) selectedFill() color.Color { return p.fill(0x26) }
+func (p Palette) hoverFill() color.Color    { return p.fill(0x40) }
 
 // dropdown is a hand-rolled replacement for widget.Select -- see
 // docs/superpowers/specs/2026-08-06-reader-dropdown-widget-design.md.
@@ -41,13 +51,13 @@ var (
 // focus, with no fallthrough to the reader's own global shortcuts
 // (arrow-key page turns, F, Escape), so staying focused any longer than
 // that would silently break them.
-type dropdown struct {
+type Dropdown struct {
 	widget.DisableableWidget
 	Options   []string
 	Selected  int
 	OnChanged func(index int)
 
-	bg        color.Color
+	palette   Palette
 	showCaret bool
 	minWidth  float32
 
@@ -64,26 +74,23 @@ type dropdown struct {
 	caretOpenRes   fyne.Resource
 
 	popUp *widget.PopUp
-	rows  []*dropdownRow
+	rows  []*row
 }
 
-// newDropdown builds a dropdown showing options, starting on selected (a
-// 0-based index into options). bg is the button/list's background
-// color; text and the caret are always literal white regardless of bg,
-// which is correct for topBar's black background -- the only caller
-// today. onChanged may be nil.
-func newDropdown(options []string, selected int, bg color.Color, showCaret bool, onChanged func(index int)) *dropdown {
-	d := &dropdown{
+// New builds a dropdown showing options, starting on selected (a
+// 0-based index into options), drawn in palette. onChanged may be nil.
+func New(options []string, selected int, palette Palette, showCaret bool, onChanged func(index int)) *Dropdown {
+	d := &Dropdown{
 		Options:   options,
 		Selected:  selected,
 		OnChanged: onChanged,
-		bg:        bg,
+		palette:   palette,
 		showCaret: showCaret,
-		minWidth:  dropdownWidestOptionWidth(options),
+		minWidth:  widestOptionWidth(options),
 	}
-	d.caretClosedRes, d.caretOpenRes = dropdownCaretIcons()
-	d.btnBg = canvas.NewRectangle(bg)
-	d.label = canvas.NewText(options[selected], color.White)
+	d.caretClosedRes, d.caretOpenRes = caretIcons(palette.FG)
+	d.btnBg = canvas.NewRectangle(palette.BG)
+	d.label = canvas.NewText(options[selected], palette.FG)
 	if showCaret {
 		d.caret = canvas.NewImageFromResource(d.caretClosedRes)
 		d.caret.FillMode = canvas.ImageFillContain
@@ -92,7 +99,7 @@ func newDropdown(options []string, selected int, bg color.Color, showCaret bool,
 	return d
 }
 
-func dropdownWidestOptionWidth(options []string) float32 {
+func widestOptionWidth(options []string) float32 {
 	var maxW float32
 	for _, opt := range options {
 		if w := canvas.NewText(opt, color.White).MinSize().Width; w > maxW {
@@ -102,20 +109,39 @@ func dropdownWidestOptionWidth(options []string) float32 {
 	return maxW
 }
 
-// dropdownCaretIcons recolors Fyne's built-in drop-down/drop-up glyphs
-// into literal white -- not run through Fyne's theme-coloring machinery,
-// same reasoning as backButton's backArrowIcons(). RecolorSVG returns
-// the original (theme-tinted, not literal) content unchanged on error --
-// per its own doc comment -- so there's nothing useful to do with a
-// non-nil error here beyond that already-safe fallback.
-func dropdownCaretIcons() (closed, open fyne.Resource) {
-	closedBytes, _ := canvas.RecolorSVG(theme.MenuDropDownIcon().Content(), color.White)
-	openBytes, _ := canvas.RecolorSVG(theme.MenuDropUpIcon().Content(), color.White)
-	return fyne.NewStaticResource("dropdownCaretClosedWhite", closedBytes),
-		fyne.NewStaticResource("dropdownCaretOpenWhite", openBytes)
+// caretIcons recolors Fyne's built-in drop-down/drop-up glyphs into
+// literal fg -- not run through Fyne's theme-coloring machinery, same
+// reasoning as the Reader backButton's backArrowIcons(). The color is part
+// of each resource name, since Fyne caches SVG rasters by name.
+// RecolorSVG returns the original content unchanged on error -- per its
+// own doc comment -- an already-safe fallback.
+func caretIcons(fg color.Color) (closed, open fyne.Resource) {
+	r, g, b, a := fg.RGBA()
+	suffix := fmt.Sprintf("%04x%04x%04x%04x", r, g, b, a)
+	closedBytes, _ := canvas.RecolorSVG(theme.MenuDropDownIcon().Content(), fg)
+	openBytes, _ := canvas.RecolorSVG(theme.MenuDropUpIcon().Content(), fg)
+	return fyne.NewStaticResource("dropdownCaretClosed"+suffix, closedBytes),
+		fyne.NewStaticResource("dropdownCaretOpen"+suffix, openBytes)
 }
 
-func (d *dropdown) Tapped(_ *fyne.PointEvent) {
+// SetPalette recolors the dropdown, e.g. for a light/dark background
+// switch. Applies to the button immediately and to the list the next time
+// it opens.
+func (d *Dropdown) SetPalette(p Palette) {
+	d.palette = p
+	d.caretClosedRes, d.caretOpenRes = caretIcons(p.FG)
+	d.label.Color = p.FG
+	d.Refresh()
+}
+
+// Choose selects option index exactly as if the user had picked it from
+// the open list (fires OnChanged if it changed) -- for callers' tests,
+// which can't reach the list's rows from another package.
+func (d *Dropdown) Choose(index int) {
+	d.commit(index)
+}
+
+func (d *Dropdown) Tapped(_ *fyne.PointEvent) {
 	if d.Disabled() {
 		return
 	}
@@ -127,19 +153,19 @@ func (d *dropdown) Tapped(_ *fyne.PointEvent) {
 	d.openPopup()
 }
 
-func (d *dropdown) MouseIn(_ *desktop.MouseEvent) {
+func (d *Dropdown) MouseIn(_ *desktop.MouseEvent) {
 	d.hovered = true
 	d.Refresh()
 }
 
-func (d *dropdown) MouseMoved(_ *desktop.MouseEvent) {}
+func (d *Dropdown) MouseMoved(_ *desktop.MouseEvent) {}
 
-func (d *dropdown) MouseOut() {
+func (d *Dropdown) MouseOut() {
 	d.hovered = false
 	d.Refresh()
 }
 
-func (d *dropdown) FocusGained() {
+func (d *Dropdown) FocusGained() {
 	if d.Disabled() {
 		return
 	}
@@ -157,7 +183,7 @@ func (d *dropdown) FocusGained() {
 // focus for us by the time FocusLost runs, from whatever triggered it
 // (an outside tap, clicking the page area, Tab to another widget) --
 // there's nothing left for this method to unfocus.
-func (d *dropdown) FocusLost() {
+func (d *Dropdown) FocusLost() {
 	d.focused = false
 	if d.open {
 		d.hidePopup()
@@ -165,9 +191,9 @@ func (d *dropdown) FocusLost() {
 	d.Refresh()
 }
 
-func (d *dropdown) TypedRune(_ rune) {}
+func (d *Dropdown) TypedRune(_ rune) {}
 
-func (d *dropdown) TypedKey(e *fyne.KeyEvent) {
+func (d *Dropdown) TypedKey(e *fyne.KeyEvent) {
 	if d.Disabled() {
 		return
 	}
@@ -193,10 +219,10 @@ func (d *dropdown) TypedKey(e *fyne.KeyEvent) {
 
 // openPopup requests keyboard focus (Fyne widgets must do this
 // themselves on tap/open -- confirmed by reading widget.Select.Tapped,
-// which calls the same Canvas.Focus), builds one dropdownRow per option,
+// which calls the same Canvas.Focus), builds one row per option,
 // and shows them in a black/white-bordered box directly below the
 // button.
-func (d *dropdown) openPopup() {
+func (d *Dropdown) openPopup() {
 	c := fyne.CurrentApp().Driver().CanvasForObject(d)
 	if c == nil {
 		return
@@ -204,17 +230,17 @@ func (d *dropdown) openPopup() {
 	c.Focus(d)
 
 	d.highlighted = d.Selected
-	d.rows = make([]*dropdownRow, len(d.Options))
+	d.rows = make([]*row, len(d.Options))
 	rowObjs := make([]fyne.CanvasObject, len(d.Options))
 	for i, opt := range d.Options {
-		row := newDropdownRow(opt, i, i == d.Selected, d.commit)
+		row := newRow(opt, i, i == d.Selected, d.palette, d.commit)
 		row.SetKeyHighlighted(i == d.highlighted)
 		d.rows[i] = row
 		rowObjs[i] = row
 	}
 
-	border := canvas.NewRectangle(color.Black)
-	border.StrokeColor = color.White
+	border := canvas.NewRectangle(d.palette.PopupBG)
+	border.StrokeColor = d.palette.FG
 	border.StrokeWidth = 1
 	content := container.NewStack(border, container.NewVBox(rowObjs...))
 
@@ -225,7 +251,7 @@ func (d *dropdown) openPopup() {
 	d.Refresh()
 }
 
-func (d *dropdown) setHighlighted(i int) {
+func (d *Dropdown) setHighlighted(i int) {
 	if i < 0 {
 		i = 0
 	} else if i >= len(d.Options) {
@@ -245,11 +271,11 @@ func (d *dropdown) setHighlighted(i int) {
 
 // commit applies index as the new Selected -- firing OnChanged only if
 // it actually changed -- and closes the popup. Used by both a
-// dropdownRow's own Tapped (mouse) and TypedKey's Enter/Space-while-open
+// row's own Tapped (mouse) and TypedKey's Enter/Space-while-open
 // (keyboard); safe to call even if FocusLost's cleanup already hid the
 // popup first -- hidePopup/closeAndUnfocus are idempotent, so both paths
 // converge on the same end state regardless of which ran first.
-func (d *dropdown) commit(index int) {
+func (d *Dropdown) commit(index int) {
 	changed := index != d.Selected
 	d.Selected = index
 	d.closeAndUnfocus()
@@ -263,7 +289,7 @@ func (d *dropdown) commit(index int) {
 // close path this widget itself initiates (re-tapping the button while
 // open, Escape, a row's Tapped via commit) goes through this. Never call
 // from FocusLost -- see FocusLost's own doc comment.
-func (d *dropdown) closeAndUnfocus() {
+func (d *Dropdown) closeAndUnfocus() {
 	d.hidePopup()
 	if c := fyne.CurrentApp().Driver().CanvasForObject(d); c != nil {
 		c.Unfocus()
@@ -273,7 +299,7 @@ func (d *dropdown) closeAndUnfocus() {
 // hidePopup is the passive half of closing: hides the popup and resets
 // open/rows state without touching canvas focus at all. The only piece
 // FocusLost is allowed to call.
-func (d *dropdown) hidePopup() {
+func (d *Dropdown) hidePopup() {
 	if d.popUp != nil {
 		d.popUp.Hide()
 		d.popUp = nil
@@ -282,17 +308,17 @@ func (d *dropdown) hidePopup() {
 	d.open = false
 }
 
-func (d *dropdown) CreateRenderer() fyne.WidgetRenderer {
-	r := &dropdownRenderer{d: d}
+func (d *Dropdown) CreateRenderer() fyne.WidgetRenderer {
+	r := &renderer{d: d}
 	r.Refresh()
 	return r
 }
 
-type dropdownRenderer struct {
-	d *dropdown
+type renderer struct {
+	d *Dropdown
 }
 
-func (r *dropdownRenderer) Objects() []fyne.CanvasObject {
+func (r *renderer) Objects() []fyne.CanvasObject {
 	objs := []fyne.CanvasObject{r.d.btnBg, r.d.label}
 	if r.d.showCaret {
 		objs = append(objs, r.d.caret)
@@ -300,49 +326,49 @@ func (r *dropdownRenderer) Objects() []fyne.CanvasObject {
 	return objs
 }
 
-func (r *dropdownRenderer) MinSize() fyne.Size {
+func (r *renderer) MinSize() fyne.Size {
 	th := r.d.Theme()
 	icon := th.Size(theme.SizeNameInlineIcon)
-	width := r.d.minWidth + dropdownInset*2
+	width := r.d.minWidth + Inset*2
 	if r.d.showCaret {
-		width += icon + dropdownInset
+		width += icon + Inset
 	}
-	return fyne.NewSize(width, icon+dropdownInset)
+	return fyne.NewSize(width, icon+Inset)
 }
 
-func (r *dropdownRenderer) Layout(size fyne.Size) {
+func (r *renderer) Layout(size fyne.Size) {
 	th := r.d.Theme()
 	icon := th.Size(theme.SizeNameInlineIcon)
 
 	r.d.btnBg.Resize(size)
 	r.d.btnBg.Move(fyne.NewPos(0, 0))
 
-	labelWidth := size.Width - dropdownInset*2
+	labelWidth := size.Width - Inset*2
 	if r.d.showCaret {
-		labelWidth -= icon + dropdownInset
+		labelWidth -= icon + Inset
 	}
 	labelHeight := r.d.label.MinSize().Height
-	r.d.label.Move(fyne.NewPos(dropdownInset, (size.Height-labelHeight)/2))
+	r.d.label.Move(fyne.NewPos(Inset, (size.Height-labelHeight)/2))
 	r.d.label.Resize(fyne.NewSize(labelWidth, labelHeight))
 
 	if r.d.showCaret {
 		r.d.caret.Resize(fyne.NewSquareSize(icon))
-		r.d.caret.Move(fyne.NewPos(size.Width-dropdownInset-icon, (size.Height-icon)/2))
+		r.d.caret.Move(fyne.NewPos(size.Width-Inset-icon, (size.Height-icon)/2))
 	}
 }
 
-func (r *dropdownRenderer) Refresh() {
+func (r *renderer) Refresh() {
 	d := r.d
 	d.label.Text = d.Options[d.Selected]
 
 	if d.hovered || d.open {
-		d.btnBg.StrokeColor = color.White
+		d.btnBg.StrokeColor = d.palette.FG
 		d.btnBg.StrokeWidth = 1
 	} else {
 		d.btnBg.StrokeColor = color.Transparent
 		d.btnBg.StrokeWidth = 0
 	}
-	d.btnBg.FillColor = d.bg
+	d.btnBg.FillColor = d.palette.BG
 	d.btnBg.Refresh()
 	d.label.Refresh()
 
@@ -359,12 +385,12 @@ func (r *dropdownRenderer) Refresh() {
 	canvas.Refresh(d)
 }
 
-func (r *dropdownRenderer) Destroy() {}
+func (r *renderer) Destroy() {}
 
-// dropdownRow is one option in dropdown's open list -- its own small
+// row is one option in dropdown's open list -- its own small
 // hand-rolled widget so it gets independent Tapped/hover handling
 // without pulling in Fyne's themed widget.Button/widget.List.
-type dropdownRow struct {
+type row struct {
 	widget.BaseWidget
 	text           string
 	index          int
@@ -372,38 +398,40 @@ type dropdownRow struct {
 	mouseHovered   bool
 	keyHighlighted bool
 	onTapped       func(index int)
+	palette        Palette
 
 	bg    *canvas.Rectangle
 	label *canvas.Text
 }
 
-func newDropdownRow(text string, index int, selected bool, onTapped func(index int)) *dropdownRow {
-	r := &dropdownRow{
+func newRow(text string, index int, selected bool, palette Palette, onTapped func(index int)) *row {
+	r := &row{
 		text:     text,
 		index:    index,
 		selected: selected,
 		onTapped: onTapped,
+		palette:  palette,
 		bg:       canvas.NewRectangle(color.Transparent),
-		label:    canvas.NewText(text, color.White),
+		label:    canvas.NewText(text, palette.FG),
 	}
 	r.ExtendBaseWidget(r)
 	return r
 }
 
-func (r *dropdownRow) Tapped(_ *fyne.PointEvent) {
+func (r *row) Tapped(_ *fyne.PointEvent) {
 	if r.onTapped != nil {
 		r.onTapped(r.index)
 	}
 }
 
-func (r *dropdownRow) MouseIn(_ *desktop.MouseEvent) {
+func (r *row) MouseIn(_ *desktop.MouseEvent) {
 	r.mouseHovered = true
 	r.Refresh()
 }
 
-func (r *dropdownRow) MouseMoved(_ *desktop.MouseEvent) {}
+func (r *row) MouseMoved(_ *desktop.MouseEvent) {}
 
-func (r *dropdownRow) MouseOut() {
+func (r *row) MouseOut() {
 	r.mouseHovered = false
 	r.Refresh()
 }
@@ -412,7 +440,7 @@ func (r *dropdownRow) MouseOut() {
 // navigation currently points at this row -- independent of
 // mouseHovered, so moving the mouse off a row the keyboard has
 // highlighted doesn't clear the keyboard's own highlight.
-func (r *dropdownRow) SetKeyHighlighted(h bool) {
+func (r *row) SetKeyHighlighted(h bool) {
 	if h == r.keyHighlighted {
 		return
 	}
@@ -420,40 +448,40 @@ func (r *dropdownRow) SetKeyHighlighted(h bool) {
 	r.Refresh()
 }
 
-func (r *dropdownRow) CreateRenderer() fyne.WidgetRenderer {
-	rr := &dropdownRowRenderer{row: r}
+func (r *row) CreateRenderer() fyne.WidgetRenderer {
+	rr := &rowRenderer{row: r}
 	rr.Refresh()
 	return rr
 }
 
-type dropdownRowRenderer struct {
-	row *dropdownRow
+type rowRenderer struct {
+	row *row
 }
 
-func (rr *dropdownRowRenderer) Objects() []fyne.CanvasObject {
+func (rr *rowRenderer) Objects() []fyne.CanvasObject {
 	return []fyne.CanvasObject{rr.row.bg, rr.row.label}
 }
 
-func (rr *dropdownRowRenderer) MinSize() fyne.Size {
+func (rr *rowRenderer) MinSize() fyne.Size {
 	lbl := rr.row.label.MinSize()
-	return fyne.NewSize(lbl.Width+dropdownInset*2, lbl.Height+dropdownInset)
+	return fyne.NewSize(lbl.Width+Inset*2, lbl.Height+Inset)
 }
 
-func (rr *dropdownRowRenderer) Layout(size fyne.Size) {
+func (rr *rowRenderer) Layout(size fyne.Size) {
 	rr.row.bg.Resize(size)
 	rr.row.bg.Move(fyne.NewPos(0, 0))
 	lblHeight := rr.row.label.MinSize().Height
-	rr.row.label.Move(fyne.NewPos(dropdownInset, (size.Height-lblHeight)/2))
-	rr.row.label.Resize(fyne.NewSize(size.Width-dropdownInset*2, lblHeight))
+	rr.row.label.Move(fyne.NewPos(Inset, (size.Height-lblHeight)/2))
+	rr.row.label.Resize(fyne.NewSize(size.Width-Inset*2, lblHeight))
 }
 
-func (rr *dropdownRowRenderer) Refresh() {
+func (rr *rowRenderer) Refresh() {
 	row := rr.row
 	switch {
 	case row.mouseHovered || row.keyHighlighted:
-		row.bg.FillColor = dropdownHoverFill
+		row.bg.FillColor = row.palette.hoverFill()
 	case row.selected:
-		row.bg.FillColor = dropdownSelectedFill
+		row.bg.FillColor = row.palette.selectedFill()
 	default:
 		row.bg.FillColor = color.Transparent
 	}
@@ -463,4 +491,4 @@ func (rr *dropdownRowRenderer) Refresh() {
 	canvas.Refresh(row)
 }
 
-func (rr *dropdownRowRenderer) Destroy() {}
+func (rr *rowRenderer) Destroy() {}
