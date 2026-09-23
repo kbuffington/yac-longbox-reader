@@ -37,6 +37,6 @@ Do not ever reference todo item numbers in the code. These are ephemeral and sub
 - [x] Sometimes CBZs will incorrectly have .cbr extensions. We should not fail to open these just because the extension is wrong. Auto detect and open correctly.
 - [x] In manga mode, the next/previous arrows outside the reading progress bar are incorrectly reversed. Those should never change based on manga mode.
 - [x] Comics with "Infinity Comic" in the title should default to continuous scroll. Because this is not being explicitly set by the user it should not persist for other comics.
-- [ ] Manga Mode button should be to the right of reading order and to the left of the settings button
+- [x] Manga Mode button should be to the right of reading order and to the left of the settings button
 - [ ] Add a filter dropdown to the library view. It should have the following options "Everything", "Unread", "Read", "Currently Reading", "Recently Added", "Recently Read". Selecting one of those options should hide everything else that does not fit that filter. Just like the page display order in the reader, the selected value should be visible in the dropdown (so "Unread" would show if that was selected). "Everything" should be the default.
 - The filter dropdown should jave a Filter or Funnel icon visible on the top line to explain what "Everything", etc. is referring to.

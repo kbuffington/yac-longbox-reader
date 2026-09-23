@@ -120,3 +120,17 @@ func TestTopBar_PagesDropdown_FourthOption_SelectsContinuous(t *testing.T) {
 		t.Errorf("Options[3] = %q, want %q", tb.pagesDropdown.Options[3], "Continuous scrolling")
 	}
 }
+
+func TestTopBar_RightControls_DropdownThenMangaThenSettings(t *testing.T) {
+	_ = test.NewApp()
+	tb := newTopBar(PageDisplaySingle, func() {}, func(PageDisplayMode) {})
+	w := test.NewTempWindow(t, tb)
+	w.Resize(fyne.NewSize(800, 60))
+
+	drop := tb.pagesDropdown.Position().X
+	manga := tb.mangaBtn.Position().X
+	settings := tb.settingsBtn.Position().X
+	if !(drop < manga && manga < settings) {
+		t.Errorf("x positions dropdown=%v manga=%v settings=%v, want increasing", drop, manga, settings)
+	}
+}
