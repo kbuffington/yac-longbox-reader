@@ -69,6 +69,11 @@ type Dropdown struct {
 	btnBg *canvas.Rectangle
 	label *canvas.Text
 	caret *canvas.Image
+	// leadIcon is the optional icon before the label on the button (never
+	// on the list rows) -- see SetLeadingIcon. leadSrc is its untinted
+	// source, recolored with the palette.
+	leadIcon *canvas.Image
+	leadSrc  fyne.Resource
 
 	caretClosedRes fyne.Resource
 	caretOpenRes   fyne.Resource
@@ -91,6 +96,9 @@ func New(options []string, selected int, palette Palette, showCaret bool, onChan
 	d.caretClosedRes, d.caretOpenRes = caretIcons(palette.FG)
 	d.btnBg = canvas.NewRectangle(palette.BG)
 	d.label = canvas.NewText(options[selected], palette.FG)
+	d.leadIcon = canvas.NewImageFromResource(nil)
+	d.leadIcon.FillMode = canvas.ImageFillContain
+	d.leadIcon.Hide()
 	if showCaret {
 		d.caret = canvas.NewImageFromResource(d.caretClosedRes)
 		d.caret.FillMode = canvas.ImageFillContain
@@ -116,12 +124,23 @@ func widestOptionWidth(options []string) float32 {
 // RecolorSVG returns the original content unchanged on error -- per its
 // own doc comment -- an already-safe fallback.
 func caretIcons(fg color.Color) (closed, open fyne.Resource) {
+	return tint(theme.MenuDropDownIcon(), "dropdownCaretClosed", fg), tint(theme.MenuDropUpIcon(), "dropdownCaretOpen", fg)
+}
+
+func tint(src fyne.Resource, name string, fg color.Color) fyne.Resource {
 	r, g, b, a := fg.RGBA()
-	suffix := fmt.Sprintf("%04x%04x%04x%04x", r, g, b, a)
-	closedBytes, _ := canvas.RecolorSVG(theme.MenuDropDownIcon().Content(), fg)
-	openBytes, _ := canvas.RecolorSVG(theme.MenuDropUpIcon().Content(), fg)
-	return fyne.NewStaticResource("dropdownCaretClosed"+suffix, closedBytes),
-		fyne.NewStaticResource("dropdownCaretOpen"+suffix, openBytes)
+	recolored, _ := canvas.RecolorSVG(src.Content(), fg)
+	return fyne.NewStaticResource(fmt.Sprintf("%s%04x%04x%04x%04x", name, r, g, b, a), recolored)
+}
+
+// SetLeadingIcon shows svg (tinted with the palette's FG) before the
+// selected label on the button -- labeling what the dropdown chooses. The
+// open list's rows don't show it.
+func (d *Dropdown) SetLeadingIcon(svg fyne.Resource) {
+	d.leadSrc = svg
+	d.leadIcon.Resource = tint(svg, "dropdownLead"+svg.Name(), d.palette.FG)
+	d.leadIcon.Show()
+	d.Refresh()
 }
 
 // SetPalette recolors the dropdown, e.g. for a light/dark background
@@ -131,6 +150,10 @@ func (d *Dropdown) SetPalette(p Palette) {
 	d.palette = p
 	d.caretClosedRes, d.caretOpenRes = caretIcons(p.FG)
 	d.label.Color = p.FG
+	if d.leadSrc != nil {
+		d.leadIcon.Resource = tint(d.leadSrc, "dropdownLead"+d.leadSrc.Name(), p.FG)
+		d.leadIcon.Refresh()
+	}
 	d.Refresh()
 }
 
@@ -319,7 +342,7 @@ type renderer struct {
 }
 
 func (r *renderer) Objects() []fyne.CanvasObject {
-	objs := []fyne.CanvasObject{r.d.btnBg, r.d.label}
+	objs := []fyne.CanvasObject{r.d.btnBg, r.d.leadIcon, r.d.label}
 	if r.d.showCaret {
 		objs = append(objs, r.d.caret)
 	}
@@ -329,11 +352,19 @@ func (r *renderer) Objects() []fyne.CanvasObject {
 func (r *renderer) MinSize() fyne.Size {
 	th := r.d.Theme()
 	icon := th.Size(theme.SizeNameInlineIcon)
-	width := r.d.minWidth + Inset*2
+	width := r.d.minWidth + Inset*2 + r.leadWidth(icon)
 	if r.d.showCaret {
 		width += icon + Inset
 	}
 	return fyne.NewSize(width, icon+Inset)
+}
+
+// leadWidth is the space the leading icon takes before the label, if set.
+func (r *renderer) leadWidth(icon float32) float32 {
+	if r.d.leadSrc == nil {
+		return 0
+	}
+	return icon + Inset
 }
 
 func (r *renderer) Layout(size fyne.Size) {
@@ -343,12 +374,18 @@ func (r *renderer) Layout(size fyne.Size) {
 	r.d.btnBg.Resize(size)
 	r.d.btnBg.Move(fyne.NewPos(0, 0))
 
-	labelWidth := size.Width - Inset*2
+	lead := r.leadWidth(icon)
+	if lead > 0 {
+		r.d.leadIcon.Resize(fyne.NewSquareSize(icon))
+		r.d.leadIcon.Move(fyne.NewPos(Inset, (size.Height-icon)/2))
+	}
+
+	labelWidth := size.Width - Inset*2 - lead
 	if r.d.showCaret {
 		labelWidth -= icon + Inset
 	}
 	labelHeight := r.d.label.MinSize().Height
-	r.d.label.Move(fyne.NewPos(Inset, (size.Height-labelHeight)/2))
+	r.d.label.Move(fyne.NewPos(Inset+lead, (size.Height-labelHeight)/2))
 	r.d.label.Resize(fyne.NewSize(labelWidth, labelHeight))
 
 	if r.d.showCaret {

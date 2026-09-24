@@ -4,7 +4,9 @@ import (
 	"testing"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/theme"
 )
 
 func TestNewDropdown_InitialState(t *testing.T) {
@@ -174,5 +176,29 @@ func TestDropdown_Hover_ShowsAndHidesBorder(t *testing.T) {
 	d.MouseOut()
 	if d.btnBg.StrokeWidth != 0 {
 		t.Errorf("btnBg.StrokeWidth = %v after MouseOut, want 0", d.btnBg.StrokeWidth)
+	}
+}
+
+func TestDropdown_LeadingIcon_OnButtonOnly(t *testing.T) {
+	_ = test.NewApp()
+	d := New([]string{"1 page", "2 pages"}, 0, Dark, true, nil)
+	_ = test.NewTempWindow(t, d)
+	before := d.MinSize().Width
+
+	d.SetLeadingIcon(theme.SearchIcon())
+
+	if !d.leadIcon.Visible() || d.MinSize().Width <= before {
+		t.Errorf("leading icon visible=%v width %v -> %v, want visible and wider", d.leadIcon.Visible(), before, d.MinSize().Width)
+	}
+	if d.label.Position().X <= d.leadIcon.Position().X {
+		t.Errorf("label x %v not after icon x %v", d.label.Position().X, d.leadIcon.Position().X)
+	}
+	d.Tapped(&fyne.PointEvent{})
+	for _, r := range d.rows {
+		for _, o := range r.CreateRenderer().Objects() {
+			if _, isImage := o.(*canvas.Image); isImage {
+				t.Fatal("list row contains an image, want text only")
+			}
+		}
 	}
 }

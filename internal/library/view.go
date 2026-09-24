@@ -709,10 +709,10 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 		v.filter = libraryFilter(i)
 		v.refreshGrid()
 	})
-	filterIcon := widget.NewIcon(theme.NewThemedResource(filterIconResource))
+	v.filterDropdown.SetLeadingIcon(filterIconResource)
 	v.settingsBtn = newLibrarySettingsButton(v.blackBackground, opts.OnSettings)
 	v.bookmarkBtn = newBookmarkButton(v.blackBackground, v.toggleBookmark)
-	toolbar := container.NewHBox(filterIcon, v.filterDropdown, unreadCheck, layout.NewSpacer(), v.bookmarkBtn, v.settingsBtn)
+	toolbar := container.NewHBox(v.filterDropdown, unreadCheck, layout.NewSpacer(), v.bookmarkBtn, v.settingsBtn)
 
 	v.storageBtn = newLibraryStorageButton(v.blackBackground, v.openLibrarySwitcher)
 	v.breadcrumbRow = container.NewHBox()

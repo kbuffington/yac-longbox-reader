@@ -4,10 +4,14 @@
 # since this is a native desktop app with no browser-based inspection
 # available.
 #
-# Usage: .\screenshot.ps1 [-Path <output.png>]
+# Usage: .\screenshot.ps1 [-Path <output.png>] [-ProcessId <pid>]
+#
+# -ProcessId picks one instance when several are running (default: the
+# first found).
 
 param(
-    [string]$Path = "screenshot.png"
+    [string]$Path = "screenshot.png",
+    [int]$ProcessId = 0
 )
 
 Add-Type -AssemblyName System.Windows.Forms
@@ -25,7 +29,11 @@ public class Win32Screenshot {
 }
 "@
 
-$proc = Get-Process -Name "longbox-reader" -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($ProcessId) {
+    $proc = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+} else {
+    $proc = Get-Process -Name "longbox-reader" -ErrorAction SilentlyContinue | Select-Object -First 1
+}
 if (-not $proc -or $proc.MainWindowHandle -eq [IntPtr]::Zero) {
     Write-Host "longbox-reader window not found -- capturing full screen instead" -ForegroundColor Yellow
     $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
