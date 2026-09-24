@@ -707,9 +707,10 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	})
 	v.filterDropdown = dropdown.New(filterOptions, int(filterEverything), v.filterPalette(), true, func(i int) {
 		v.filter = libraryFilter(i)
+		v.filterDropdown.SetLeadingIcon(filterIcon(v.filter))
 		v.refreshGrid()
 	})
-	v.filterDropdown.SetLeadingIcon(filterIconResource)
+	v.filterDropdown.SetLeadingIcon(filterIcon(v.filter))
 	v.settingsBtn = newLibrarySettingsButton(v.blackBackground, opts.OnSettings)
 	v.bookmarkBtn = newBookmarkButton(v.blackBackground, v.toggleBookmark)
 	toolbar := container.NewHBox(v.filterDropdown, unreadCheck, layout.NewSpacer(), v.bookmarkBtn, v.settingsBtn)

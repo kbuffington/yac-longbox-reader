@@ -4695,3 +4695,18 @@ func TestView_FilterPalette_DarkPopupIsDark(t *testing.T) {
 		t.Errorf("dark palette = %+v, want dark popup with light text", p)
 	}
 }
+
+func TestView_FilterIcon_OutlineOnlyForEverything(t *testing.T) {
+	v := newFilterTestView(t)
+	if v.filterDropdown.LeadingIcon() != filterIconOutline {
+		t.Error("initial icon is not the outline")
+	}
+	v.filterDropdown.Choose(int(filterUnread))
+	if v.filterDropdown.LeadingIcon() != filterIconFilled {
+		t.Error("Unread icon is not the filled funnel")
+	}
+	v.filterDropdown.Choose(int(filterEverything))
+	if v.filterDropdown.LeadingIcon() != filterIconOutline {
+		t.Error("back to Everything, icon is not the outline")
+	}
+}

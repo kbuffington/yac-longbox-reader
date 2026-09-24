@@ -133,6 +133,10 @@ func tint(src fyne.Resource, name string, fg color.Color) fyne.Resource {
 	return fyne.NewStaticResource(fmt.Sprintf("%s%04x%04x%04x%04x", name, r, g, b, a), recolored)
 }
 
+// LeadingIcon returns the untinted resource last passed to
+// SetLeadingIcon, or nil.
+func (d *Dropdown) LeadingIcon() fyne.Resource { return d.leadSrc }
+
 // SetLeadingIcon shows svg (tinted with the palette's FG) before the
 // selected label on the button -- labeling what the dropdown chooses. The
 // open list's rows don't show it.
@@ -140,6 +144,7 @@ func (d *Dropdown) SetLeadingIcon(svg fyne.Resource) {
 	d.leadSrc = svg
 	d.leadIcon.Resource = tint(svg, "dropdownLead"+svg.Name(), d.palette.FG)
 	d.leadIcon.Show()
+	d.leadIcon.Refresh() // reloads the image; the widget Refresh alone doesn't
 	d.Refresh()
 }
 
