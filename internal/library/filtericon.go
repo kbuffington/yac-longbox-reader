@@ -13,10 +13,12 @@ var (
 	filterIconFilled  = fyne.NewStaticResource("libraryFilterFunnel.svg", []byte(`<svg xmlns="http://www.w3.org/2000/svg" fill="#000000" class="bi bi-funnel-fill" viewBox="0 0 16 16" height="16" width="16"><path d="M1.5 1.5A0.5 0.5 0 0 1 2 1h12a0.5 0.5 0 0 1 0.5 0.5v2a0.5 0.5 0 0 1 -0.128 0.334L10 8.692V13.5a0.5 0.5 0 0 1 -0.342 0.474l-3 1A0.5 0.5 0 0 1 6 14.5V8.692L1.628 3.834A0.5 0.5 0 0 1 1.5 3.5z"></path></svg>`))
 )
 
-// filterIcon is the dropdown's leading icon for f.
-func filterIcon(f libraryFilter) fyne.Resource {
-	if f == filterEverything {
-		return filterIconOutline
+// filterIcons are the dropdown's per-option icons, in filterOptions order.
+func filterIcons() []fyne.Resource {
+	icons := make([]fyne.Resource, len(filterOptions))
+	for i := range icons {
+		icons[i] = filterIconFilled
 	}
-	return filterIconFilled
+	icons[filterEverything] = filterIconOutline
+	return icons
 }

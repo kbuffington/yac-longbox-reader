@@ -131,3 +131,18 @@ func TestTopBar_RightControls_DropdownThenMangaThenSettings(t *testing.T) {
 		t.Errorf("x positions dropdown=%v manga=%v settings=%v, want increasing", drop, manga, settings)
 	}
 }
+
+func TestTopBar_PagesDropdown_IconPerMode(t *testing.T) {
+	_ = test.NewApp()
+	if len(pageDisplayIcons) != len(dropdownPagesPerScreenOptions) {
+		t.Fatalf("%d icons for %d options", len(pageDisplayIcons), len(dropdownPagesPerScreenOptions))
+	}
+	tb := newTopBar(PageDisplayContinuous, func() {}, func(PageDisplayMode) {})
+	if tb.pagesDropdown.LeadingIcon() != pageDisplayIcons[PageDisplayContinuous] {
+		t.Error("continuous mode doesn't show the continuous icon")
+	}
+	tb.pagesDropdown.Choose(int(PageDisplayTwoPage))
+	if tb.pagesDropdown.LeadingIcon() != pageDisplayIcons[PageDisplayTwoPage] {
+		t.Error("after choosing two-page, icon isn't the two-page icon")
+	}
+}

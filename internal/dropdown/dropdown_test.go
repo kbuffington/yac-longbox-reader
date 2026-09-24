@@ -179,19 +179,26 @@ func TestDropdown_Hover_ShowsAndHidesBorder(t *testing.T) {
 	}
 }
 
-func TestDropdown_LeadingIcon_OnButtonOnly(t *testing.T) {
+func TestDropdown_OptionIcons_OnButtonOnly(t *testing.T) {
 	_ = test.NewApp()
 	d := New([]string{"1 page", "2 pages"}, 0, Dark, true, nil)
 	_ = test.NewTempWindow(t, d)
 	before := d.MinSize().Width
 
-	d.SetLeadingIcon(theme.SearchIcon())
+	d.SetOptionIcons([]fyne.Resource{theme.SearchIcon(), theme.HomeIcon()})
 
 	if !d.leadIcon.Visible() || d.MinSize().Width <= before {
-		t.Errorf("leading icon visible=%v width %v -> %v, want visible and wider", d.leadIcon.Visible(), before, d.MinSize().Width)
+		t.Errorf("icon visible=%v width %v -> %v, want visible and wider", d.leadIcon.Visible(), before, d.MinSize().Width)
 	}
 	if d.label.Position().X <= d.leadIcon.Position().X {
 		t.Errorf("label x %v not after icon x %v", d.label.Position().X, d.leadIcon.Position().X)
+	}
+	if d.LeadingIcon() != theme.SearchIcon() {
+		t.Error("LeadingIcon isn't option 0's icon")
+	}
+	d.Choose(1)
+	if d.LeadingIcon() != theme.HomeIcon() || d.leadIcon.Resource != d.tinted[1] {
+		t.Error("after Choose(1), shown icon isn't option 1's")
 	}
 	d.Tapped(&fyne.PointEvent{})
 	for _, r := range d.rows {
@@ -200,5 +207,27 @@ func TestDropdown_LeadingIcon_OnButtonOnly(t *testing.T) {
 				t.Fatal("list row contains an image, want text only")
 			}
 		}
+	}
+}
+
+// Icons keep their own aspect at full height, and the button reserves the
+// widest, so switching options doesn't resize it.
+func TestDropdown_OptionIcons_WidthStable(t *testing.T) {
+	_ = test.NewApp()
+	narrow := fyne.NewStaticResource("n.svg", []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 16"><path d="M0 0h8v16H0z"/></svg>`))
+	wide := fyne.NewStaticResource("w.svg", []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 16"><path d="M0 0h32v16H0z"/></svg>`))
+	d := New([]string{"a", "b"}, 0, Dark, false, nil)
+	w := test.NewTempWindow(t, d)
+	d.SetOptionIcons([]fyne.Resource{narrow, wide})
+	w.Resize(d.MinSize().AddWidthHeight(40, 20))
+	width0, icon0 := d.MinSize().Width, d.leadIcon.Size()
+
+	d.Choose(1)
+	if d.MinSize().Width != width0 {
+		t.Errorf("MinSize width changed %v -> %v", width0, d.MinSize().Width)
+	}
+	icon1 := d.leadIcon.Size()
+	if icon0.Height != icon1.Height || icon1.Width != 4*icon0.Width {
+		t.Errorf("icon sizes %v then %v, want equal heights and 4x width", icon0, icon1)
 	}
 }

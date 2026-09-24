@@ -80,6 +80,7 @@ func newTopBar(mode PageDisplayMode, onSettings func(), onPagesChanged func(mode
 	t.pagesDropdown = dropdown.New(dropdownPagesPerScreenOptions, int(mode), dropdown.Dark, true, func(i int) {
 		onPagesChanged(PageDisplayMode(i))
 	})
+	t.pagesDropdown.SetOptionIcons(pageDisplayIcons)
 	t.settingsBtn = newSettingsButton(onSettings)
 
 	t.mangaBtn = newMangaButton(false, nil) // View wires onTapped/active (see newView)

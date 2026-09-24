@@ -3,8 +3,11 @@
 package dropdown
 
 import (
+	"bytes"
+	"encoding/xml"
 	"fmt"
 	"image/color"
+	"strings"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -69,11 +72,14 @@ type Dropdown struct {
 	btnBg *canvas.Rectangle
 	label *canvas.Text
 	caret *canvas.Image
-	// leadIcon is the optional icon before the label on the button (never
-	// on the list rows) -- see SetLeadingIcon. leadSrc is its untinted
-	// source, recolored with the palette.
+	// leadIcon shows the selected option's icon before the label on the
+	// button (never on the list rows) -- see SetOptionIcons. icons are the
+	// untinted sources, tinted their palette-colored versions, aspects
+	// their viewBox width/height.
 	leadIcon *canvas.Image
-	leadSrc  fyne.Resource
+	icons    []fyne.Resource
+	tinted   []fyne.Resource
+	aspects  []float32
 
 	caretClosedRes fyne.Resource
 	caretOpenRes   fyne.Resource
@@ -133,19 +139,61 @@ func tint(src fyne.Resource, name string, fg color.Color) fyne.Resource {
 	return fyne.NewStaticResource(fmt.Sprintf("%s%04x%04x%04x%04x", name, r, g, b, a), recolored)
 }
 
-// LeadingIcon returns the untinted resource last passed to
-// SetLeadingIcon, or nil.
-func (d *Dropdown) LeadingIcon() fyne.Resource { return d.leadSrc }
+// LeadingIcon returns the selected option's untinted icon, or nil.
+func (d *Dropdown) LeadingIcon() fyne.Resource {
+	if d.Selected < len(d.icons) {
+		return d.icons[d.Selected]
+	}
+	return nil
+}
 
-// SetLeadingIcon shows svg (tinted with the palette's FG) before the
-// selected label on the button -- labeling what the dropdown chooses. The
-// open list's rows don't show it.
-func (d *Dropdown) SetLeadingIcon(svg fyne.Resource) {
-	d.leadSrc = svg
-	d.leadIcon.Resource = tint(svg, "dropdownLead"+svg.Name(), d.palette.FG)
+// SetOptionIcons gives each option an SVG icon (icons[i] for Options[i]),
+// shown tinted with the palette's FG before the selected label on the
+// button -- the open list's rows don't show them. Each is drawn at the
+// button's icon height and its own viewBox aspect; the button reserves the
+// widest, so switching options never resizes it.
+func (d *Dropdown) SetOptionIcons(icons []fyne.Resource) {
+	d.icons = icons
+	d.aspects = make([]float32, len(icons))
+	for i, ic := range icons {
+		d.aspects[i] = svgAspect(ic.Content())
+	}
+	d.tintIcons()
 	d.leadIcon.Show()
-	d.leadIcon.Refresh() // reloads the image; the widget Refresh alone doesn't
 	d.Refresh()
+}
+
+func (d *Dropdown) tintIcons() {
+	d.tinted = make([]fyne.Resource, len(d.icons))
+	for i, ic := range d.icons {
+		d.tinted[i] = tint(ic, "dropdownLead"+ic.Name(), d.palette.FG)
+	}
+	d.leadIcon.Resource = nil // force the next Refresh to reload
+}
+
+// svgAspect returns an SVG's viewBox width/height, or 1 if unreadable.
+func svgAspect(content []byte) float32 {
+	dec := xml.NewDecoder(bytes.NewReader(content))
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return 1
+		}
+		start, ok := tok.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		for _, a := range start.Attr {
+			if a.Name.Local != "viewBox" {
+				continue
+			}
+			var x, y, w, h float32
+			if _, err := fmt.Sscan(strings.ReplaceAll(a.Value, ",", " "), &x, &y, &w, &h); err == nil && w > 0 && h > 0 {
+				return w / h
+			}
+		}
+		return 1
+	}
 }
 
 // SetPalette recolors the dropdown, e.g. for a light/dark background
@@ -155,9 +203,8 @@ func (d *Dropdown) SetPalette(p Palette) {
 	d.palette = p
 	d.caretClosedRes, d.caretOpenRes = caretIcons(p.FG)
 	d.label.Color = p.FG
-	if d.leadSrc != nil {
-		d.leadIcon.Resource = tint(d.leadSrc, "dropdownLead"+d.leadSrc.Name(), p.FG)
-		d.leadIcon.Refresh()
+	if d.icons != nil {
+		d.tintIcons()
 	}
 	d.Refresh()
 }
@@ -364,12 +411,17 @@ func (r *renderer) MinSize() fyne.Size {
 	return fyne.NewSize(width, icon+Inset)
 }
 
-// leadWidth is the space the leading icon takes before the label, if set.
+// leadWidth is the space the option icons take before the label -- the
+// widest icon plus a gap -- or 0 with no icons.
 func (r *renderer) leadWidth(icon float32) float32 {
-	if r.d.leadSrc == nil {
+	var widest float32
+	for _, a := range r.d.aspects {
+		widest = max(widest, a)
+	}
+	if widest == 0 {
 		return 0
 	}
-	return icon + Inset
+	return icon*widest + Inset
 }
 
 func (r *renderer) Layout(size fyne.Size) {
@@ -380,9 +432,11 @@ func (r *renderer) Layout(size fyne.Size) {
 	r.d.btnBg.Move(fyne.NewPos(0, 0))
 
 	lead := r.leadWidth(icon)
-	if lead > 0 {
-		r.d.leadIcon.Resize(fyne.NewSquareSize(icon))
-		r.d.leadIcon.Move(fyne.NewPos(Inset, (size.Height-icon)/2))
+	if lead > 0 && r.d.Selected < len(r.d.aspects) {
+		// Centered within the reserved slot.
+		w := icon * r.d.aspects[r.d.Selected]
+		r.d.leadIcon.Resize(fyne.NewSize(w, icon))
+		r.d.leadIcon.Move(fyne.NewPos(Inset+(lead-Inset-w)/2, (size.Height-icon)/2))
 	}
 
 	labelWidth := size.Width - Inset*2 - lead
@@ -402,6 +456,10 @@ func (r *renderer) Layout(size fyne.Size) {
 func (r *renderer) Refresh() {
 	d := r.d
 	d.label.Text = d.Options[d.Selected]
+	if d.Selected < len(d.tinted) && d.leadIcon.Resource != d.tinted[d.Selected] {
+		d.leadIcon.Resource = d.tinted[d.Selected]
+		d.leadIcon.Refresh() // reloads the image; the widget Refresh alone doesn't
+	}
 
 	if d.hovered || d.open {
 		d.btnBg.StrokeColor = d.palette.FG
