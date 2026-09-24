@@ -461,7 +461,8 @@ func (r *renderer) Refresh() {
 		d.leadIcon.Refresh() // reloads the image; the widget Refresh alone doesn't
 	}
 
-	if d.hovered || d.open {
+	// Hover outline only; hidden while the list is open, which has its own.
+	if d.hovered && !d.open {
 		d.btnBg.StrokeColor = d.palette.FG
 		d.btnBg.StrokeWidth = 1
 	} else {

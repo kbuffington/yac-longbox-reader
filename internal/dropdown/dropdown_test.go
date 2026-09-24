@@ -231,3 +231,19 @@ func TestDropdown_OptionIcons_WidthStable(t *testing.T) {
 		t.Errorf("icon sizes %v then %v, want equal heights and 4x width", icon0, icon1)
 	}
 }
+
+func TestDropdown_Open_ClearsButtonOutline(t *testing.T) {
+	_ = test.NewApp()
+	d := New([]string{"1 page", "2 pages"}, 0, Dark, true, nil)
+	_ = test.NewTempWindow(t, d)
+
+	d.MouseIn(nil)
+	d.Tapped(&fyne.PointEvent{})
+	if d.btnBg.StrokeWidth != 0 {
+		t.Errorf("btnBg.StrokeWidth = %v while open, want 0", d.btnBg.StrokeWidth)
+	}
+	d.Choose(1)
+	if d.btnBg.StrokeWidth == 0 {
+		t.Error("hover outline not restored after closing while still hovered")
+	}
+}
