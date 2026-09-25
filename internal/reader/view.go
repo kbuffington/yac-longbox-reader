@@ -132,6 +132,15 @@ type View struct {
 	// config.json) -- see setPageDisplayMode.
 	onPageDisplayModeChanged func(mode PageDisplayMode)
 
+	// fitMode is the fit dropdown's selection (paged display only);
+	// onFitModeChanged reports it for persisting. landAtEnd makes the
+	// next turn land on the spread's end edge (a backward turn);
+	// lastFitInput gates pan-edge page turns like lastContinuousInput.
+	fitMode          FitMode
+	onFitModeChanged func(fit FitMode)
+	landAtEnd        bool
+	lastFitInput     time.Time
+
 	// autoDetectSpreads mirrors internal/config.Config.ReaderSpreadAutoDetect
 	// -- gates nextPage/prevPage/turnToSpread between today's unchanged
 	// plain path and the auto-detect path (view_autodetect.go). onSpreadAutoDetectChanged
@@ -288,6 +297,9 @@ type Options struct {
 	PageMode                 PageDisplayMode
 	OnPageDisplayModeChanged func(mode PageDisplayMode)
 
+	FitMode          FitMode
+	OnFitModeChanged func(fit FitMode)
+
 	AutoDetectSpreads         bool
 	OnSpreadAutoDetectChanged func(auto bool)
 
@@ -364,6 +376,8 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 		backgroundBlack:              opts.BackgroundBlack,
 		onPageDisplayModeChanged:     opts.OnPageDisplayModeChanged,
 		pageMode:                     opts.PageMode,
+		fitMode:                      opts.FitMode,
+		onFitModeChanged:             opts.OnFitModeChanged,
 		autoDetectSpreads:            opts.AutoDetectSpreads,
 		onSpreadAutoDetectChanged:    opts.OnSpreadAutoDetectChanged,
 		detectBorders:                opts.DetectBorders,
@@ -386,7 +400,8 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 		onSetCursorVisible:           opts.OnSetCursorVisible,
 	}
 
-	v.topBar = newTopBar(v.pageMode, v.openReadingSettings, v.setPageDisplayMode)
+	v.topBar = newTopBar(v.pageMode, v.fitMode, v.openReadingSettings, v.setPageDisplayMode, v.setFitMode)
+	v.topBar.SetFitVisible(v.pageMode != PageDisplayContinuous)
 	v.progressBar = newProgressBar(progressBarOptions{
 		Total:          state.PageCount(),
 		HasPrevious:    opts.HasPreviousComic,
@@ -416,6 +431,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	v.pageGIFLeft = newReaderPageGIF()
 	v.pageGIFRight = newReaderPageGIF()
 	v.pageArea = newPageArea(v.pageImageLeft, v.pageImageRight, v.pageGIFLeft, v.pageGIFRight, backgroundColor(!opts.BackgroundBlack), v.pageAreaTapped)
+	v.pageArea.SetFitMode(v.fitMode)
 	v.pageArea.SetOnScrolled(v.pageAreaScrolled)
 	v.pageArea.SetOnMouseActivity(v.showCursor)
 	v.pageArea.SetOnSizeChanged(v.onPageAreaResized)
@@ -558,6 +574,9 @@ func (v *View) typedKey(e *fyne.KeyEvent) {
 		return
 	}
 	if v.pageMode == PageDisplayContinuous && v.continuousKey(e.Name) {
+		return
+	}
+	if v.pageMode != PageDisplayContinuous && v.fitKey(e.Name) {
 		return
 	}
 	switch e.Name {
@@ -956,6 +975,15 @@ func (v *View) pageAreaTapped(zone tapZone) {
 		v.hideBars()
 		return
 	}
+	if horiz, vert := fitAxis(v.fitMode); (horiz || vert) && zone != tapZoneCenter {
+		// Taps pan like the matching arrow key.
+		if zone == tapZoneLeft {
+			v.fitKey(fyne.KeyLeft)
+		} else {
+			v.fitKey(fyne.KeyRight)
+		}
+		return
+	}
 	switch zone {
 	case backZone:
 		v.prevPage()
@@ -973,7 +1001,7 @@ func (v *View) pageAreaTapped(zone tapZone) {
 // (unconditionally checked inside them) independently prevents a scroll
 // from landing while a turn is already in flight.
 func (v *View) pageAreaScrolled(deltaY float32) {
-	if deltaY == 0 {
+	if deltaY == 0 || v.fitScrolled(deltaY) {
 		return
 	}
 	if time.Since(v.lastScrollPageTurn) < scrollPageTurnCooldown {
@@ -1050,6 +1078,7 @@ func (v *View) setPageDisplayMode(mode PageDisplayMode) {
 	if v.onPageDisplayModeChanged != nil {
 		v.onPageDisplayModeChanged(mode)
 	}
+	v.topBar.SetFitVisible(mode != PageDisplayContinuous)
 	if (prev == PageDisplayContinuous) != (mode == PageDisplayContinuous) {
 		v.onPageAreaResized(v.pageArea.Size()) // display cap differs
 	}
@@ -1063,6 +1092,22 @@ func (v *View) setPageDisplayMode(mode PageDisplayMode) {
 	default:
 		v.turnToSpread(page)
 	}
+}
+
+// setFitMode applies a fit dropdown selection: reports it, updates the
+// display cap right away (it's fit-dependent), and redisplays the
+// current spread at its start edge.
+func (v *View) setFitMode(fit FitMode) {
+	v.fitMode = fit
+	if v.onFitModeChanged != nil {
+		v.onFitModeChanged(fit)
+	}
+	v.pageArea.SetFitMode(fit)
+	if v.pageMode == PageDisplayContinuous {
+		return
+	}
+	v.state.SetDisplayCap(v.displayCapFor(v.pageArea.Size()))
+	v.turnToSpread(v.state.CurrentPage())
 }
 
 // setSpreadAutoDetect applies a Reading Settings "Auto-detect double-page
@@ -1347,6 +1392,8 @@ func (v *View) turnToSpreadPlain(target int) {
 		return
 	}
 	left, right, hasRight := spreadFor(v.pageMode, total, target)
+	atEnd := v.landAtEnd
+	v.landAtEnd = false
 
 	v.busy = true
 	v.worker.Submit(func() (any, error) {
@@ -1394,6 +1441,7 @@ func (v *View) turnToSpreadPlain(target int) {
 				return
 			}
 			res := result.(spreadResult)
+			v.pageArea.JumpToEdge(atEnd)
 			v.showSpread(res.left, res.right, res.hasRight, false, res.leftFailed, res.rightFailed, res.leftAnimBytes, res.rightAnimBytes)
 		})
 	})
@@ -1466,6 +1514,7 @@ func (v *View) prevPage() {
 			v.showBarsOrContinueToPreviousIssue()
 			return
 		}
+		v.landAtEnd = true
 		v.turnToSpreadPlain(left - 1)
 		return
 	}

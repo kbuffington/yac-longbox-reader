@@ -106,6 +106,15 @@ Right-to-left reading, toggled from topBar's "Manga" button via a Just this comi
 - Edge actions (show bars / continue to next issue) need a fresh gesture (`continuousEdgeGap` since the previous input) -- wheel momentum or key repeat into an edge would otherwise skip straight into the neighboring comic.
 - Display cap is width-bound (`displayCapFor`): `downscaleToFit` needs both dims > 0, so height is `pw * continuousCapHeightFactor`.
 
+## Reader fit mode (`internal/reader`)
+
+Top-bar Fit height (default) / Fit width / Fit both dropdown for paged display; hidden in Continuous. Persisted as `config.ReaderFitMode`. Design doc: `docs/superpowers/specs/2026-09-24-reader-fit-mode-design.md`.
+
+- `fit_layout.go`'s `fitSpread` is pure geometry (slot rects + content size) -- unit-test there. FitBoth never uses it; `pageSpreadLayout` keeps the old contain/balanced path.
+- `pagearea_fit.go`: one-axis scroll viewport on `pageArea`. `JumpToEdge` is resolved on the next Layout (content size unknown until then); geometry changes keep the fractional offset. Per-frame pans refresh only `bg`, never page images (texture re-upload, same as continuous).
+- `view_fit.go`: overflow pans before turning; an edge turn needs a fresh gesture (`continuousEdgeGap`). `View.landAtEnd` (set by backward turns, captured at submit) lands the new spread on its end edge.
+- `displayCapFor` is fit-dependent (one axis uncapped via `continuousCapHeightFactor`), so `setFitMode` pushes the cap immediately before reflowing.
+
 ## Library folder backdrop (`engine/backdrop`, `internal/library/backdrop.go`)
 
 Dimmed cover image behind the Library grid, one per folder: the folder's `FirstChildHash` comic's page 0 with top/bottom bands and a thin side gutter cropped before scaling, downscaled to a max width, low-quality JPEG. Crop fractions/gutter/width/quality are the tunable consts at the top of `engine/backdrop/backdrop.go` (cache files keep whatever values were current when generated -- delete the cache dir after retuning). Design doc: `docs/superpowers/specs/2026-09-21-library-folder-backdrop-design.md`.

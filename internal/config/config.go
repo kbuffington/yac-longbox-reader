@@ -57,6 +57,8 @@ type Bookmark struct {
 // This package deliberately stores a plain int rather than
 // importing internal/reader's type, to keep this a leaf package. See
 // docs/superpowers/specs/2026-08-06-reader-two-page-spread-design.md for more.
+// ReaderFitMode is the top bar's fit dropdown (internal/reader.FitMode):
+// 0 = fit height (default), 1 = fit width, 2 = fit both.
 // ReaderSpreadAutoDetect is the Reading Settings "Auto-detect double-page
 // spreads" checkbox.
 // ReaderDetectBorders is the Reading Settings "Detect page borders"
@@ -93,6 +95,7 @@ type Config struct {
 	HideFileExtensions             bool            `json:"hideFileExtensions,omitempty"`
 	ReaderBackgroundBlack          bool            `json:"readerBackgroundBlack,omitempty"`
 	ReaderPageDisplayMode          int             `json:"readerPageDisplayMode,omitempty"`
+	ReaderFitMode                  int             `json:"readerFitMode,omitempty"`
 	ReaderSpreadAutoDetect         bool            `json:"readerSpreadAutoDetect,omitempty"`
 	ReaderDetectBorders            bool            `json:"readerDetectBorders,omitempty"`
 	ReaderBorderDetectionSensitive bool            `json:"readerBorderDetectionSensitive,omitempty"`

@@ -10,7 +10,7 @@ import (
 // TestNewTopBar_HasGrayBottomDivider confirms topBar paints a thin gray
 // line the *full width* of the bar, flush against its bottom edge.
 func TestNewTopBar_HasGrayBottomDivider(t *testing.T) {
-	tb := newTopBar(PageDisplaySingle, func() {}, func(PageDisplayMode) {})
+	tb := newTopBar(PageDisplaySingle, FitHeight, func() {}, func(PageDisplayMode) {}, func(FitMode) {})
 	_ = test.NewTempWindow(t, tb)
 	tb.Resize(fyne.NewSize(400, 60))
 
@@ -36,7 +36,7 @@ func TestNewTopBar_HasGrayBottomDivider(t *testing.T) {
 func TestTopBar_SettingsButton_InvokesOnSettings(t *testing.T) {
 	_ = test.NewApp()
 	var settingsCalled bool
-	tb := newTopBar(PageDisplaySingle, func() { settingsCalled = true }, func(PageDisplayMode) {})
+	tb := newTopBar(PageDisplaySingle, FitHeight, func() { settingsCalled = true }, func(PageDisplayMode) {}, func(FitMode) {})
 
 	test.Tap(tb.settingsBtn)
 
@@ -58,7 +58,7 @@ func TestNewTopBar_SeedsDropdownFromInitialMode(t *testing.T) {
 		{PageDisplayTwoPageCover, 2},
 	}
 	for _, c := range cases {
-		tb := newTopBar(c.mode, func() {}, func(PageDisplayMode) {})
+		tb := newTopBar(c.mode, FitHeight, func() {}, func(PageDisplayMode) {}, func(FitMode) {})
 		if tb.pagesDropdown.Selected != c.wantIndex {
 			t.Errorf("newTopBar(mode=%d).pagesDropdown.Selected = %d, want %d", c.mode, tb.pagesDropdown.Selected, c.wantIndex)
 		}
@@ -72,7 +72,7 @@ func TestTopBar_PagesDropdown_InvokesOnPagesChanged(t *testing.T) {
 	_ = test.NewApp()
 	var got PageDisplayMode
 	called := false
-	tb := newTopBar(PageDisplaySingle, func() {}, func(mode PageDisplayMode) { called = true; got = mode })
+	tb := newTopBar(PageDisplaySingle, FitHeight, func() {}, func(mode PageDisplayMode) { called = true; got = mode }, func(FitMode) {})
 	_ = test.NewTempWindow(t, tb)
 
 	tb.pagesDropdown.Choose(1)
@@ -88,7 +88,7 @@ func TestTopBar_PagesDropdown_ThirdOption_SelectsTwoPageCover(t *testing.T) {
 	_ = test.NewApp()
 	var got PageDisplayMode
 	called := false
-	tb := newTopBar(PageDisplaySingle, func() {}, func(mode PageDisplayMode) { called = true; got = mode })
+	tb := newTopBar(PageDisplaySingle, FitHeight, func() {}, func(mode PageDisplayMode) { called = true; got = mode }, func(FitMode) {})
 	_ = test.NewTempWindow(t, tb)
 
 	if len(tb.pagesDropdown.Options) != 4 {
@@ -105,7 +105,7 @@ func TestTopBar_PagesDropdown_ThirdOption_SelectsTwoPageCover(t *testing.T) {
 func TestTopBar_PagesDropdown_FourthOption_SelectsContinuous(t *testing.T) {
 	_ = test.NewApp()
 	var got PageDisplayMode
-	tb := newTopBar(PageDisplaySingle, func() {}, func(mode PageDisplayMode) { got = mode })
+	tb := newTopBar(PageDisplaySingle, FitHeight, func() {}, func(mode PageDisplayMode) { got = mode }, func(FitMode) {})
 	_ = test.NewTempWindow(t, tb)
 
 	tb.pagesDropdown.Choose(3)
@@ -120,7 +120,7 @@ func TestTopBar_PagesDropdown_FourthOption_SelectsContinuous(t *testing.T) {
 
 func TestTopBar_RightControls_DropdownThenMangaThenSettings(t *testing.T) {
 	_ = test.NewApp()
-	tb := newTopBar(PageDisplaySingle, func() {}, func(PageDisplayMode) {})
+	tb := newTopBar(PageDisplaySingle, FitHeight, func() {}, func(PageDisplayMode) {}, func(FitMode) {})
 	w := test.NewTempWindow(t, tb)
 	w.Resize(fyne.NewSize(800, 60))
 
@@ -137,12 +137,36 @@ func TestTopBar_PagesDropdown_IconPerMode(t *testing.T) {
 	if len(pageDisplayIcons) != len(dropdownPagesPerScreenOptions) {
 		t.Fatalf("%d icons for %d options", len(pageDisplayIcons), len(dropdownPagesPerScreenOptions))
 	}
-	tb := newTopBar(PageDisplayContinuous, func() {}, func(PageDisplayMode) {})
+	tb := newTopBar(PageDisplayContinuous, FitHeight, func() {}, func(PageDisplayMode) {}, func(FitMode) {})
 	if tb.pagesDropdown.LeadingIcon() != pageDisplayIcons[PageDisplayContinuous] {
 		t.Error("continuous mode doesn't show the continuous icon")
 	}
 	tb.pagesDropdown.Choose(int(PageDisplayTwoPage))
 	if tb.pagesDropdown.LeadingIcon() != pageDisplayIcons[PageDisplayTwoPage] {
 		t.Error("after choosing two-page, icon isn't the two-page icon")
+	}
+}
+
+func TestTopBar_FitDropdown_SeededAndWired(t *testing.T) {
+	var got FitMode = -1
+	tb := newTopBar(PageDisplaySingle, FitWidth, func() {}, func(PageDisplayMode) {}, func(f FitMode) { got = f })
+	if tb.fitDropdown.Selected != int(FitWidth) {
+		t.Errorf("fitDropdown.Selected = %d, want %d", tb.fitDropdown.Selected, FitWidth)
+	}
+	tb.fitDropdown.Choose(int(FitBoth))
+	if got != FitBoth {
+		t.Errorf("onFitChanged got %d, want FitBoth", got)
+	}
+}
+
+func TestTopBar_SetFitVisible(t *testing.T) {
+	tb := newTopBar(PageDisplaySingle, FitHeight, func() {}, func(PageDisplayMode) {}, func(FitMode) {})
+	tb.SetFitVisible(false)
+	if tb.fitDropdown.Visible() {
+		t.Error("fitDropdown visible after SetFitVisible(false)")
+	}
+	tb.SetFitVisible(true)
+	if !tb.fitDropdown.Visible() {
+		t.Error("fitDropdown hidden after SetFitVisible(true)")
 	}
 }

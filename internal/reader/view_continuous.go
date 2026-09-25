@@ -159,6 +159,13 @@ func (v *View) continuousInput(moved, forward bool) {
 // continuous mode is bounded by page width only.
 func (v *View) displayCapFor(size fyne.Size) (w, h int) {
 	if v.pageMode != PageDisplayContinuous {
+		// Fit width/height scale past window-contain along one axis.
+		switch v.fitMode {
+		case FitWidth:
+			return int(size.Width), int(size.Width) * continuousCapHeightFactor
+		case FitHeight:
+			return int(size.Height) * continuousCapHeightFactor, int(size.Height)
+		}
 		return int(size.Width), int(size.Height)
 	}
 	pw := continuousPageWidth(size.Width, size.Height)

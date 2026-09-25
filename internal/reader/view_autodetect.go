@@ -30,6 +30,8 @@ func (v *View) turnToSpreadAuto(target int) {
 		return
 	}
 
+	atEnd := v.landAtEnd
+	v.landAtEnd = false
 	v.busy = true
 	v.worker.Submit(func() (any, error) {
 		res, err := resolveArbitrary(v.pageMode, total, target, v.state.SetCurrentPage, v.state.PeekPage)
@@ -62,6 +64,7 @@ func (v *View) turnToSpreadAuto(target int) {
 			res := result.(spreadResolution)
 			v.spreadAnchors = []int{res.left}
 			v.curSpread = res
+			v.pageArea.JumpToEdge(atEnd)
 			v.showSpread(res.leftImg, res.rightImg, res.hasRight, res.showMore, res.leftFailed, res.rightFailed, res.leftAnimBytes, res.rightAnimBytes)
 		})
 	})
@@ -113,6 +116,7 @@ func (v *View) prevPageAuto() {
 	if len(v.spreadAnchors) > 1 {
 		v.spreadAnchors = v.spreadAnchors[:len(v.spreadAnchors)-1]
 		anchor := v.spreadAnchors[len(v.spreadAnchors)-1]
+		v.landAtEnd = true
 		v.resolveFromAndShow(anchor, false)
 		return
 	}
@@ -120,6 +124,7 @@ func (v *View) prevPageAuto() {
 		v.showBarsOrContinueToPreviousIssue()
 		return
 	}
+	v.landAtEnd = true
 	v.turnToSpreadAuto(v.curSpread.left - 1)
 }
 
@@ -129,6 +134,8 @@ func (v *View) prevPageAuto() {
 // the stack forward) -- prevPageAuto instead manages spreadAnchors
 // itself (popping) before calling this, so it passes push=false.
 func (v *View) resolveFromAndShow(anchor int, push bool) {
+	atEnd := v.landAtEnd
+	v.landAtEnd = false
 	v.busy = true
 	total := v.state.PageCount()
 	v.worker.Submit(func() (any, error) {
@@ -164,6 +171,7 @@ func (v *View) resolveFromAndShow(anchor int, push bool) {
 				v.spreadAnchors = append(v.spreadAnchors, res.left)
 			}
 			v.curSpread = res
+			v.pageArea.JumpToEdge(atEnd)
 			v.showSpread(res.leftImg, res.rightImg, res.hasRight, res.showMore, res.leftFailed, res.rightFailed, res.leftAnimBytes, res.rightAnimBytes)
 		})
 	})

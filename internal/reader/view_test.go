@@ -188,6 +188,7 @@ func newTestView(win fyne.Window, worker *engineworker.Worker, state Engine, fir
 		OnBack:             onBack,
 		BackgroundBlack:    true,
 		PageMode:           PageDisplaySingle,
+		FitMode:            FitBoth, // window-contain, as these tests predate fit modes
 		OnToggleFullScreen: testToggleFullScreen(win),
 	}
 	v := newView(win, worker, state, opts, func(fn func()) { pending <- fn })

@@ -504,6 +504,8 @@ func (a *application) openComicInReader(c yacreader.Comic, landOnLastPageIfRead 
 				OnBackgroundColorChanged:     a.onReaderBackgroundColorChanged,
 				PageMode:                     reader.PageModeFor(reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode), title, c.FileName),
 				OnPageDisplayModeChanged:     a.onReaderPageDisplayModeChanged,
+				FitMode:                      reader.FitMode(a.cfg.ReaderFitMode),
+				OnFitModeChanged:             a.onReaderFitModeChanged,
 				AutoDetectSpreads:            a.cfg.ReaderSpreadAutoDetect,
 				OnSpreadAutoDetectChanged:    a.onReaderSpreadAutoDetectChanged,
 				DetectBorders:                a.cfg.ReaderDetectBorders,
@@ -591,6 +593,8 @@ func (a *application) onOpenUnindexedComic(folderPath, fileName, hash string) {
 				OnBackgroundColorChanged:     a.onReaderBackgroundColorChanged,
 				PageMode:                     reader.PageModeFor(reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode), title),
 				OnPageDisplayModeChanged:     a.onReaderPageDisplayModeChanged,
+				FitMode:                      reader.FitMode(a.cfg.ReaderFitMode),
+				OnFitModeChanged:             a.onReaderFitModeChanged,
 				AutoDetectSpreads:            a.cfg.ReaderSpreadAutoDetect,
 				OnSpreadAutoDetectChanged:    a.onReaderSpreadAutoDetectChanged,
 				DetectBorders:                a.cfg.ReaderDetectBorders,
@@ -673,6 +677,14 @@ func (a *application) onReaderBackgroundColorChanged(black bool) {
 // onReaderBackgroundColorChanged's apply-immediately behavior.
 func (a *application) onReaderPageDisplayModeChanged(mode reader.PageDisplayMode) {
 	a.cfg.ReaderPageDisplayMode = int(mode)
+	if err := config.Save(a.configPath, a.cfg); err != nil {
+		dialog.ShowError(err, a.win)
+	}
+}
+
+// onReaderFitModeChanged persists the fit dropdown's selection.
+func (a *application) onReaderFitModeChanged(fit reader.FitMode) {
+	a.cfg.ReaderFitMode = int(fit)
 	if err := config.Save(a.configPath, a.cfg); err != nil {
 		dialog.ShowError(err, a.win)
 	}

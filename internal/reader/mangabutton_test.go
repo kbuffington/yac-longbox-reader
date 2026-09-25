@@ -36,7 +36,7 @@ func TestMangaButton_ActiveFillsRed(t *testing.T) {
 
 func TestTopBar_HasMangaButton(t *testing.T) {
 	_ = test.NewApp()
-	tb := newTopBar(PageDisplaySingle, func() {}, func(PageDisplayMode) {})
+	tb := newTopBar(PageDisplaySingle, FitHeight, func() {}, func(PageDisplayMode) {}, func(FitMode) {})
 	if tb.mangaBtn == nil {
 		t.Fatal("topBar.mangaBtn is nil")
 	}

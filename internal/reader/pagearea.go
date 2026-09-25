@@ -135,7 +135,27 @@ type pageArea struct {
 	onSizeChanged         func(size fyne.Size)
 	// rightToLeft mirrors the more-indicator spread for manga mode.
 	rightToLeft bool
+
+	// Fit viewport (see fit_layout.go): offset scrolls the overflow axis;
+	// target is an in-flight animation's end; frac keeps position across
+	// geometry changes; pendingEdge is resolved on the next Layout, once
+	// the new content size is known.
+	fit            FitMode
+	offset, target float32
+	maxOffset      float32
+	frac           float32
+	pendingEdge    fitEdge
+	scrollAnim     *fyne.Animation
 }
+
+// fitEdge is a reading-order scroll edge JumpToEdge lands on.
+type fitEdge int
+
+const (
+	edgeNone fitEdge = iota
+	edgeStart
+	edgeEnd
+)
 
 func newPageArea(left, right *canvas.Image, leftGIF, rightGIF *xwidget.AnimatedGif, bgColor color.Color, onZoneTapped func(zone tapZone)) *pageArea {
 	p := &pageArea{
@@ -150,6 +170,8 @@ func newPageArea(left, right *canvas.Image, leftGIF, rightGIF *xwidget.AnimatedG
 		bg:             canvas.NewRectangle(bgColor),
 		dismissOverlay: canvas.NewRectangle(pageAreaDismissOverlayColor),
 		onZoneTapped:   onZoneTapped,
+		fit:            FitBoth,
+		pendingEdge:    edgeStart,
 	}
 	p.seamLine.Hide()
 	p.moreIcon.Hide()
@@ -161,7 +183,7 @@ func newPageArea(left, right *canvas.Image, leftGIF, rightGIF *xwidget.AnimatedG
 }
 
 func (p *pageArea) CreateRenderer() fyne.WidgetRenderer {
-	p.spread = container.New(pageSpreadLayout{rightToLeft: func() bool { return p.rightToLeft }}, p.left, p.right, p.leftGIF, p.rightGIF, p.seamLine, p.moreIcon, p.leftError, p.rightError)
+	p.spread = container.New(pageSpreadLayout{area: p}, p.left, p.right, p.leftGIF, p.rightGIF, p.seamLine, p.moreIcon, p.leftError, p.rightError)
 	return widget.NewSimpleRenderer(container.NewStack(p.bg, p.spread, p.dismissOverlay))
 }
 
@@ -232,10 +254,11 @@ func (p *pageArea) SetLoadErrors(left, right bool) {
 // width at full height, touching at the seam (see layoutBalancedSpread);
 // the seam sits at exact midpoint only when both widths match. With
 // right hidden, left fills the whole area (single-page mode, or a
-// two-page mode's dangling last page). rightToLeft (nil = false) mirrors
-// the more-indicator branch for manga mode.
+// two-page mode's dangling last page). area's rightToLeft mirrors the
+// more-indicator branch for manga mode; area's fit other than FitBoth
+// routes to layoutFit instead (nil area = FitBoth, left-to-right).
 type pageSpreadLayout struct {
-	rightToLeft func() bool
+	area *pageArea
 }
 
 func (pageSpreadLayout) MinSize(_ []fyne.CanvasObject) fyne.Size {
@@ -262,12 +285,17 @@ func (l pageSpreadLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	rightObj := activeSlot(right, rightGIF)
 	rightVisible := right.Visible() || rightGIF.Visible()
 
+	if l.area != nil && l.area.fit != FitBoth {
+		l.area.layoutFit(fitObjects{leftObj, rightObj, left, right, seam, moreIcon, leftError, rightError}, rightVisible, size)
+		return
+	}
+
 	if moreIcon.Visible() {
 		half := size.Width / 2
 		halfSize := fyne.NewSize(half, size.Height)
 		// Page half and icon half; the lone page is always the left slot.
 		pageX, iconX := float32(0), half
-		rtl := l.rightToLeft != nil && l.rightToLeft()
+		rtl := l.area != nil && l.area.rightToLeft
 		if rtl {
 			pageX, iconX = half, 0
 		}
