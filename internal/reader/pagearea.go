@@ -146,6 +146,11 @@ type pageArea struct {
 	frac           float32
 	pendingEdge    fitEdge
 	scrollAnim     *fyne.Animation
+
+	// scrollThumb is fit width's transient position indicator (see
+	// ShowScrollbar); thumbFade is its in-flight fade-out.
+	scrollThumb *canvas.Rectangle
+	thumbFade   *fyne.Animation
 }
 
 // fitEdge is a reading-order scroll edge JumpToEdge lands on.
@@ -172,7 +177,10 @@ func newPageArea(left, right *canvas.Image, leftGIF, rightGIF *xwidget.AnimatedG
 		onZoneTapped:   onZoneTapped,
 		fit:            FitBoth,
 		pendingEdge:    edgeStart,
+		scrollThumb:    canvas.NewRectangle(scrollThumbColor),
 	}
+	p.scrollThumb.CornerRadius = scrollThumbWidth / 2
+	p.scrollThumb.Hide()
 	p.seamLine.Hide()
 	p.moreIcon.Hide()
 	p.dismissOverlay.Hide()
@@ -184,7 +192,7 @@ func newPageArea(left, right *canvas.Image, leftGIF, rightGIF *xwidget.AnimatedG
 
 func (p *pageArea) CreateRenderer() fyne.WidgetRenderer {
 	p.spread = container.New(pageSpreadLayout{area: p}, p.left, p.right, p.leftGIF, p.rightGIF, p.seamLine, p.moreIcon, p.leftError, p.rightError)
-	return widget.NewSimpleRenderer(container.NewStack(p.bg, p.spread, p.dismissOverlay))
+	return widget.NewSimpleRenderer(container.NewStack(p.bg, p.spread, container.NewWithoutLayout(p.scrollThumb), p.dismissOverlay))
 }
 
 // SetLeftGIF/SetRightGIF swap that slot's AnimatedGif widget for a

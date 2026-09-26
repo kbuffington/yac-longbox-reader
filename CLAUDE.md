@@ -113,6 +113,7 @@ Top-bar Fit height (default) / Fit width / Fit both dropdown for paged display; 
 
 - `fit_layout.go`'s `fitSpread` is pure geometry (slot rects + content size) -- unit-test there. FitBoth never uses it; `pageSpreadLayout` keeps the old contain/balanced path.
 - `pagearea_fit.go`: one-axis scroll viewport on `pageArea`. `JumpToEdge` is resolved on the next Layout (content size unknown until then); geometry changes keep the fractional offset. Per-frame pans refresh only `bg`, never page images (texture re-upload, same as continuous).
+- Fit width shows a transient scroll thumb (`pageArea.ShowScrollbar`, hidden 0.5s after the last vertical input via `View.flashScrollbar`); it lives in its own `NewWithoutLayout` layer and is positioned from `layoutFit`.
 - `view_fit.go`: overflow pans before turning; an edge turn needs a fresh gesture (`continuousEdgeGap`). `View.landAtEnd` (set by backward turns, captured at submit) lands the new spread on its end edge.
 - `displayCapFor` is fit-dependent (one axis uncapped via `continuousCapHeightFactor`), so `setFitMode` pushes the cap immediately before reflowing.
 

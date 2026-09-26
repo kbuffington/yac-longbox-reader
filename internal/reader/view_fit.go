@@ -21,6 +21,7 @@ func (v *View) fitPan(delta float32, animate bool, turn func()) {
 		turn()
 		return
 	}
+	v.flashScrollbar()
 	if v.pageArea.ScrollBy(delta, animate) || !fresh {
 		return
 	}
@@ -84,6 +85,25 @@ func (v *View) fitScrolled(deltaY float32) bool {
 		v.fitPan(amount*v.pageArea.Size().Width*v.forwardSign(), false, turn)
 	}
 	return true
+}
+
+// scrollbarHideDelay is how long the fit-width scroll thumb stays after
+// the last vertical scroll input. A var so tests can shrink it.
+var scrollbarHideDelay = 500 * time.Millisecond
+
+// flashScrollbar shows the scroll thumb (a no-op unless the spread
+// overflows vertically) and restarts its hide countdown.
+func (v *View) flashScrollbar() {
+	if _, vert := fitAxis(v.fitMode); !vert {
+		return
+	}
+	v.pageArea.ShowScrollbar()
+	if v.scrollbarHideTimer != nil {
+		v.scrollbarHideTimer.Stop()
+	}
+	v.scrollbarHideTimer = time.AfterFunc(scrollbarHideDelay, func() {
+		v.dispatch(v.pageArea.HideScrollbar)
+	})
 }
 
 // forwardSign is +1 when the Right key reads forward, -1 in manga mode.

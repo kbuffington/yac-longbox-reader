@@ -30,6 +30,7 @@ Pure `fit_layout.go` (unit-tested without Fyne, like `continuous_layout.go`): gi
 - Key-driven scrolls step 66% of the viewport along the overflow axis, ease-in-out over 250ms (`fitKeyStep`/`fitScrollDuration`); wheel moves directly by `continuousLineStep` per notch.
 - Per-frame updates only re-`Move` objects. Never `Refresh` page images per frame (frees the texture, forcing a full re-upload -- same gotcha as continuous).
 - Resize or fit change: re-clamp, keeping the fractional position along the overflow axis.
+- Fit width scroll thumb: any vertical scroll input on an overflowing spread shows a non-interactive 6px 50%-gray pill 4px from the right edge (length = visible share of the page, min 24px); it fades out over 200ms, 0.5s after the last input (`View.flashScrollbar`, `pageArea.ShowScrollbar`/`HideScrollbar`). Not in continuous mode or for horizontal overflow.
 
 ## Input (only when the spread overflows; otherwise unchanged)
 

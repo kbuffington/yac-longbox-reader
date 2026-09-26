@@ -135,3 +135,45 @@ func TestPageAreaFit_MoreIndicator_IconInPhantomSlot(t *testing.T) {
 		t.Errorf("icon x = %v, want %v", got, wantX)
 	}
 }
+
+func TestPageAreaFit_Scrollbar_TracksOffset(t *testing.T) {
+	p, _, _ := newFitTestArea(t, FitWidth, 100, 200, 0, 0) // content 200, view 100
+	p.ShowScrollbar()
+	if !p.scrollThumb.Visible() {
+		t.Fatal("thumb hidden after ShowScrollbar")
+	}
+	track := 100 - 2*scrollThumbInset
+	wantLen := track * 100 / 200
+	if got := p.scrollThumb.Size(); !near(got.Height, wantLen) || got.Width != scrollThumbWidth {
+		t.Errorf("thumb size = %v, want (%v,%v)", got, scrollThumbWidth, wantLen)
+	}
+	if got := p.scrollThumb.Position(); !near(got.Y, scrollThumbInset) || got.X != 100-scrollThumbInset-scrollThumbWidth {
+		t.Errorf("thumb at top = %v", got)
+	}
+	p.ScrollBy(1000, false)
+	if got := p.scrollThumb.Position().Y; !near(got, scrollThumbInset+track-wantLen) {
+		t.Errorf("thumb y at bottom = %v, want %v", got, scrollThumbInset+track-wantLen)
+	}
+}
+
+func TestPageAreaFit_Scrollbar_NotShownWithoutVerticalOverflow(t *testing.T) {
+	p, _, _ := newFitTestArea(t, FitWidth, 200, 100, 0, 0) // fits
+	p.ShowScrollbar()
+	if p.scrollThumb.Visible() {
+		t.Error("thumb shown for a page that fits")
+	}
+	h, _, _ := newFitTestArea(t, FitHeight, 300, 100, 0, 0) // horizontal overflow
+	h.ShowScrollbar()
+	if h.scrollThumb.Visible() {
+		t.Error("thumb shown for horizontal overflow")
+	}
+}
+
+func TestPageAreaFit_Scrollbar_HideFadesOut(t *testing.T) {
+	p, _, _ := newFitTestArea(t, FitWidth, 100, 400, 0, 0)
+	p.ShowScrollbar()
+	p.HideScrollbar() // test driver runs the fade to completion
+	if p.scrollThumb.Visible() {
+		t.Error("thumb visible after HideScrollbar")
+	}
+}

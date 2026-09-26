@@ -246,3 +246,19 @@ func TestViewFit_DropdownHiddenInContinuous(t *testing.T) {
 		t.Error("fit dropdown hidden after leaving continuous mode")
 	}
 }
+
+func TestViewFit_Width_ScrollShowsThumbThenHides(t *testing.T) {
+	original := scrollbarHideDelay
+	scrollbarHideDelay = 20 * time.Millisecond
+	t.Cleanup(func() { scrollbarHideDelay = original })
+	v, _, pending := newFitTestView(t, FitWidth, 3, 100, 300, false)
+
+	key(v, fyne.KeyDown)
+	if !v.pageArea.scrollThumb.Visible() {
+		t.Fatal("thumb hidden while scrolling")
+	}
+	drainOne(t, pending) // hide timer
+	if v.pageArea.scrollThumb.Visible() {
+		t.Error("thumb still visible after scrollbarHideDelay")
+	}
+}

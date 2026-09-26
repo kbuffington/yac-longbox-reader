@@ -138,6 +138,9 @@ type View struct {
 	// lastFitInput gates pan-edge page turns like lastContinuousInput.
 	fitMode          FitMode
 	onFitModeChanged func(fit FitMode)
+	// scrollbarHideTimer fades the fit-width scroll thumb (see
+	// flashScrollbar).
+	scrollbarHideTimer *time.Timer
 	// continuousWidth is continuous mode's width dropdown selection;
 	// onContinuousWidthChanged reports it for persisting.
 	continuousWidth          ContinuousWidth
@@ -1597,6 +1600,9 @@ func (v *View) closeComicThen(then func()) {
 	}
 	if v.shieldTimer != nil {
 		v.shieldTimer.Stop()
+	}
+	if v.scrollbarHideTimer != nil {
+		v.scrollbarHideTimer.Stop()
 	}
 	v.pageGIFLeft.Stop()
 	v.pageGIFLeft.Hide()

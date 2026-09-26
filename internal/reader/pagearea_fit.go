@@ -1,6 +1,9 @@
 package reader
 
 import (
+	"image/color"
+	"time"
+
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/widget"
@@ -9,6 +12,17 @@ import (
 // pageArea's fit viewport: FitHeight/FitWidth lay a spread out via
 // fitSpread (content coordinates) and translate it by a one-axis scroll
 // offset. See docs/superpowers/specs/2026-09-24-reader-fit-mode-design.md.
+
+// scrollThumb geometry/timing: a thin pill inset from the right edge,
+// its length the visible share of the page (at least scrollThumbMinLength).
+const (
+	scrollThumbWidth        float32 = 6
+	scrollThumbInset        float32 = 4
+	scrollThumbMinLength    float32 = 24
+	scrollThumbFadeDuration         = 200 * time.Millisecond
+)
+
+var scrollThumbColor = color.NRGBA{R: 0x80, G: 0x80, B: 0x80, A: 0xff}
 
 // fitObjects is the subset of pageSpreadLayout's objects layoutFit places.
 type fitObjects struct {
@@ -200,6 +214,69 @@ func (p *pageArea) layoutFit(o fitObjects, rightVisible bool, size fyne.Size) {
 		pos, sz := visibleBox(rightRect, d, size)
 		centerIn(o.rightError, pos, sz, o.rightError.MinSize())
 	}
+	p.layoutThumb(r.content.Height, size)
+}
+
+// ShowScrollbar shows the scroll thumb at full opacity, cancelling any
+// fade -- only while a fit-width spread overflows vertically.
+func (p *pageArea) ShowScrollbar() {
+	if _, vert := fitAxis(p.fit); !vert || !p.Overflows() {
+		return
+	}
+	p.stopThumbFade()
+	p.scrollThumb.FillColor = scrollThumbColor
+	p.scrollThumb.Show()
+	p.relayout()
+	p.scrollThumb.Refresh()
+}
+
+// HideScrollbar fades the scroll thumb out over scrollThumbFadeDuration.
+func (p *pageArea) HideScrollbar() {
+	if !p.scrollThumb.Visible() {
+		return
+	}
+	p.stopThumbFade()
+	var anim *fyne.Animation
+	anim = fyne.NewAnimation(scrollThumbFadeDuration, func(t float32) {
+		if p.thumbFade != anim {
+			return
+		}
+		c := scrollThumbColor
+		c.A = uint8(float32(c.A) * (1 - t))
+		p.scrollThumb.FillColor = c
+		if t >= 1 {
+			p.thumbFade = nil
+			p.scrollThumb.Hide()
+		}
+		p.scrollThumb.Refresh()
+	})
+	p.thumbFade = anim
+	anim.Start()
+}
+
+func (p *pageArea) stopThumbFade() {
+	if p.thumbFade != nil {
+		p.thumbFade.Stop()
+		p.thumbFade = nil
+	}
+}
+
+// layoutThumb positions the scroll thumb for the current offset, hiding
+// it if the spread no longer overflows vertically.
+func (p *pageArea) layoutThumb(contentHeight float32, view fyne.Size) {
+	if !p.scrollThumb.Visible() {
+		return
+	}
+	if _, vert := fitAxis(p.fit); !vert || p.maxOffset <= 0 || contentHeight <= 0 {
+		p.stopThumbFade()
+		p.scrollThumb.Hide()
+		return
+	}
+	track := view.Height - 2*scrollThumbInset
+	length := min(max(track*view.Height/contentHeight, scrollThumbMinLength), track)
+	y := scrollThumbInset + (track-length)*p.offset/p.maxOffset
+	p.scrollThumb.Move(fyne.NewPos(view.Width-scrollThumbInset-scrollThumbWidth, y))
+	p.scrollThumb.Resize(fyne.NewSize(scrollThumbWidth, length))
 }
 
 // visibleBox is rect (translated by d) clipped to the viewport, or the
