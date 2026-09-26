@@ -127,10 +127,13 @@ func TestPageStack_AnchorSurvivesHeightChangeAbove(t *testing.T) {
 }
 
 func TestContinuousPageWidth(t *testing.T) {
-	if got := continuousPageWidth(2000, 800); got != 800*continuousWidthFactor {
-		t.Errorf("wide window width = %v, want capped", got)
-	}
-	if got := continuousPageWidth(500, 800); got != 500 {
-		t.Errorf("narrow window width = %v, want 500", got)
+	cases := []struct {
+		cw   ContinuousWidth
+		want float32
+	}{{ContinuousWidthHalf, 1000}, {ContinuousWidthTwoThirds, 1320}, {ContinuousWidthFull, 2000}}
+	for _, c := range cases {
+		if got := continuousPageWidth(2000, c.cw); got != c.want {
+			t.Errorf("continuousPageWidth(2000, %d) = %v, want %v", c.cw, got, c.want)
+		}
 	}
 }

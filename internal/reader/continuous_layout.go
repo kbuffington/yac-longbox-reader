@@ -7,9 +7,7 @@ import (
 
 // Continuous-scrolling tunables (see continuous.go). Retune by eye.
 const (
-	// continuousWidthFactor caps page width at window height times this.
-	continuousWidthFactor float32 = 1.0
-	continuousPageGap     float32 = 0
+	continuousPageGap float32 = 0
 	// continuousDefaultAspect (width/height) sizes pages until the first
 	// one decodes.
 	continuousDefaultAspect float32 = 2.0 / 3.0
@@ -26,9 +24,26 @@ const (
 	continuousScrollDuration  = 120 * time.Millisecond
 )
 
-// continuousPageWidth is the page width for a w x h viewport.
-func continuousPageWidth(w, h float32) float32 {
-	return min(w, h*continuousWidthFactor)
+// ContinuousWidth is continuous mode's page width as a share of window
+// width. Persisted via internal/config.Config.ReaderContinuousWidth;
+// order matches the top bar's width dropdown.
+type ContinuousWidth int
+
+const (
+	ContinuousWidthHalf ContinuousWidth = iota
+	ContinuousWidthTwoThirds
+	ContinuousWidthFull
+)
+
+// continuousPageWidth is the page width for a w-wide viewport.
+func continuousPageWidth(w float32, cw ContinuousWidth) float32 {
+	switch cw {
+	case ContinuousWidthTwoThirds:
+		return w * 0.66
+	case ContinuousWidthFull:
+		return w
+	}
+	return w * 0.5
 }
 
 // pageStack is continuous mode's vertical page geometry: page i spans

@@ -512,6 +512,8 @@ func (a *application) openComicInReader(c yacreader.Comic, landOnLastPageIfRead 
 				OnPageDisplayModeChanged:     a.onReaderPageDisplayModeChanged,
 				FitMode:                      reader.FitMode(a.cfg.ReaderFitMode),
 				OnFitModeChanged:             a.onReaderFitModeChanged,
+				ContinuousWidth:              reader.ContinuousWidth(a.cfg.ReaderContinuousWidth),
+				OnContinuousWidthChanged:     a.onReaderContinuousWidthChanged,
 				AutoDetectSpreads:            a.cfg.ReaderSpreadAutoDetect,
 				OnSpreadAutoDetectChanged:    a.onReaderSpreadAutoDetectChanged,
 				DetectBorders:                a.cfg.ReaderDetectBorders,
@@ -603,6 +605,8 @@ func (a *application) onOpenUnindexedComic(folderPath, fileName, hash string) {
 				OnPageDisplayModeChanged:     a.onReaderPageDisplayModeChanged,
 				FitMode:                      reader.FitMode(a.cfg.ReaderFitMode),
 				OnFitModeChanged:             a.onReaderFitModeChanged,
+				ContinuousWidth:              reader.ContinuousWidth(a.cfg.ReaderContinuousWidth),
+				OnContinuousWidthChanged:     a.onReaderContinuousWidthChanged,
 				AutoDetectSpreads:            a.cfg.ReaderSpreadAutoDetect,
 				OnSpreadAutoDetectChanged:    a.onReaderSpreadAutoDetectChanged,
 				DetectBorders:                a.cfg.ReaderDetectBorders,
@@ -694,6 +698,14 @@ func (a *application) onReaderPageDisplayModeChanged(mode reader.PageDisplayMode
 // onReaderFitModeChanged persists the fit dropdown's selection.
 func (a *application) onReaderFitModeChanged(fit reader.FitMode) {
 	a.cfg.ReaderFitMode = int(fit)
+	if err := config.Save(a.configPath, a.cfg); err != nil {
+		dialog.ShowError(err, a.win)
+	}
+}
+
+// onReaderContinuousWidthChanged persists the continuous width dropdown.
+func (a *application) onReaderContinuousWidthChanged(width reader.ContinuousWidth) {
+	a.cfg.ReaderContinuousWidth = int(width)
 	if err := config.Save(a.configPath, a.cfg); err != nil {
 		dialog.ShowError(err, a.win)
 	}

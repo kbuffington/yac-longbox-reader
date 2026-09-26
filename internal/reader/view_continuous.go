@@ -168,6 +168,6 @@ func (v *View) displayCapFor(size fyne.Size) (w, h int) {
 		}
 		return int(size.Width), int(size.Height)
 	}
-	pw := continuousPageWidth(size.Width, size.Height)
+	pw := continuousPageWidth(size.Width, v.continuousWidth)
 	return int(pw), int(pw) * continuousCapHeightFactor
 }

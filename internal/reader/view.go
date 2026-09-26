@@ -138,8 +138,12 @@ type View struct {
 	// lastFitInput gates pan-edge page turns like lastContinuousInput.
 	fitMode          FitMode
 	onFitModeChanged func(fit FitMode)
-	landAtEnd        bool
-	lastFitInput     time.Time
+	// continuousWidth is continuous mode's width dropdown selection;
+	// onContinuousWidthChanged reports it for persisting.
+	continuousWidth          ContinuousWidth
+	onContinuousWidthChanged func(width ContinuousWidth)
+	landAtEnd                bool
+	lastFitInput             time.Time
 
 	// autoDetectSpreads mirrors internal/config.Config.ReaderSpreadAutoDetect
 	// -- gates nextPage/prevPage/turnToSpread between today's unchanged
@@ -305,6 +309,9 @@ type Options struct {
 	FitMode          FitMode
 	OnFitModeChanged func(fit FitMode)
 
+	ContinuousWidth          ContinuousWidth
+	OnContinuousWidthChanged func(width ContinuousWidth)
+
 	AutoDetectSpreads         bool
 	OnSpreadAutoDetectChanged func(auto bool)
 
@@ -383,6 +390,8 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 		pageMode:                     opts.PageMode,
 		fitMode:                      opts.FitMode,
 		onFitModeChanged:             opts.OnFitModeChanged,
+		continuousWidth:              opts.ContinuousWidth,
+		onContinuousWidthChanged:     opts.OnContinuousWidthChanged,
 		autoDetectSpreads:            opts.AutoDetectSpreads,
 		onSpreadAutoDetectChanged:    opts.OnSpreadAutoDetectChanged,
 		detectBorders:                opts.DetectBorders,
@@ -405,8 +414,15 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 		onSetCursorVisible:           opts.OnSetCursorVisible,
 	}
 
-	v.topBar = newTopBar(v.pageMode, v.fitMode, v.openReadingSettings, v.setPageDisplayMode, v.setFitMode)
-	v.topBar.SetFitVisible(v.pageMode != PageDisplayContinuous)
+	v.topBar = newTopBar(topBarOptions{
+		Mode:           v.pageMode,
+		Fit:            v.fitMode,
+		Width:          v.continuousWidth,
+		OnSettings:     v.openReadingSettings,
+		OnPagesChanged: v.setPageDisplayMode,
+		OnFitChanged:   v.setFitMode,
+		OnWidthChanged: v.setContinuousWidth,
+	})
 	v.progressBar = newProgressBar(progressBarOptions{
 		Total:          state.PageCount(),
 		HasPrevious:    opts.HasPreviousComic,
@@ -441,6 +457,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	v.pageArea.SetOnMouseActivity(v.showCursor)
 	v.pageArea.SetOnSizeChanged(v.onPageAreaResized)
 	v.continuous = newContinuousArea(backgroundColor(!opts.BackgroundBlack), v.pageAreaTapped)
+	v.continuous.SetWidth(v.continuousWidth)
 	v.continuous.onScrolled = v.continuousScrolled
 	v.continuous.onMouseActivity = v.showCursor
 	v.continuous.onFetch = v.fetchContinuousPage
@@ -1084,7 +1101,7 @@ func (v *View) setPageDisplayMode(mode PageDisplayMode) {
 	if v.onPageDisplayModeChanged != nil {
 		v.onPageDisplayModeChanged(mode)
 	}
-	v.topBar.SetFitVisible(mode != PageDisplayContinuous)
+	v.topBar.SetContinuous(mode == PageDisplayContinuous)
 	if (prev == PageDisplayContinuous) != (mode == PageDisplayContinuous) {
 		v.onPageAreaResized(v.pageArea.Size()) // display cap differs
 	}
@@ -1114,6 +1131,22 @@ func (v *View) setFitMode(fit FitMode) {
 	}
 	v.state.SetDisplayCap(v.displayCapFor(v.pageArea.Size()))
 	v.turnToSpread(v.state.CurrentPage())
+}
+
+// setContinuousWidth applies a continuous width dropdown selection:
+// reports it, reflows, pushes the new display cap, and refetches pages at
+// that cap.
+func (v *View) setContinuousWidth(width ContinuousWidth) {
+	v.continuousWidth = width
+	if v.onContinuousWidthChanged != nil {
+		v.onContinuousWidthChanged(width)
+	}
+	v.continuous.SetWidth(width)
+	if v.pageMode != PageDisplayContinuous {
+		return
+	}
+	v.state.SetDisplayCap(v.displayCapFor(v.continuous.Size()))
+	v.continuous.Reload()
 }
 
 // setSpreadAutoDetect applies a Reading Settings "Auto-detect double-page

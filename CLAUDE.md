@@ -104,6 +104,7 @@ Right-to-left reading, toggled from topBar's "Manga" button via a Just this comi
 - Any geometry change (a page's real aspect arriving, resize) goes through `reanchor`, which keeps the top page's fractional position (and an in-flight animation's target) stable.
 - A jump (open/seek/Home/End) pins the jumped-to page as current until the user scrolls -- clamping near the end would otherwise report (and auto-mark-read) the last page on resume.
 - Edge actions (show bars / continue to next issue) need a fresh gesture (`continuousEdgeGap` since the previous input) -- wheel momentum or key repeat into an edge would otherwise skip straight into the neighboring comic.
+- Page width is the top bar's width dropdown (`ContinuousWidth`: 50% default / 66% / full of window width, `config.ReaderContinuousWidth`), sharing the fit dropdown's slot (`topBar.SetContinuous`). Design doc: `docs/superpowers/specs/2026-09-26-reader-continuous-width-design.md`.
 - Display cap is width-bound (`displayCapFor`): `downscaleToFit` needs both dims > 0, so height is `pw * continuousCapHeightFactor`.
 
 ## Reader fit mode (`internal/reader`)

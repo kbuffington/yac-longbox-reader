@@ -12,6 +12,15 @@ var fitIcons = []fyne.Resource{
 	fyne.NewStaticResource("readerFitBoth.svg", []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">`+fitArrowV+fitArrowH+`</svg>`)),
 }
 
+// continuousWidthIcons label the continuous width dropdown's options, in
+// ContinuousWidth order: horizontal double arrows spanning 50%, 66%, and
+// all of the icon's width.
+var continuousWidthIcons = []fyne.Resource{
+	fyne.NewStaticResource("readerContinuousWidthHalf.svg", []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path fill="#000000" d="M6.25 7.5 L9.75 7.5 L9.75 8.5 L6.25 8.5 Z"/><path fill="#000000" d="M4.25 8 L7.25 5 L7.25 11 Z"/><path fill="#000000" d="M11.75 8 L8.75 11 L8.75 5 Z"/></svg>`)),
+	fyne.NewStaticResource("readerContinuousWidthTwoThirds.svg", []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path fill="#000000" d="M5 7.5 L11 7.5 L11 8.5 L5 8.5 Z"/><path fill="#000000" d="M3 8 L6 5 L6 11 Z"/><path fill="#000000" d="M13 8 L10 11 L10 5 Z"/></svg>`)),
+	fyne.NewStaticResource("readerContinuousWidthFull.svg", []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">`+fitArrowH+`</svg>`)),
+}
+
 // fitArrowV/fitArrowH are edge-to-edge double arrows: a 1-unit shaft with
 // 3-deep, 6-wide heads.
 const (

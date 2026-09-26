@@ -172,3 +172,35 @@ func TestView_Continuous_HeldKeyAtBottom_DoesNotContinueToNextIssue(t *testing.T
 		t.Error("fresh Down with bars shown did not continue to next issue")
 	}
 }
+
+func TestView_Continuous_SetWidth_ReportsCapsAndReflows(t *testing.T) {
+	v, engine, pending := newContinuousTestView(t, 10, PageDisplayContinuous)
+	var got ContinuousWidth = -1
+	v.onContinuousWidthChanged = func(w ContinuousWidth) { got = w }
+
+	v.topBar.widthDropdown.Choose(int(ContinuousWidthFull))
+	// Checked before draining: newView's debounced startup resize would
+	// otherwise overwrite the cap with the test window's own size.
+	capW, capH := engine.lastDisplayCapW, engine.lastDisplayCapH
+	drainIdle(t, pending)
+
+	if got != ContinuousWidthFull {
+		t.Errorf("onContinuousWidthChanged got %d, want Full", got)
+	}
+	if v.continuous.stack.width != 100 {
+		t.Errorf("page width = %v, want 100", v.continuous.stack.width)
+	}
+	if capW != 100 || capH != 100*continuousCapHeightFactor {
+		t.Errorf("SetDisplayCap(%d, %d), want (100, %d)", capW, capH, 100*continuousCapHeightFactor)
+	}
+	if !v.topBar.widthDropdown.Visible() || v.topBar.fitDropdown.Visible() {
+		t.Error("continuous: want width dropdown shown, fit hidden")
+	}
+}
+
+func TestView_Continuous_DefaultWidthIsHalf(t *testing.T) {
+	v, _, _ := newContinuousTestView(t, 10, PageDisplayContinuous)
+	if v.continuous.stack.width != 50 {
+		t.Errorf("page width = %v, want 50", v.continuous.stack.width)
+	}
+}

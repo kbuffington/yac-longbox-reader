@@ -48,6 +48,8 @@ type continuousArea struct {
 	// on a later page -- a resume near the end mustn't mark read. -1 none.
 	pinnedPage int
 	reported   int
+	// width is the page width setting (share of viewport width).
+	width ContinuousWidth
 
 	onZoneTapped    func(zone tapZone)
 	onScrolled      func(deltaY float32)
@@ -81,7 +83,7 @@ func (c *continuousArea) Open(total, page int) {
 	c.Release()
 	c.stack = newPageStack(total)
 	size := c.Size()
-	c.stack.setWidth(continuousPageWidth(size.Width, size.Height))
+	c.stack.setWidth(continuousPageWidth(size.Width, c.width))
 	c.reported = -1
 	c.pendingPage = page
 	c.pinnedPage = page
@@ -227,6 +229,16 @@ func (c *continuousArea) SetOverlayVisible(visible bool) {
 	setVisible(c.dismissOverlay, visible)
 }
 
+// SetWidth changes the page width setting, keeping the same content at
+// the top.
+func (c *continuousArea) SetWidth(cw ContinuousWidth) {
+	c.width = cw
+	if c.stack == nil {
+		return
+	}
+	c.reanchor(func() { c.stack.setWidth(continuousPageWidth(c.Size().Width, cw)) })
+}
+
 // Resize reflows for the new width, keeping the same content at the top.
 func (c *continuousArea) Resize(size fyne.Size) {
 	changed := size != c.Size()
@@ -234,7 +246,7 @@ func (c *continuousArea) Resize(size fyne.Size) {
 	if !changed || c.stack == nil {
 		return
 	}
-	c.reanchor(func() { c.stack.setWidth(continuousPageWidth(size.Width, size.Height)) })
+	c.reanchor(func() { c.stack.setWidth(continuousPageWidth(size.Width, c.width)) })
 }
 
 func (c *continuousArea) Tapped(e *fyne.PointEvent) {

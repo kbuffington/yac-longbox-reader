@@ -9,12 +9,13 @@ import (
 	"fyne.io/fyne/v2/test"
 )
 
-// newTestContinuousArea returns a 100x300 area (page width 100) whose
-// fetches are recorded in *fetched.
+// newTestContinuousArea returns a 100x300 full-width area (page width
+// 100) whose fetches are recorded in *fetched.
 func newTestContinuousArea(t *testing.T) (*continuousArea, *[]int) {
 	t.Helper()
 	_ = test.NewApp()
 	c := newContinuousArea(color.Black, nil)
+	c.SetWidth(ContinuousWidthFull)
 	var fetched []int
 	c.onFetch = func(_, page int) { fetched = append(fetched, page) }
 	c.Resize(fyne.NewSize(100, 300))
@@ -143,5 +144,17 @@ func TestContinuousArea_JumpPinsPageEvenWhenClamped(t *testing.T) {
 	}
 	if c.ScrollBy(1e6) {
 		t.Error("second ScrollBy at bottom = true, want false")
+	}
+}
+
+func TestContinuousArea_SetWidth_ReflowsKeepingTopPage(t *testing.T) {
+	c, _ := newTestContinuousArea(t)
+	c.Open(20, 3)
+	c.SetWidth(ContinuousWidthHalf)
+	if c.stack.width != 50 {
+		t.Errorf("page width = %v, want 50", c.stack.width)
+	}
+	if got := c.stack.pageAt(c.offset); got != 3 {
+		t.Errorf("top page = %d, want 3", got)
 	}
 }

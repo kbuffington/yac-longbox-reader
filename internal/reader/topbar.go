@@ -21,6 +21,10 @@ var dropdownPagesPerScreenOptions = []string{"1 page", "2 pages", "2 pages, firs
 // dropdownFitOptions is the fit selector's option list, in FitMode order.
 var dropdownFitOptions = []string{"Fit height", "Fit width", "Fit both"}
 
+// dropdownWidthOptions is continuous mode's width selector, in
+// ContinuousWidth order.
+var dropdownWidthOptions = []string{"50% width", "66% width", "Full width"}
+
 // topBarDividerHeight/topBarDividerColor are a thin line along topBar's
 // bottom edge that separates it from the page content below.
 const topBarDividerHeight float32 = 1
@@ -70,30 +74,54 @@ type topBar struct {
 	widget.BaseWidget
 	mangaBtn      *mangaButton
 	fitDropdown   *dropdown.Dropdown
+	widthDropdown *dropdown.Dropdown
 	pagesDropdown *dropdown.Dropdown
 	settingsBtn   *settingsButton
 	divider       *canvas.Rectangle
 	content       fyne.CanvasObject
 }
 
-// newTopBar builds a topBar seeded with the pages-per-screen and fit
-// dropdowns' initial selections and wired to their callbacks.
-func newTopBar(mode PageDisplayMode, fit FitMode, onSettings func(), onPagesChanged func(mode PageDisplayMode), onFitChanged func(fit FitMode)) *topBar {
+// topBarOptions seeds newTopBar's dropdowns; nil callbacks are no-ops.
+type topBarOptions struct {
+	Mode           PageDisplayMode
+	Fit            FitMode
+	Width          ContinuousWidth
+	OnSettings     func()
+	OnPagesChanged func(mode PageDisplayMode)
+	OnFitChanged   func(fit FitMode)
+	OnWidthChanged func(width ContinuousWidth)
+}
+
+// newTopBar builds a topBar seeded with opts' dropdown selections. The
+// fit and continuous-width dropdowns share a slot (see SetContinuous).
+func newTopBar(opts topBarOptions) *topBar {
 	t := &topBar{}
 
-	t.fitDropdown = dropdown.New(dropdownFitOptions, int(fit), dropdown.Dark, true, func(i int) {
-		onFitChanged(FitMode(i))
+	t.fitDropdown = dropdown.New(dropdownFitOptions, int(opts.Fit), dropdown.Dark, true, func(i int) {
+		if opts.OnFitChanged != nil {
+			opts.OnFitChanged(FitMode(i))
+		}
 	})
 	t.fitDropdown.SetOptionIcons(fitIcons)
 
-	t.pagesDropdown = dropdown.New(dropdownPagesPerScreenOptions, int(mode), dropdown.Dark, true, func(i int) {
-		onPagesChanged(PageDisplayMode(i))
+	t.widthDropdown = dropdown.New(dropdownWidthOptions, int(opts.Width), dropdown.Dark, true, func(i int) {
+		if opts.OnWidthChanged != nil {
+			opts.OnWidthChanged(ContinuousWidth(i))
+		}
+	})
+	t.widthDropdown.SetOptionIcons(continuousWidthIcons)
+
+	t.pagesDropdown = dropdown.New(dropdownPagesPerScreenOptions, int(opts.Mode), dropdown.Dark, true, func(i int) {
+		if opts.OnPagesChanged != nil {
+			opts.OnPagesChanged(PageDisplayMode(i))
+		}
 	})
 	t.pagesDropdown.SetOptionIcons(pageDisplayIcons)
-	t.settingsBtn = newSettingsButton(onSettings)
+	t.settingsBtn = newSettingsButton(opts.OnSettings)
 
 	t.mangaBtn = newMangaButton(false, nil) // View wires onTapped/active (see newView)
-	right := container.NewHBox(t.fitDropdown, t.pagesDropdown, t.mangaBtn, t.settingsBtn)
+	t.SetContinuous(opts.Mode == PageDisplayContinuous)
+	right := container.NewHBox(t.fitDropdown, t.widthDropdown, t.pagesDropdown, t.mangaBtn, t.settingsBtn)
 	bar := container.NewBorder(nil, nil, nil, right)
 	mutedBar := container.NewThemeOverride(bar, overlayBarColors{theme.DefaultTheme()})
 	padded := container.New(layout.NewCustomPaddedLayout(progressBarPadding, progressBarPadding, progressBarPadding, progressBarPadding), mutedBar)
@@ -108,10 +136,11 @@ func newTopBar(mode PageDisplayMode, fit FitMode, onSettings func(), onPagesChan
 	return t
 }
 
-// SetFitVisible shows the fit dropdown only for paged (non-continuous)
-// display.
-func (t *topBar) SetFitVisible(visible bool) {
-	setVisible(t.fitDropdown, visible)
+// SetContinuous shows the width dropdown in continuous mode and the fit
+// dropdown otherwise.
+func (t *topBar) SetContinuous(continuous bool) {
+	setVisible(t.fitDropdown, !continuous)
+	setVisible(t.widthDropdown, continuous)
 }
 
 func (t *topBar) CreateRenderer() fyne.WidgetRenderer {
