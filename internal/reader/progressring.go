@@ -14,9 +14,7 @@ import (
 // progressRingDiameter is the ring's fixed outer size in both dimensions.
 const progressRingDiameter float32 = 40
 
-// progressRingThickness is the stroke width requested by design -- the
-// circle's drawn radius (progressRingRadius) is set so this stroke's
-// outer edge lands exactly on progressRingDiameter's boundary.
+// progressRingThickness is the ring's stroke width.
 const progressRingThickness float32 = 6
 
 // progressRingOpacity is the ring stroke's alpha, applied via SVG's
@@ -41,12 +39,22 @@ const progressRingSideInset float32 = 46
 const progressRingPageTextSize float32 = 10
 const progressRingPageTextSizeStandalone float32 = 13
 
-// ringSegmentsPerFullCircle is the number of straight-line chords used
-// to approximate a full 360-degree ring; a partial ring uses
-// proportionally fewer, keeping chord length (and so visual smoothness)
-// roughly constant regardless of fraction. At this widget's 40px size,
-// 128 segments around the full circle is far finer than the eye can
-// resolve.
+// progressRingTrackColor/progressRingTrackOpacity draw a full ring behind
+// the progress ring (same geometry) so it reads on light page art.
+// progressRingShadowColor is the page number's drop shadow, offset by
+// progressRingShadowOffset (left, down); shown only under white text.
+const (
+	progressRingTrackColor   = "#000000"
+	progressRingTrackOpacity = 0.4
+)
+
+var progressRingShadowColor = color.NRGBA{R: 0x40, G: 0x40, B: 0x40, A: 0x99}
+
+const progressRingShadowOffset float32 = 1
+
+// ringSegmentsPerFullCircle is chords per full circle; partial rings use
+// proportionally fewer, keeping smoothness constant. Far finer than
+// visible at 40px.
 const ringSegmentsPerFullCircle = 128
 
 // progressRingCompressionStart is the real fraction at which
@@ -66,16 +74,12 @@ const progressRingCompressionCap = 0.96
 // (fyne-io/oksvg) only parses rgb(), hsl(), #hex, and named colors --
 // rgba(...) fails to parse and aborts rendering the whole ring.
 //
-// The arc is an explicit polyline of points this function computes
-// itself (clockwise from 12 o'clock, or counter-clockwise when
-// counterClockwise -- manga mode). Fyne renders circles counter-clockwise
-// so we took this approach instead.
+// The arc is a computed polyline (clockwise from 12 o'clock;
+// counter-clockwise for manga), since Fyne's circles can't be partially
+// stroked in a chosen direction.
 //
-// fraction is run through progressRingDisplayFraction first, not drawn
-// as-is: a fully round cap at both ends means a long comic's last handful
-// of pages would read as "done" before it actually is, once the
-// mathematical endpoint gets close enough to the start for the caps' own
-// radius to visually bridge the remaining gap.
+// fraction goes through progressRingDisplayFraction so the round end caps
+// don't visually close the ring before the last page.
 func ringSVG(fraction float64, ringColor string, opacity float64, counterClockwise bool) []byte {
 	fraction = progressRingDisplayFraction(fraction)
 	center := float64(progressRingDiameter) / 2
@@ -112,14 +116,10 @@ func ringSVG(fraction float64, ringColor string, opacity float64, counterClockwi
 	))
 }
 
-// progressRingDisplayFraction maps a real progress fraction to what the
-// ring actually draws. Below progressRingCompressionStart it's the
-// identity. From there up to (but not including) 1.0, the remaining
-// real progress is compressed into the much narrower
-// [progressRingCompressionStart, progressRingCompressionCap) visual
-// range, so the ring always keeps a visible gap at its round end cap
-// until the comic is genuinely finished. Exactly at fraction == 1, the
-// ring jumps straight to a full closed circle.
+// progressRingDisplayFraction is the identity up to
+// progressRingCompressionStart; the rest of real progress (short of 1) is
+// squeezed into [Start, Cap), so the ring keeps a visible gap until the
+// comic is actually finished. Exactly 1 draws a full circle.
 func progressRingDisplayFraction(fraction float64) float64 {
 	if fraction >= 1 {
 		return 1
@@ -140,33 +140,33 @@ func progressRingDisplayFraction(fraction float64) float64 {
 // package (see backbutton.go's backArrowIcons).
 type progressRing struct {
 	widget.BaseWidget
-	image    *canvas.Image
-	pageText *canvas.Text
+	track      *canvas.Image
+	image      *canvas.Image
+	pageShadow *canvas.Text
+	pageText   *canvas.Text
 
 	fraction float64 // 0 < fraction <= 1; see SetProgress
 
 	// counterClockwise fills from 12 o'clock leftward -- manga mode.
 	counterClockwise bool
 
-	// pageWhite mirrors View.backgroundBlack negated (!backgroundBlack);
-	// the ring's actual drawn color is derived as its opposite
-	// (backgroundColor(!pageWhite) in spirit -- here, "white"/"black"
-	// passed to ringSVG), same as backButton.colors() does for its own
-	// icon color. pageText uses the same color.White/color.Black pairing,
-	// via layoutPageText/SetPageBackgroundWhite.
+	// pageWhite is !View.backgroundBlack; the ring and page number draw
+	// in the opposite color (black on white), like backButton.
 	pageWhite bool
 }
 
-// newProgressRing builds a progressRing starting with no progress shown
-// which is harmless, since View.newView always calls SetProgress before
-// the ring is ever actually displayed (see showSpread).
-// pageWhite seeds the initial contrast color.
+// newProgressRing starts at zero progress; newView sets it before first
+// display. pageWhite seeds the contrast color.
 func newProgressRing(pageWhite bool) *progressRing {
 	r := &progressRing{
-		image:     canvas.NewImageFromResource(nil),
-		pageText:  canvas.NewText("", pageTextColor(pageWhite)),
-		pageWhite: pageWhite,
+		track: canvas.NewImageFromResource(fyne.NewStaticResource("progressRingTrack.svg",
+			ringSVG(1, progressRingTrackColor, progressRingTrackOpacity, false))),
+		image:      canvas.NewImageFromResource(nil),
+		pageShadow: canvas.NewText("", progressRingShadowColor),
+		pageText:   canvas.NewText("", pageTextColor(pageWhite)),
+		pageWhite:  pageWhite,
 	}
+	r.track.FillMode = canvas.ImageFillContain
 	r.image.FillMode = canvas.ImageFillContain
 	r.pageText.TextSize = progressRingPageTextSize
 	r.refreshImage()
@@ -175,19 +175,10 @@ func newProgressRing(pageWhite bool) *progressRing {
 	return r
 }
 
-// refreshImage regenerates the ring's SVG from the widget's current
-// fraction/pageWhite and pushes it to the backing canvas.Image.
-//
-// The resource name is derived from (fraction, ringColor) rather than a
-// fixed constant: Fyne's SVG raster cache
-// (fyne.io/fyne/v2/internal/cache.GetSvg/SetSvg) keys purely by resource
-// Name() + pixel size, not content, so reusing one fixed name across
-// every call would make Fyne keep serving back whichever frame it
-// rasterized first -- the ring would visually never update on ordinary
-// page turns (confirmed against real behavior: it only appeared to
-// "update once" after something else, like opening/closing a dialog,
-// happened to force a resize-driven cache miss). A name that changes
-// whenever the content does forces a real re-rasterization every time.
+// refreshImage regenerates the ring SVG. The resource name encodes the
+// content because Fyne's SVG raster cache keys by Name() + size, not
+// content -- a fixed name keeps serving the first frame, so the ring
+// never updates on page turns.
 func (r *progressRing) refreshImage() {
 	ringColor := "white"
 	if r.pageWhite {
@@ -199,8 +190,7 @@ func (r *progressRing) refreshImage() {
 }
 
 // SetProgress updates the ring's fill fraction (0 < fraction <= 1) --
-// called from View.showSpread alongside progressBar.SetCurrentPage, so
-// both stay in lockstep.
+// called from View.showSpread alongside progressBar.SetCurrentPage.
 func (r *progressRing) SetProgress(fraction float64) {
 	if fraction == r.fraction {
 		return
@@ -218,10 +208,8 @@ func (r *progressRing) SetCounterClockwise(ccw bool) {
 	r.refreshImage()
 }
 
-// SetPage updates the page number shown centered inside the ring,
-// 1-based (matching progressBar.SetCurrentPage's own page+1 display
-// convention) -- called from View.showSpread alongside SetProgress, so
-// both stay in lockstep on every page turn.
+// SetPage updates the centered page number, 1-based like progressBar --
+// called from View.showSpread alongside SetProgress.
 func (r *progressRing) SetPage(page int) {
 	text := fmt.Sprintf("%d", page+1)
 	if text == r.pageText.Text {
@@ -231,10 +219,8 @@ func (r *progressRing) SetPage(page int) {
 	r.layoutPageText()
 }
 
-// pageTextColor mirrors refreshImage's own ringColor logic: the ring
-// (and its centered page number) are drawn in whichever of black/white
-// contrasts with the page background, not whichever pageWhite literally
-// names.
+// pageTextColor is black/white, contrasting with the page -- same rule as
+// refreshImage's ringColor.
 func pageTextColor(pageWhite bool) color.Color {
 	if pageWhite {
 		return color.Black
@@ -246,47 +232,45 @@ func pageTextColor(pageWhite bool) color.Color {
 // progressRingDiameter x progressRingDiameter box, sized to its own
 // current text's natural MinSize -- called whenever that text (or its
 // size/style) changes, since resizing to fit new content is not
-// something a bare canvas.Refresh() does on its own.
+// something a bare canvas.Refresh() does on its own. Also syncs
+// pageShadow to pageText, offset down-left, shown only under white text.
 func (r *progressRing) layoutPageText() {
 	textSize := r.pageText.MinSize()
-	r.pageText.Resize(textSize)
-	r.pageText.Move(fyne.NewPos(
+	pos := fyne.NewPos(
 		(progressRingDiameter-textSize.Width)/2,
 		(progressRingDiameter-textSize.Height)/2,
-	))
+	)
+	r.pageText.Resize(textSize)
+	r.pageText.Move(pos)
 	r.pageText.Refresh()
+
+	r.pageShadow.Text = r.pageText.Text
+	r.pageShadow.TextSize = r.pageText.TextSize
+	r.pageShadow.Resize(textSize)
+	r.pageShadow.Move(pos.Add(fyne.NewPos(-progressRingShadowOffset, progressRingShadowOffset)))
+	setVisible(r.pageShadow, r.pageText.Visible() && !r.pageWhite)
+	r.pageShadow.Refresh()
 }
 
-// SetShowPageNumber shows or hides the page-number text centered inside
-// the ring -- the "Always show page number" Reading Setting. Independent
-// of SetShowRing: either can be on while the other is off (e.g. the ring
-// circle hidden but its page number still shown), since image and
-// pageText are each individually Hidden/Shown, and Fyne's canvas painter
-// skips drawing a hidden object regardless of whether its (visible)
-// parent widget still returns it from Objects(). What both share is the
-// progressRing widget's own overall Show()/Hide() -- see
-// View.refreshProgressRingVisibility, which shows the widget whenever
-// either setting is on (and hides it unconditionally while the reader's
-// bars are up, regardless of either setting).
+// SetShowPageNumber shows/hides the page number -- the "Always show page
+// number" setting. Independent of SetShowRing (each child hides on its
+// own); the widget itself is shown whenever either is on, and hidden while
+// the bars are up (see View.showProgressRingWanted).
 func (r *progressRing) SetShowPageNumber(show bool) {
 	if show {
 		r.pageText.Show()
 	} else {
 		r.pageText.Hide()
 	}
+	r.layoutPageText()
 }
 
-// SetShowRing shows or hides the progress circle itself -- the "Show
-// circular progress bar" Reading Setting. See SetShowPageNumber's doc
-// comment for how this composes with that independent setting.
-//
-// Also resizes pageText between progressRingPageTextSize/
-// progressRingPageTextSizeStandalone to match: whether the ring is
-// currently shown determines the page number's font size regardless of
-// pageText's own visibility, so it's already correctly sized if
-// SetShowPageNumber(true) is called later, or if the ring is toggled
-// back on/off while the page number is already showing.
+// SetShowRing shows/hides the ring and its track -- the "Show circular
+// progress bar" setting. Also switches pageText between the ringed and
+// standalone font sizes regardless of pageText's visibility, so it's
+// correctly sized whenever it's shown.
 func (r *progressRing) SetShowRing(show bool) {
+	setVisible(r.track, show)
 	if show {
 		r.image.Show()
 		r.pageText.TextSize = progressRingPageTextSize
@@ -323,7 +307,7 @@ type progressRingRenderer struct {
 }
 
 func (rr *progressRingRenderer) Objects() []fyne.CanvasObject {
-	return []fyne.CanvasObject{rr.ring.image, rr.ring.pageText}
+	return []fyne.CanvasObject{rr.ring.track, rr.ring.image, rr.ring.pageShadow, rr.ring.pageText}
 }
 
 func (rr *progressRingRenderer) MinSize() fyne.Size {
@@ -331,6 +315,8 @@ func (rr *progressRingRenderer) MinSize() fyne.Size {
 }
 
 func (rr *progressRingRenderer) Layout(size fyne.Size) {
+	rr.ring.track.Resize(size)
+	rr.ring.track.Move(fyne.NewPos(0, 0))
 	rr.ring.image.Resize(size)
 	rr.ring.image.Move(fyne.NewPos(0, 0))
 	rr.ring.layoutPageText()

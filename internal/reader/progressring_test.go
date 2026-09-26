@@ -414,3 +414,43 @@ func TestBottomCornerLayout_Left_PositionsObjectAtInsetFromBottomLeft(t *testing
 		t.Errorf("Position() = %v, want (50, %v)", got, wantY)
 	}
 }
+
+func TestProgressRing_Track_FollowsShowRing(t *testing.T) {
+	r := newProgressRing(false)
+	r.SetShowRing(true)
+	if !r.track.Visible() {
+		t.Error("track hidden with ring shown")
+	}
+	r.SetShowRing(false)
+	if r.track.Visible() {
+		t.Error("track visible with ring hidden")
+	}
+}
+
+func TestProgressRing_PageShadow_OffsetDownLeftUnderWhiteText(t *testing.T) {
+	r := newProgressRing(false) // black page -> white text
+	r.SetPage(41)
+	if !r.pageShadow.Visible() || r.pageShadow.Text != "42" || r.pageShadow.TextSize != r.pageText.TextSize {
+		t.Fatalf("shadow = visible %v text %q size %v, want visible \"42\" %v", r.pageShadow.Visible(), r.pageShadow.Text, r.pageShadow.TextSize, r.pageText.TextSize)
+	}
+	want := r.pageText.Position().Add(fyne.NewPos(-progressRingShadowOffset, progressRingShadowOffset))
+	if got := r.pageShadow.Position(); got != want {
+		t.Errorf("shadow position = %v, want %v", got, want)
+	}
+}
+
+func TestProgressRing_PageShadow_HiddenUnderBlackTextOrHiddenNumber(t *testing.T) {
+	r := newProgressRing(true) // white page -> black text
+	r.SetPage(0)
+	if r.pageShadow.Visible() {
+		t.Error("shadow visible under black text")
+	}
+	r.SetPageBackgroundWhite(false)
+	if !r.pageShadow.Visible() {
+		t.Error("shadow hidden after switching to white text")
+	}
+	r.SetShowPageNumber(false)
+	if r.pageShadow.Visible() {
+		t.Error("shadow visible with page number hidden")
+	}
+}
