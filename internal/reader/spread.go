@@ -112,11 +112,13 @@ type spreadResolution struct {
 // resolveArbitrary resolves the spread containing an arbitrary jump
 // target, with a wide-page override (isWidePage). If target lands as a
 // pair's right member, target is fetched and checked first -- a jump
-// must land on the actual requested page, not its pairing partner, so
-// no forward indicator applies there. Otherwise (target is left, or no
-// right candidate): standard left-first resolution, indicator whichever
-// side is wide. Callers: only once mode is two-page and auto-detect is
-// on (see view.go's turnToSpread).
+// must land on the actual requested page, not its pairing partner. A
+// wide target shows alone; a wide partner means target can't pair
+// backward, so it starts its own spread (pairFrom, same as stepping past
+// the wide page). Otherwise (target is left, or no right candidate):
+// standard left-first resolution -- a wide left shows alone, a wide
+// right shows the indicator. Callers: only once mode is two-page and
+// auto-detect is on (see view.go's turnToSpread).
 func resolveArbitrary(mode PageDisplayMode, total, target int, fetchLeft, peekRight func(int) (image.Image, error)) (spreadResolution, error) {
 	left, right, hasRight := spreadFor(mode, total, target)
 
@@ -141,7 +143,7 @@ func resolveArbitrary(mode PageDisplayMode, total, target int, fetchLeft, peekRi
 			leftFailed = true
 		}
 		if isWidePage(leftImg) {
-			return spreadResolution{left: target, leftImg: targetImg, leftFailed: targetFailed}, nil
+			return pairFrom(total, target, targetImg, targetFailed, peekRight)
 		}
 		return spreadResolution{left: left, right: target, leftImg: leftImg, rightImg: targetImg,
 			hasRight: true, leftFailed: leftFailed, rightFailed: targetFailed}, nil
@@ -159,7 +161,7 @@ func resolveArbitrary(mode PageDisplayMode, total, target int, fetchLeft, peekRi
 		return spreadResolution{left: left, leftImg: leftImg, leftFailed: leftFailed}, nil
 	}
 	if isWidePage(leftImg) {
-		return spreadResolution{left: left, right: right, leftImg: leftImg, showMore: true, leftFailed: leftFailed}, nil
+		return spreadResolution{left: left, leftImg: leftImg, leftFailed: leftFailed}, nil
 	}
 
 	rightImg, err := peekRight(right)
@@ -197,6 +199,13 @@ func resolveFrom(mode PageDisplayMode, total, anchor int, fetchLeft, peekRight f
 	if mode == PageDisplayTwoPageCover && anchor == 0 {
 		return spreadResolution{left: 0, leftImg: leftImg, leftFailed: leftFailed}, nil
 	}
+	return pairFrom(total, anchor, leftImg, leftFailed, peekRight)
+}
+
+// pairFrom resolves the spread starting at anchor, whose image is already
+// fetched: a wide anchor shows alone; otherwise it pairs with anchor+1,
+// or shows the indicator if anchor+1 is wide.
+func pairFrom(total, anchor int, leftImg image.Image, leftFailed bool, peekRight func(int) (image.Image, error)) (spreadResolution, error) {
 	if isWidePage(leftImg) {
 		return spreadResolution{left: anchor, leftImg: leftImg, leftFailed: leftFailed}, nil
 	}

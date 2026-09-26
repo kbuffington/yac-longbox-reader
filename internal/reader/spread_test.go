@@ -164,17 +164,17 @@ func TestResolveArbitrary_NormalPair_NeitherWide(t *testing.T) {
 	}
 }
 
-// TestResolveArbitrary_LeftWide_ShownAloneWithIndicator_RightNeverFetched:
-// left is wide and there's a right candidate (page 1) -- shown alone,
-// but with the indicator, since page 1 still exists one step away.
-func TestResolveArbitrary_LeftWide_ShownAloneWithIndicator_RightNeverFetched(t *testing.T) {
+// TestResolveArbitrary_LeftWide_ShownAloneNoIndicator_RightNeverFetched:
+// left is wide -- shown alone, full width, with no indicator (the
+// indicator means the *next* page is wide, which page 1 isn't).
+func TestResolveArbitrary_LeftWide_ShownAloneNoIndicator_RightNeverFetched(t *testing.T) {
 	f := &fetchTracker{pages: map[int]image.Image{0: wideTestImage(), 1: tallTestImage()}}
 	res, err := resolveArbitrary(PageDisplayTwoPage, 4, 0, f.fetch, f.fetch)
 	if err != nil {
 		t.Fatalf("resolveArbitrary() error = %v", err)
 	}
-	if res.left != 0 || res.right != 1 || res.hasRight || !res.showMore {
-		t.Errorf("resolveArbitrary() = %+v, want left=0 right=1 hasRight=false showMore=true", res)
+	if res.left != 0 || res.hasRight || res.showMore {
+		t.Errorf("resolveArbitrary() = %+v, want left=0 hasRight=false showMore=false", res)
 	}
 	for _, c := range f.calls {
 		if c == 1 {
@@ -207,9 +207,34 @@ func TestResolveArbitrary_TargetIsRightAndWide_ShowsTargetDirectly(t *testing.T)
 
 // TestResolveArbitrary_TargetIsRightNotWideButLeftPartnerWide: target
 // itself isn't wide, but its would-be pairing partner (left) is -- can't
-// pair, so target still shows alone directly (no indicator: nothing to
-// point backward at).
+// pair backward, so target starts its own spread, pairing forward exactly
+// like stepping past the wide page would (resolveFrom(target)).
 func TestResolveArbitrary_TargetIsRightNotWideButLeftPartnerWide(t *testing.T) {
+	f := &fetchTracker{pages: map[int]image.Image{1: wideTestImage(), 2: tallTestImage(), 3: tallTestImage()}}
+	res, err := resolveArbitrary(PageDisplayTwoPageCover, 23, 2, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveArbitrary() error = %v", err)
+	}
+	if res.left != 2 || res.right != 3 || !res.hasRight || res.showMore {
+		t.Errorf("resolveArbitrary() = %+v, want left=2 right=3 hasRight=true showMore=false", res)
+	}
+}
+
+// ...and if that forward partner is itself wide, target shows with the
+// indicator, again matching resolveFrom(target).
+func TestResolveArbitrary_TargetIsRightLeftPartnerWide_NextWide_ShowsIndicator(t *testing.T) {
+	f := &fetchTracker{pages: map[int]image.Image{1: wideTestImage(), 2: tallTestImage(), 3: wideTestImage()}}
+	res, err := resolveArbitrary(PageDisplayTwoPageCover, 23, 2, f.fetch, f.fetch)
+	if err != nil {
+		t.Fatalf("resolveArbitrary() error = %v", err)
+	}
+	if res.left != 2 || res.right != 3 || res.hasRight || !res.showMore {
+		t.Errorf("resolveArbitrary() = %+v, want left=2 right=3 hasRight=false showMore=true", res)
+	}
+}
+
+// ...and as the book's true last page, target shows alone.
+func TestResolveArbitrary_TargetIsRightLeftPartnerWide_LastPage_Alone(t *testing.T) {
 	f := &fetchTracker{pages: map[int]image.Image{21: wideTestImage(), 22: tallTestImage()}}
 	res, err := resolveArbitrary(PageDisplayTwoPageCover, 23, 22, f.fetch, f.fetch)
 	if err != nil {
