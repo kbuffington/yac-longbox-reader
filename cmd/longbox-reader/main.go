@@ -39,6 +39,10 @@ type application struct {
 	libraryView *library.View
 	quit        func()
 
+	// readerView is the Reader view while it's the window's content, nil
+	// otherwise -- window focus changes are forwarded to it (click shield).
+	readerView *reader.View
+
 	// currentComic is whichever comic is currently open in the Reader
 	// view (the zero value while none is), set by openComicInReader --
 	// onSkipComic reads its Hash to find the neighboring comic to open
@@ -99,6 +103,7 @@ func (a *application) openLibrary(dir, name string) {
 		BackdropCacheDir:         config.BackdropCacheDir(),
 	})
 	a.win.SetContent(a.libraryView.CanvasObject())
+	a.readerView = nil
 	applyTitleBarDarkMode(a.cfg.LibraryBlackBackground)
 }
 
@@ -468,6 +473,7 @@ func (a *application) openComicInReader(c yacreader.Comic, landOnLastPageIfRead 
 
 	loading := reader.NewLoading(title, coverPath, a.win, a.cfg.ReaderBackgroundBlack, fyne.Do)
 	a.win.SetContent(loading.CanvasObject())
+	a.readerView = nil
 	applyTitleBarDarkMode(a.cfg.ReaderBackgroundBlack)
 
 	a.worker.Submit(func() (any, error) {
@@ -530,6 +536,7 @@ func (a *application) openComicInReader(c yacreader.Comic, landOnLastPageIfRead 
 				OnSetCursorVisible:           setSystemCursorVisible,
 			})
 			a.win.SetContent(view.CanvasObject())
+			a.readerView = view
 			a.win.SetTitle(windowTitleForComic(c))
 			applyTitleBarDarkMode(a.cfg.ReaderBackgroundBlack)
 			if mangaErr != nil {
@@ -557,6 +564,7 @@ func (a *application) onOpenUnindexedComic(folderPath, fileName, hash string) {
 
 	loading := reader.NewLoading(title, "", a.win, a.cfg.ReaderBackgroundBlack, fyne.Do)
 	a.win.SetContent(loading.CanvasObject())
+	a.readerView = nil
 	applyTitleBarDarkMode(a.cfg.ReaderBackgroundBlack)
 
 	a.worker.Submit(func() (any, error) {
@@ -615,6 +623,7 @@ func (a *application) onOpenUnindexedComic(folderPath, fileName, hash string) {
 				OnSetCursorVisible:           setSystemCursorVisible,
 			})
 			a.win.SetContent(view.CanvasObject())
+			a.readerView = view
 			a.win.SetTitle(title + " - " + appTitle)
 			applyTitleBarDarkMode(a.cfg.ReaderBackgroundBlack)
 			if mangaErr != nil {
@@ -777,6 +786,7 @@ func (a *application) mangaModeSaver(hash, folderPath string, folderHashes []str
 func (a *application) backToLibrary() {
 	a.libraryView.Refresh()
 	a.win.SetContent(a.libraryView.CanvasObject())
+	a.readerView = nil
 	a.win.SetTitle(appTitle)
 	applyTitleBarDarkMode(a.cfg.LibraryBlackBackground)
 }
@@ -877,6 +887,19 @@ func main() {
 	} else {
 		win.Resize(fyne.NewSize(1024, 768))
 	}
+
+	// Fyne's desktop driver reports window focus changes as
+	// foreground/background lifecycle events.
+	fyneApp.Lifecycle().SetOnExitedForeground(func() {
+		if a.readerView != nil {
+			a.readerView.WindowFocusLost()
+		}
+	})
+	fyneApp.Lifecycle().SetOnEnteredForeground(func() {
+		if a.readerView != nil {
+			a.readerView.WindowFocusGained()
+		}
+	})
 
 	win.SetOnClosed(func() {
 		// Skip recording anything while fullscreen (the Reader's F

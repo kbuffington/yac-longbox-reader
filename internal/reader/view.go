@@ -254,6 +254,11 @@ type View struct {
 
 	// lastScrollPageTurn is when pageAreaScrolled last turned a page
 	lastScrollPageTurn time.Time
+
+	// clickShield eats the click that refocuses the window; shieldTimer
+	// is its post-focus grace period (see WindowFocusGained).
+	clickShield *clickShield
+	shieldTimer *time.Timer
 }
 
 // Options groups New's construction-time configuration: the comic being
@@ -474,7 +479,8 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	// its visibility (syncContinueIndicator) isn't just show/hide-driven.
 	continueIndicatorLayer := container.New(edgeCenterLayout{side: continueIndicatorRight, margin: continueIndicatorEdgeMargin}, v.continueIndicator)
 	continuePrevIndicatorLayer := container.New(edgeCenterLayout{side: continueIndicatorLeft, margin: continueIndicatorEdgeMargin}, v.continuePrevIndicator)
-	v.container = container.NewStack(v.pageArea, v.continuous, v.barsLayer, v.ringLayer, continueIndicatorLayer, continuePrevIndicatorLayer, backLayer)
+	v.clickShield = newClickShield()
+	v.container = container.NewStack(v.pageArea, v.continuous, v.barsLayer, v.ringLayer, continueIndicatorLayer, continuePrevIndicatorLayer, backLayer, v.clickShield)
 
 	v.topBar.mangaBtn.onTapped = v.openMangaDialog
 	v.applyMangaChrome()
@@ -1556,6 +1562,9 @@ func (v *View) closeComicThen(then func()) {
 	if v.resizeDebounceTimer != nil {
 		v.resizeDebounceTimer.Stop()
 	}
+	if v.shieldTimer != nil {
+		v.shieldTimer.Stop()
+	}
 	v.pageGIFLeft.Stop()
 	v.pageGIFLeft.Hide()
 	v.pageGIFRight.Stop()
@@ -1570,6 +1579,31 @@ func (v *View) closeComicThen(then func()) {
 				dialog.ShowError(err, v.win)
 			}
 			then()
+		})
+	})
+}
+
+// WindowFocusLost shows the click shield, so the click that refocuses
+// the window doesn't act on the Reader.
+func (v *View) WindowFocusLost() {
+	if v.shieldTimer != nil {
+		v.shieldTimer.Stop()
+	}
+	v.clickShield.Show()
+}
+
+// WindowFocusGained hides the shield after clickShieldGrace unless the
+// activating click's press has landed on it (it then hides on release),
+// so focus regained without a click doesn't eat the next one.
+func (v *View) WindowFocusGained() {
+	if v.shieldTimer != nil {
+		v.shieldTimer.Stop()
+	}
+	v.shieldTimer = time.AfterFunc(clickShieldGrace, func() {
+		v.dispatch(func() {
+			if !v.clickShield.pressed {
+				v.clickShield.Hide()
+			}
 		})
 	})
 }
