@@ -96,6 +96,10 @@ type Engine interface {
 	ScanFolder(folderPath string, knownDirs, knownFiles map[string]bool) (localscan.Result, error)
 	OpenUnindexedComic(folderPath, fileName, hash string) (image.Image, error)
 	UnindexedComicPath(folderPath, fileName string) string
+	// SetUnindexedRead/ClearUnindexedProgress: local-only read/unread for
+	// an unindexed comic (pushed to library.ydb once it's indexed).
+	SetUnindexedRead(hash string, numPages int) error
+	ClearUnindexedProgress(hash string) error
 	// ComicArchivePath: see backdrop.go's showBackdrop.
 	ComicArchivePath(hash string) (path string, ok bool, err error)
 }
@@ -1740,11 +1744,21 @@ const (
 // "Mark as read" while c isn't already read, "Mark as unread" once c
 // has progress (c.HasBeenOpened).
 func comicMenuItems(c yacreader.Comic, onMarkRead, onClearProgress func()) []*fyne.MenuItem {
+	return readMenuItems(c.Read, c.HasBeenOpened, onMarkRead, onClearProgress)
+}
+
+// unindexedComicMenuItems is comicMenuItems for an unindexed comic, where
+// "has progress" is a local progress row (HasProgress).
+func unindexedComicMenuItems(uc UnindexedComic, onMarkRead, onClearProgress func()) []*fyne.MenuItem {
+	return readMenuItems(uc.HasProgress && uc.Read, uc.HasProgress, onMarkRead, onClearProgress)
+}
+
+func readMenuItems(read, hasProgress bool, onMarkRead, onClearProgress func()) []*fyne.MenuItem {
 	var items []*fyne.MenuItem
-	if !c.Read {
+	if !read {
 		items = append(items, fyne.NewMenuItem(comicMenuLabelMarkRead, onMarkRead))
 	}
-	if c.HasBeenOpened {
+	if hasProgress {
 		items = append(items, fyne.NewMenuItem(comicMenuLabelMarkUnread, onClearProgress))
 	}
 	return items
@@ -1756,18 +1770,21 @@ const comicMenuLabelOpenFolder = "Open containing folder"
 // "Open containing folder".
 func (v *View) showComicMenu(c yacreader.Comic, e *fyne.PointEvent) {
 	items := comicMenuItems(c, func() { v.setRead(c, true) }, func() { v.clearProgress(c) })
+	v.showMenuWithOpenFolder(items, func() { v.openContainingFolder(c) }, e)
+}
+
+// showUnindexedComicMenu is showComicMenu for an unindexed comic.
+func (v *View) showUnindexedComicMenu(uc UnindexedComic, e *fyne.PointEvent) {
+	items := unindexedComicMenuItems(uc, func() { v.setUnindexedRead(uc, true) }, func() { v.setUnindexedRead(uc, false) })
+	v.showMenuWithOpenFolder(items, func() { v.openUnindexedContainingFolder(uc) }, e)
+}
+
+func (v *View) showMenuWithOpenFolder(items []*fyne.MenuItem, onOpenFolder func(), e *fyne.PointEvent) {
 	if len(items) > 0 {
 		items = append(items, fyne.NewMenuItemSeparator())
 	}
-	items = append(items, fyne.NewMenuItem(comicMenuLabelOpenFolder, func() { v.openContainingFolder(c) }))
+	items = append(items, fyne.NewMenuItem(comicMenuLabelOpenFolder, onOpenFolder))
 	menu := fyne.NewMenu("", items...)
-	widget.NewPopUpMenu(menu, v.win.Canvas()).ShowAtPosition(e.AbsolutePosition)
-}
-
-// showUnindexedComicMenu is showComicMenu for an unindexed comic: only
-// "Open containing folder", since there's no comic_info row for read/unread.
-func (v *View) showUnindexedComicMenu(uc UnindexedComic, e *fyne.PointEvent) {
-	menu := fyne.NewMenu("", fyne.NewMenuItem(comicMenuLabelOpenFolder, func() { v.openUnindexedContainingFolder(uc) }))
 	widget.NewPopUpMenu(menu, v.win.Canvas()).ShowAtPosition(e.AbsolutePosition)
 }
 
@@ -1870,6 +1887,37 @@ func (v *View) setRead(c yacreader.Comic, read bool) {
 					}
 					break
 				}
+			}
+			v.refreshGrid()
+		})
+	})
+}
+
+// setUnindexedRead is unindexedComicMenuItems' action: read marks it read
+// at its last page, !read clears its local progress entirely. Patches
+// v.scan to match, like setRead does v.comics.
+func (v *View) setUnindexedRead(uc UnindexedComic, read bool) {
+	v.worker.Submit(func() (any, error) {
+		if read {
+			return nil, v.state.SetUnindexedRead(uc.Hash, uc.NumPages)
+		}
+		return nil, v.state.ClearUnindexedProgress(uc.Hash)
+	}, func(_ any, err error) {
+		v.dispatch(func() {
+			if err != nil {
+				dialog.ShowError(err, v.win)
+				return
+			}
+			for i := range v.scan.Files {
+				f := &v.scan.Files[i]
+				if f.Hash != uc.Hash {
+					continue
+				}
+				f.HasProgress, f.Read, f.CurrentPage = read, read, 0
+				if read && f.NumPages > 0 {
+					f.CurrentPage = f.NumPages - 1
+				}
+				break
 			}
 			v.refreshGrid()
 		})

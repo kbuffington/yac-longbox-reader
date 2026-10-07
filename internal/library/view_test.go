@@ -33,6 +33,7 @@ type fakeEngine struct {
 	folderComicCountsCalls int                         // how many times FolderComicCounts was called
 	folderResumeChildCalls []string                    // folder paths FolderResumeChild was called with
 	openUnindexedCalls     []openUnindexedCall
+	unindexedReadCalls     []setReadCall // SetUnindexedRead (read) / ClearUnindexedProgress (!read)
 	archivePaths           map[string]string // hash -> ComicArchivePath result; missing -> not found
 	comicArchivePathCalls  []string          // hashes ComicArchivePath was called with
 	// blockFolderTree, if non-nil, makes FolderTree block until closed --
@@ -96,6 +97,14 @@ func (f *fakeEngine) OpenUnindexedComic(folderPath, fileName, hash string) (imag
 }
 func (f *fakeEngine) UnindexedComicPath(folderPath, fileName string) string {
 	return folderPath + "/" + fileName
+}
+func (f *fakeEngine) SetUnindexedRead(hash string, numPages int) error {
+	f.unindexedReadCalls = append(f.unindexedReadCalls, setReadCall{hash: hash, read: true})
+	return nil
+}
+func (f *fakeEngine) ClearUnindexedProgress(hash string) error {
+	f.unindexedReadCalls = append(f.unindexedReadCalls, setReadCall{hash: hash, read: false})
+	return nil
 }
 func (f *fakeEngine) SetRead(c yacreader.Comic, read bool) error {
 	f.setReadCalls = append(f.setReadCalls, setReadCall{hash: c.Hash, read: read})

@@ -87,9 +87,39 @@ func (s *State) FolderTree() ([]yacreader.Folder, error) {
 	return s.db.FolderTree()
 }
 
-// ComicsInFolder returns every comic directly inside folderID.
+// ComicsInFolder returns every comic directly inside folderID, with any
+// locally pending progress pushed first (see pushPending).
 func (s *State) ComicsInFolder(folderID int64) ([]yacreader.Comic, error) {
-	return s.db.ComicsInFolder(folderID)
+	comics, err := s.db.ComicsInFolder(folderID)
+	if err != nil {
+		return nil, err
+	}
+	s.pushPending(comics)
+	return comics, nil
+}
+
+// pushPending checkpoints every comic in comics whose local progress is
+// still pending -- e.g. one read or marked read while unindexed, which
+// had no comic_info row to push to until now -- and overlays the local
+// values onto comics so the grid shows them even if the push fails (the
+// row stays pending, retried next load). Best-effort: errors are dropped.
+func (s *State) pushPending(comics []yacreader.Comic) {
+	hashes := make([]string, len(comics))
+	for i, c := range comics {
+		hashes[i] = c.Hash
+	}
+	records, err := s.progress.GetMany(hashes)
+	if err != nil {
+		return
+	}
+	for i := range comics {
+		rec, ok := records[comics[i].Hash]
+		if !ok || !rec.Pending {
+			continue
+		}
+		_ = comic.Checkpoint(s.progress, s.writer, rec.Hash)
+		comics[i].CurrentPage, comics[i].Read, comics[i].HasBeenOpened = rec.CurrentPage, rec.Read, true
+	}
 }
 
 // FolderComicCounts returns every folder's direct comic total/read
@@ -176,6 +206,24 @@ func (s *State) OpenUnindexedComic(folderPath, fileName, hash string) (image.Ima
 func (s *State) UnindexedComicPath(folderPath, fileName string) string {
 	libraryRoot := filepath.Dir(s.libraryDir)
 	return filepath.Join(libraryRoot, folderPath, fileName)
+}
+
+// SetUnindexedRead marks an unindexed comic read locally: read flag plus
+// last page, left pending so ComicsInFolder pushes it once indexed.
+func (s *State) SetUnindexedRead(hash string, numPages int) error {
+	if err := s.progress.SetRead(hash, true); err != nil {
+		return err
+	}
+	if numPages > 0 {
+		return s.progress.SetCurrentPage(hash, numPages-1)
+	}
+	return nil
+}
+
+// ClearUnindexedProgress drops an unindexed comic's local progress, back to
+// never-opened -- nothing to push, since library.ydb defaults to unread.
+func (s *State) ClearUnindexedProgress(hash string) error {
+	return s.progress.Delete(hash)
 }
 
 // ComicArchivePath returns the on-disk archive path of the indexed comic

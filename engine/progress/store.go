@@ -126,13 +126,14 @@ type Record struct {
 	CurrentPage int
 	Read        bool
 	LastOpened  int64
+	Pending     bool // not yet pushed to library.ydb
 }
 
 // Get returns the saved record for hash, or ok=false if none exists yet.
 func (s *Store) Get(hash string) (rec Record, ok bool, err error) {
-	row := s.sql.QueryRow(`SELECT hash, current_page, read, last_opened FROM progress WHERE hash = ?`, hash)
+	row := s.sql.QueryRow(`SELECT hash, current_page, read, last_opened, pending FROM progress WHERE hash = ?`, hash)
 	var lastOpened sql.NullInt64
-	err = row.Scan(&rec.Hash, &rec.CurrentPage, &rec.Read, &lastOpened)
+	err = row.Scan(&rec.Hash, &rec.CurrentPage, &rec.Read, &lastOpened, &rec.Pending)
 	if err == sql.ErrNoRows {
 		return Record{}, false, nil
 	}
@@ -295,7 +296,7 @@ func (s *Store) GetMany(hashes []string) (map[string]Record, error) {
 		}
 
 		query := fmt.Sprintf(
-			`SELECT hash, current_page, read, last_opened FROM progress WHERE hash IN (%s)`,
+			`SELECT hash, current_page, read, last_opened, pending FROM progress WHERE hash IN (%s)`,
 			placeholders)
 		rows, err := s.sql.Query(query, args...)
 		if err != nil {
@@ -306,7 +307,7 @@ func (s *Store) GetMany(hashes []string) (map[string]Record, error) {
 			for rows.Next() {
 				var rec Record
 				var lastOpened sql.NullInt64
-				if err := rows.Scan(&rec.Hash, &rec.CurrentPage, &rec.Read, &lastOpened); err != nil {
+				if err := rows.Scan(&rec.Hash, &rec.CurrentPage, &rec.Read, &lastOpened, &rec.Pending); err != nil {
 					return fmt.Errorf("scan progress row: %w", err)
 				}
 				rec.LastOpened = lastOpened.Int64
@@ -346,6 +347,14 @@ func (s *Store) SetRead(hash string, read bool) error {
 		hash, read, time.Now().Unix())
 	if err != nil {
 		return fmt.Errorf("set read for %q: %w", hash, err)
+	}
+	return nil
+}
+
+// Delete removes hash's progress row, if any -- back to never-opened.
+func (s *Store) Delete(hash string) error {
+	if _, err := s.sql.Exec(`DELETE FROM progress WHERE hash = ?`, hash); err != nil {
+		return fmt.Errorf("delete progress for %q: %w", hash, err)
 	}
 	return nil
 }

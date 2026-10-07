@@ -616,3 +616,43 @@ func TestMangaMode_SurvivesReopen(t *testing.T) {
 		t.Error("MangaMode lost across reopen")
 	}
 }
+
+func TestGetMany_ReportsPending(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.SetRead("local", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSynced("synced", 3, false); err != nil {
+		t.Fatal(err)
+	}
+
+	recs, err := s.GetMany([]string{"local", "synced"})
+	if err != nil {
+		t.Fatalf("GetMany() error = %v", err)
+	}
+	if !recs["local"].Pending {
+		t.Error(`recs["local"].Pending = false, want true`)
+	}
+	if recs["synced"].Pending {
+		t.Error(`recs["synced"].Pending = true, want false`)
+	}
+	if rec, _, _ := s.Get("local"); !rec.Pending {
+		t.Error("Get().Pending = false, want true")
+	}
+}
+
+func TestDelete_RemovesRow(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.SetRead("h", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Delete("h"); err != nil {
+		t.Fatalf("Delete() error = %v", err)
+	}
+	if _, ok, err := s.Get("h"); ok || err != nil {
+		t.Errorf("Get() after Delete = ok %v, err %v; want no row", ok, err)
+	}
+	if err := s.Delete("missing"); err != nil {
+		t.Errorf("Delete(missing) error = %v, want nil", err)
+	}
+}

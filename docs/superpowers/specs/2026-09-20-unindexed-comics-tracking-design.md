@@ -419,6 +419,12 @@ case item.unindexedComic != nil:
 Still no `onTappedSecondary` — no context-menu mark-read/clear-progress actions on unindexed tiles (unchanged
 non-goal from the prior design: those operate on a full `yacreader.Comic`, which doesn't exist yet here).
 
+> **Superseded (2026-10-06):** unindexed tiles now have a context menu: Mark as read / Mark as unread
+> (`State.SetUnindexedRead` -- local read + last page, left pending; `State.ClearUnindexedProgress` -- deletes the
+> local row) plus Open containing folder. `State.ComicsInFolder` now pushes any pending local progress to
+> library.ydb on every folder load (overlaying local values even if the push fails), so progress made while
+> unindexed shows up as soon as YACReaderLibrary indexes the file, not only after the comic is next opened.
+
 **`activateItem`** passes the comic's hash through to the open callback:
 
 ```go
