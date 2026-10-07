@@ -155,6 +155,9 @@ const gridPadding = 15
 // and toolbar row
 const breadcrumbPadding = 10
 
+// breadcrumbStripColor is the full-width strip behind the breadcrumb row.
+var breadcrumbStripColor = color.NRGBA{A: 0x80}
+
 // comicEntry unifies a real yacreader.Comic and a synthetic
 // UnindexedComic for buildItems' single sort pass -- exactly one of
 // real/unindexed is set.
@@ -727,7 +730,13 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	gridStack := container.NewStack(v.gridTheme, container.NewCenter(v.loadingIndicator))
 	v.gridContainer = container.New(layout.NewCustomPaddedLayout(0, 0, gridPadding, 0), gridStack)
 
-	topRow := container.New(layout.NewCustomPaddedLayout(0, 0, breadcrumbPadding, breadcrumbPadding), container.NewVBox(v.breadcrumbRow, toolbar))
+	// The breadcrumb row sits on a full-width translucent strip; the
+	// padding goes inside it so the strip itself reaches both edges.
+	padded := func(o fyne.CanvasObject) fyne.CanvasObject {
+		return container.New(layout.NewCustomPaddedLayout(0, 0, breadcrumbPadding, breadcrumbPadding), o)
+	}
+	breadcrumbStrip := container.NewStack(canvas.NewRectangle(breadcrumbStripColor), padded(v.breadcrumbRow))
+	topRow := container.NewVBox(breadcrumbStrip, padded(toolbar))
 
 	innerContent := container.NewBorder(
 		topRow,
