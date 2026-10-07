@@ -227,8 +227,13 @@ func buildItems(path []*Node, comics []yacreader.Comic, scan localscan.Result, u
 	})
 
 	names := make([]string, len(entries))
+	titles := make([]string, len(entries))
 	for i, e := range entries {
-		names[i] = e.sortKey()
+		if e.real != nil {
+			names[i], titles[i] = comicLabelParts(*e.real)
+		} else {
+			names[i] = e.unindexed.Name
+		}
 	}
 	labels := names
 	if hideDuplicateSeriesNames {
@@ -240,6 +245,11 @@ func buildItems(path []*Node, comics []yacreader.Comic, scan localscan.Result, u
 			stripped[i] = stripKnownExtension(l)
 		}
 		labels = stripped
+	}
+	for i, t := range titles {
+		if t != "" {
+			labels[i] += " - " + t
+		}
 	}
 
 	items := make([]gridItem, 0, len(children)+len(entries))
@@ -376,11 +386,22 @@ func resumeSelectionIndex(items []gridItem, progressByFolder map[int64]folderPro
 	return -1
 }
 
+// comicSortKey orders by file name (issue order), not story title; Title
+// only as a fallback for a nameless comic.
 func comicSortKey(c yacreader.Comic) string {
-	if c.Title != "" {
-		return c.Title
+	if c.FileName != "" {
+		return c.FileName
 	}
-	return c.FileName
+	return c.Title
+}
+
+// comicLabelParts splits c's tile label into the part series-prefix
+// stripping applies to (IssueName) and the story title appended after it.
+func comicLabelParts(c yacreader.Comic) (name, title string) {
+	if name = c.IssueName(); name == "" {
+		return c.Title, ""
+	}
+	return name, c.Title
 }
 
 // stripKnownExtension removes a trailing ".cbz"/".cbr" (case-insensitive)

@@ -859,14 +859,40 @@ func TestBuildItems_HideDuplicateSeriesNames_StripsPrefixInDisplayLabelOnly(t *t
 	}
 }
 
+func TestBuildItems_MetadataLabel_KeepsNumberAndTitle(t *testing.T) {
+	path := []*Node{{Folder: yacreader.Folder{ID: 1, Name: "root"}}}
+	comics := []yacreader.Comic{
+		{Hash: "h2", FileName: "X-Force 002 (1991).cbr", Series: "X-Force", Number: "2", Title: "The Blood Hunters!"},
+		{Hash: "h0", FileName: "X-Force 0-1 (1997).cbz", Series: "X-Force", Number: "-1", Title: "Brothers Proudstar"},
+		{Hash: "h1", FileName: "X-Force 001 (1991).cbr", Series: "X-Force", Number: "1", Title: "A Force To Be Reckoned With"},
+		{Hash: "h3", FileName: "X-Force 003 (1991).cbr"},
+	}
+
+	off := buildItems(path, comics, localscan.Result{}, false, false, true)
+	want := []string{"X-Force #-1 - Brothers Proudstar", "X-Force #1 - A Force To Be Reckoned With", "X-Force #2 - The Blood Hunters!", "X-Force 003 (1991)"}
+	for i, w := range want {
+		if off[i].displayLabel != w {
+			t.Errorf("off[%d].displayLabel = %q, want %q", i, off[i].displayLabel, w)
+		}
+	}
+
+	on := buildItems(path, comics, localscan.Result{}, false, true, true)
+	want = []string{"#-1 - Brothers Proudstar", "#1 - A Force To Be Reckoned With", "#2 - The Blood Hunters!", "003 (1991)"}
+	for i, w := range want {
+		if on[i].displayLabel != w {
+			t.Errorf("on[%d].displayLabel = %q, want %q", i, on[i].displayLabel, w)
+		}
+	}
+}
+
 func TestView_SetHideDuplicateSeriesNames_UpdatesDisplayedLabels(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{
 		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
 		comics: map[int64][]yacreader.Comic{
 			1: {
-				{ID: 1, FolderID: 1, Hash: "h1", Title: "Spider-Man 001 (digital)", FileName: "a.cbz"},
-				{ID: 2, FolderID: 1, Hash: "h2", Title: "Spider-Man 002 (digital)", FileName: "b.cbz"},
+				{ID: 1, FolderID: 1, Hash: "h1", FileName: "Spider-Man 001 (digital)"},
+				{ID: 2, FolderID: 1, Hash: "h2", FileName: "Spider-Man 002 (digital)"},
 			},
 		},
 	}
@@ -1447,8 +1473,8 @@ func TestView_UpdateItem_SetsStatusLabelText(t *testing.T) {
 		if tl.statusLabel.Text != want {
 			t.Errorf("cachedItems[%d] (hash %s) statusLabel.Text = %q, want %q", i, item.comic.Hash, tl.statusLabel.Text, want)
 		}
-		if tl.label.Text != item.comic.Title {
-			t.Errorf("cachedItems[%d] label.Text = %q, want %q (no checkmark prefix)", i, tl.label.Text, item.comic.Title)
+		if tl.label.Text != item.displayLabel {
+			t.Errorf("cachedItems[%d] label.Text = %q, want %q (no checkmark prefix)", i, tl.label.Text, item.displayLabel)
 		}
 	}
 }
@@ -4082,7 +4108,7 @@ func TestView_RefreshThen_InvokesThenOnlyAfterCachedItemsAreFresh(t *testing.T) 
 func paddingComics(n int) []yacreader.Comic {
 	comics := make([]yacreader.Comic, n)
 	for i := 0; i < n; i++ {
-		comics[i] = yacreader.Comic{ID: int64(100 + i), FolderID: 1, Hash: fmt.Sprintf("pad%d", i), Title: fmt.Sprintf("%d Pad", i), FileName: fmt.Sprintf("pad%d.cbz", i)}
+		comics[i] = yacreader.Comic{ID: int64(100 + i), FolderID: 1, Hash: fmt.Sprintf("pad%d", i), Title: fmt.Sprintf("%d Pad", i), FileName: fmt.Sprintf("%d pad.cbz", i)}
 	}
 	return comics
 }

@@ -637,17 +637,19 @@ func (a *application) onOpenUnindexedComic(folderPath, fileName, hash string) {
 	})
 }
 
-// issueDisplayName returns c's display name: c.Title if YACReader has
-// that metadata set (never has a file extension baked in), else
-// c.FileName with a trailing .cbz/.cbr extension stripped -- a file
-// extension never belongs in a display name. Shared by
+// issueDisplayName returns c's display name: IssueName (extension
+// stripped) plus " - Title" when metadata has one. Shared by
 // windowTitleForComic (OS title bar) and onOpenComic (the Reader's
 // cover/title panel), so both always agree on the same issue name.
 func issueDisplayName(c yacreader.Comic) string {
-	if c.Title != "" {
+	name := stripKnownExtension(c.IssueName())
+	switch {
+	case name == "":
 		return c.Title
+	case c.Title != "":
+		return name + " - " + c.Title
 	}
-	return stripKnownExtension(c.FileName)
+	return name
 }
 
 // windowTitleForComic returns the OS title bar text to show while c is

@@ -9,6 +9,8 @@ const schemaSQL = `
 CREATE TABLE comic_info (
 	id INTEGER PRIMARY KEY,
 	title TEXT,
+	series TEXT,
+	number TEXT,
 	numPages INTEGER,
 	hash TEXT UNIQUE NOT NULL,
 	currentPage INTEGER DEFAULT 1,

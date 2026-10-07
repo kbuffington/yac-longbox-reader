@@ -12,14 +12,14 @@ import (
 var (
 	tokenRe = regexp.MustCompile(`\S+`)
 	// numericRe matches a whitespace-delimited token that looks like an
-	// issue number: digits, optionally prefixed with '#', optionally with
-	// a decimal component (half/annual issues like "001.5"), optionally
-	// followed by a recognized comic-archive extension. The extension
-	// case matters because the Library view falls back to a comic's raw
-	// FileName (extension included) whenever it has no scraped Title --
+	// issue number: digits, optionally prefixed with '#' and/or '-' (issue
+	// "#-1"), optionally with a decimal component (half/annual issues
+	// like "001.5"), optionally followed by a recognized comic-archive extension. The extension
+	// case matters because the Library view labels a comic by its raw
+	// FileName (extension included) when it lacks series/number metadata --
 	// without it, "01.cbz" (no other release-tag suffix) would never be
 	// recognized as containing an issue number at all.
-	numericRe = regexp.MustCompile(`(?i)^#?\d+(\.\d+)?(\.(cbz|cbr))?$`)
+	numericRe = regexp.MustCompile(`(?i)^#?-?\d+(\.\d+)?(\.(cbz|cbr))?$`)
 )
 
 // minPrefixMatchesForMajority is StripCommonPrefixes's minimum match

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"strings"
 )
 
 type Folder struct {
@@ -39,6 +40,10 @@ type Comic struct {
 	Path     string
 	Hash     string
 	Title    string
+	// Series and Number are comic_info metadata (e.g. from ComicInfo.xml);
+	// empty if unset. Number is text ("1", "-1", "1.5").
+	Series   string
+	Number   string
 	NumPages int
 	// CurrentPage is 0-based (an index into a Session's pages), already
 	// converted from YACReaderLibrary's on-disk column, which is
@@ -58,30 +63,41 @@ type Comic struct {
 }
 
 // optionalColumns are select expressions for columns some library.ydb
-// schemas lack (comic_info.added and folder.added arrived in newer
-// YACReaderLibrary versions): the real column when present, else a
-// literal 0, so one query shape works against both.
+// schemas lack (comic_info.added, comic_info.series and folder.added
+// arrived in newer YACReaderLibrary versions): the real column when
+// present, else a literal fallback, so one query shape works against both.
 type optionalColumns struct {
-	comicAdded, comicLastOpened, folderAdded string
+	comicAdded, comicLastOpened, comicSeries, comicNumber, folderAdded string
 }
 
 func (db *DB) optionalColumns() optionalColumns {
 	db.optionalColsOnce.Do(func() {
-		pick := func(table, col, expr string) string {
+		pick := func(table, col, expr, fallback string) string {
 			var n int
 			err := db.sql.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, table, col).Scan(&n)
 			if err != nil || n == 0 {
-				return "0"
+				return fallback
 			}
 			return expr
 		}
 		db.optionalCols = optionalColumns{
-			comicAdded:      pick("comic_info", "added", "ci.added"),
-			comicLastOpened: pick("comic_info", "lastTimeOpened", "ci.lastTimeOpened"),
-			folderAdded:     pick("folder", "added", "added"),
+			comicAdded:      pick("comic_info", "added", "ci.added", "0"),
+			comicLastOpened: pick("comic_info", "lastTimeOpened", "ci.lastTimeOpened", "0"),
+			comicSeries:     pick("comic_info", "series", "ci.series", "NULL"),
+			comicNumber:     pick("comic_info", "number", "ci.number", "NULL"),
+			folderAdded:     pick("folder", "added", "added", "0"),
 		}
 	})
 	return db.optionalCols
+}
+
+// IssueName is c's issue identity without its story title: "Series #Number"
+// when both are set in metadata, else FileName.
+func (c Comic) IssueName() string {
+	if c.Series != "" && c.Number != "" {
+		return c.Series + " #" + c.Number
+	}
+	return c.FileName
 }
 
 // yacToZeroBasedPage converts YACReaderLibrary's 1-based currentPage
@@ -162,7 +178,7 @@ func (db *DB) FolderAncestors(folderID int64) ([]Folder, error) {
 // comicSelectColumns is the column list scanComics expects.
 func (db *DB) comicSelectColumns() string {
 	cols := db.optionalColumns()
-	return `c.id, c.parentId, c.fileName, c.path, ci.hash, ci.title,
+	return `c.id, c.parentId, c.fileName, c.path, ci.hash, ci.title, ` + cols.comicSeries + `, ` + cols.comicNumber + `,
 	       ci.numPages, ci.currentPage, ci.read, ci.hasBeenOpened, ` + cols.comicAdded + `, ` + cols.comicLastOpened
 }
 
@@ -176,14 +192,14 @@ func scanComics(rows *sql.Rows) ([]Comic, error) {
 	for rows.Next() {
 		var c Comic
 		var path sql.NullString
-		var title sql.NullString
+		var title, series, number sql.NullString
 		var numPages sql.NullInt64
 		var rawCurrentPage sql.NullInt64
 		var read sql.NullBool
 		var hasBeenOpened sql.NullBool
 		var added, lastOpened sql.NullInt64
 		if err := rows.Scan(&c.ID, &c.FolderID, &c.FileName, &path, &c.Hash,
-			&title, &numPages, &rawCurrentPage, &read, &hasBeenOpened, &added, &lastOpened); err != nil {
+			&title, &series, &number, &numPages, &rawCurrentPage, &read, &hasBeenOpened, &added, &lastOpened); err != nil {
 			return nil, wrapQueryErr("scan comic", err)
 		}
 		c.Added = added.Int64
@@ -191,9 +207,9 @@ func scanComics(rows *sql.Rows) ([]Comic, error) {
 		if path.Valid {
 			c.Path = path.String
 		}
-		if title.Valid {
-			c.Title = title.String
-		}
+		c.Title = title.String
+		c.Series = strings.TrimSpace(series.String)
+		c.Number = strings.TrimSpace(number.String)
 		if numPages.Valid {
 			c.NumPages = int(numPages.Int64)
 		}
