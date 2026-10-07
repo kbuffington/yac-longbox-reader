@@ -4112,7 +4112,8 @@ func TestView_RefreshThen_InvokesThenOnlyAfterCachedItemsAreFresh(t *testing.T) 
 // its own separate *tile and drives it through updateItem needs its
 // target comic placed at an index beyond that range, or it ends up
 // racing GridWrap's own tile for control of the same cache entry.
-// Empirically, indices 0-2 get touched; n=5 leaves a comfortable
+// Empirically, indices 0-2 got touched, more once the toolbar widened
+// the test window; n=20 leaves a comfortable
 // margin.
 func paddingComics(n int) []yacreader.Comic {
 	comics := make([]yacreader.Comic, n)
@@ -4134,11 +4135,11 @@ func paddingComics(n int) []yacreader.Comic {
 func TestView_UpdateItem_ComicCover_ShowsPlaceholderThenLoadsAsync(t *testing.T) {
 	_ = test.NewApp()
 	coverPath := writeTestCoverFile(t, 4, 6) // h/w = 1.5, above minCoverHeightToWidthRatio so decodeCover doesn't crop it
-	targetIdx := len(paddingComics(5))
+	targetIdx := len(paddingComics(20))
 	engine := &fakeEngine{
 		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
 		comics: map[int64][]yacreader.Comic{
-			1: append(paddingComics(5), yacreader.Comic{ID: 1, FolderID: 1, Hash: "target", Title: "Target Comic", FileName: "target.cbz"}),
+			1: append(paddingComics(20), yacreader.Comic{ID: 1, FolderID: 1, Hash: "target", Title: "Target Comic", FileName: "target.cbz"}),
 		},
 		coverPaths: map[string]string{"target": coverPath},
 	}
@@ -4177,11 +4178,11 @@ func TestView_UpdateItem_ComicCover_ShowsPlaceholderThenLoadsAsync(t *testing.T)
 func TestView_UpdateItem_ComicCover_CacheHitSkipsPlaceholder(t *testing.T) {
 	_ = test.NewApp()
 	coverPath := writeTestCoverFile(t, 4, 6) // h/w = 1.5, above minCoverHeightToWidthRatio so decodeCover doesn't crop it
-	targetIdx := len(paddingComics(5))
+	targetIdx := len(paddingComics(20))
 	engine := &fakeEngine{
 		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
 		comics: map[int64][]yacreader.Comic{
-			1: append(paddingComics(5), yacreader.Comic{ID: 1, FolderID: 1, Hash: "target", Title: "Target Comic", FileName: "target.cbz"}),
+			1: append(paddingComics(20), yacreader.Comic{ID: 1, FolderID: 1, Hash: "target", Title: "Target Comic", FileName: "target.cbz"}),
 		},
 		coverPaths: map[string]string{"target": coverPath},
 	}
@@ -4213,11 +4214,11 @@ func TestView_UpdateItem_ComicCover_CacheHitSkipsPlaceholder(t *testing.T) {
 // attempt fails, instead of synchronously as before.
 func TestView_UpdateItem_ComicCover_MissingFileShowsBrokenImageAsync(t *testing.T) {
 	_ = test.NewApp()
-	targetIdx := len(paddingComics(5))
+	targetIdx := len(paddingComics(20))
 	engine := &fakeEngine{
 		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
 		comics: map[int64][]yacreader.Comic{
-			1: append(paddingComics(5), yacreader.Comic{ID: 1, FolderID: 1, Hash: "target", Title: "Target Comic", FileName: "target.cbz"}),
+			1: append(paddingComics(20), yacreader.Comic{ID: 1, FolderID: 1, Hash: "target", Title: "Target Comic", FileName: "target.cbz"}),
 		},
 		coverPaths: map[string]string{"target": `Z:\does\not\exist.jpg`},
 	}
@@ -4414,12 +4415,12 @@ func TestView_UpdateItem_RecycledFromUnindexedComicToFolder_ShowsFolderIcon(t *t
 // the tile's now-unrelated content.
 func TestView_UpdateItem_StaleCoverResult_DoesNotOverwriteRecycledTile(t *testing.T) {
 	_ = test.NewApp()
-	pad := len(paddingComics(5))
+	pad := len(paddingComics(20))
 	idxA, idxB := pad, pad+1
 	engine := &fakeEngine{
 		folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}},
 		comics: map[int64][]yacreader.Comic{
-			1: append(paddingComics(5),
+			1: append(paddingComics(20),
 				yacreader.Comic{ID: 1, FolderID: 1, Hash: "targetA", Title: "Target A Comic", FileName: "a.cbz"},
 				yacreader.Comic{ID: 2, FolderID: 1, Hash: "targetB", Title: "Target B Comic", FileName: "b.cbz"},
 			),

@@ -16,7 +16,6 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
-	"longbox-reader/engine/archive"
 	"longbox-reader/engine/localscan"
 	"longbox-reader/engine/yacreader"
 	"longbox-reader/internal/dropdown"
@@ -200,6 +199,11 @@ func (e comicEntry) read() bool {
 // natural-sorted alongside the real ones, not segregated into a separate
 // section -- see docs/superpowers/specs/2026-09-20-unindexed-comics-design.md.
 func buildItems(path []*Node, comics []yacreader.Comic, scan localscan.Result, unreadFirst bool, hideDuplicateSeriesNames bool, hideFileExtensions bool) []gridItem {
+	return buildSortedItems(path, comics, scan, sortAZ, unreadFirst, hideDuplicateSeriesNames, hideFileExtensions)
+}
+
+// buildSortedItems is buildItems in order (see sortOrder.less) instead of A-Z.
+func buildSortedItems(path []*Node, comics []yacreader.Comic, scan localscan.Result, order sortOrder, unreadFirst bool, hideDuplicateSeriesNames bool, hideFileExtensions bool) []gridItem {
 	if len(path) == 0 {
 		return nil
 	}
@@ -209,7 +213,9 @@ func buildItems(path []*Node, comics []yacreader.Comic, scan localscan.Result, u
 	for _, name := range scan.Dirs {
 		children = append(children, &Node{Unindexed: true, Folder: yacreader.Folder{Name: name, Path: childFolderPath(current.Path, name)}})
 	}
-	sort.Slice(children, func(i, j int) bool { return archive.NaturalLess(children[i].Name, children[j].Name) })
+	sort.Slice(children, func(i, j int) bool {
+		return order.less(children[i].Name, children[j].Name, nodeAdded(children[i]), nodeAdded(children[j]))
+	})
 
 	sortedComics := append([]yacreader.Comic(nil), comics...)
 	entries := make([]comicEntry, 0, len(sortedComics)+len(scan.Files))
@@ -227,7 +233,7 @@ func buildItems(path []*Node, comics []yacreader.Comic, scan localscan.Result, u
 		if unreadFirst && entries[i].read() != entries[j].read() {
 			return !entries[i].read()
 		}
-		return archive.NaturalLess(entries[i].sortKey(), entries[j].sortKey())
+		return order.less(entries[i].sortKey(), entries[j].sortKey(), entries[i].added(), entries[j].added())
 	})
 
 	names := make([]string, len(entries))
@@ -513,6 +519,7 @@ type View struct {
 	comics                   []yacreader.Comic
 	scan                     localscan.Result // current folder's engine/localscan.Scan result -- see refreshComicsAndGrid
 	unreadFirst              bool
+	sortOrder                sortOrder // session-only, like filter
 	filter                   libraryFilter
 	hideDuplicateSeriesNames bool
 	hideFileExtensions       bool
@@ -557,6 +564,7 @@ type View struct {
 	storageBtn     *libraryStorageButton
 	bookmarkBtn    *bookmarkButton
 	filterDropdown *dropdown.Dropdown
+	sortDropdown   *dropdown.Dropdown
 
 	// libraries/activeLibraryDir/onSwitchLibrary back the breadcrumb
 	// row's library-switcher popup (see openLibrarySwitcher) -- unrelated
@@ -742,9 +750,14 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 		v.refreshGrid()
 	})
 	v.filterDropdown.SetOptionIcons(filterIcons())
+	v.sortDropdown = dropdown.New(sortOptions, int(sortAZ), v.filterPalette(), true, func(i int) {
+		v.sortOrder = sortOrder(i)
+		v.refreshGrid()
+	})
+	v.sortDropdown.SetOptionIcons(sortIcons())
 	v.settingsBtn = newLibrarySettingsButton(v.blackBackground, opts.OnSettings)
 	v.bookmarkBtn = newBookmarkButton(v.blackBackground, v.toggleBookmark)
-	toolbar := container.NewHBox(v.filterDropdown, unreadCheck, layout.NewSpacer(), v.bookmarkBtn, v.settingsBtn)
+	toolbar := container.NewHBox(v.sortDropdown, v.filterDropdown, unreadCheck, layout.NewSpacer(), v.bookmarkBtn, v.settingsBtn)
 
 	v.storageBtn = newLibraryStorageButton(v.blackBackground, v.openLibrarySwitcher)
 	v.breadcrumbRow = container.NewHBox()
@@ -841,6 +854,7 @@ func (v *View) SetBlackBackground(black bool) {
 	v.storageBtn.SetDark(black)
 	v.bookmarkBtn.SetDark(black)
 	v.filterDropdown.SetPalette(v.filterPalette())
+	v.sortDropdown.SetPalette(v.filterPalette())
 }
 
 // filterPalette colors the filter dropdown from baseTheme: literal colors
@@ -1651,7 +1665,7 @@ func (v *View) restoreRememberedChild(parentPath string) {
 func (v *View) refreshGrid() {
 	v.loadingIndicator.Hide()
 	priorKey, hadSelection := v.selectedKey()
-	v.allItems = buildItems(v.path, v.comics, v.scan, v.unreadFirst, v.hideDuplicateSeriesNames, v.hideFileExtensions)
+	v.allItems = buildSortedItems(v.path, v.comics, v.scan, v.sortOrder, v.unreadFirst, v.hideDuplicateSeriesNames, v.hideFileExtensions)
 	v.cachedItems = v.itemFilter().apply(v.allItems)
 	v.clearSelection()
 	if hadSelection {
