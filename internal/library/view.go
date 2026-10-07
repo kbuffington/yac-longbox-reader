@@ -21,6 +21,7 @@ import (
 	"longbox-reader/engine/yacreader"
 	"longbox-reader/internal/dropdown"
 	"longbox-reader/internal/engineworker"
+	"longbox-reader/internal/reveal"
 	"longbox-reader/internal/seriesname"
 )
 
@@ -565,6 +566,9 @@ type View struct {
 	backdropWanted string
 	backdropFailed map[string]bool
 	backdropFade   *fyne.Animation // the fade-in currently running, if any -- see setBackdrop
+
+	// revealInFolder is reveal.InFolder; swapped out in tests.
+	revealInFolder func(path string) error
 }
 
 // libraryDarkBackgroundColor/libraryDarkForegroundColor/
@@ -734,6 +738,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	v.bgRect = canvas.NewRectangle(v.backgroundFillColor())
 	v.backdrops = newBackdropLoader(opts.BackdropCacheDir)
 	v.backdropFailed = make(map[string]bool)
+	v.revealInFolder = reveal.InFolder
 	v.backdropImage = newBackdropImage()
 	v.backdropTint = canvas.NewRectangle(v.backdropTintColor())
 	v.backdropTint.Hide()
@@ -1054,7 +1059,7 @@ func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
 		t.setProgress(fraction, visible)
 		t.setUnindexed(true)
 		t.onTapped = func() { v.activateItem(id) }
-		t.onTappedSecondary = nil
+		t.onTappedSecondary = func(e *fyne.PointEvent) { v.selectIndex(id); v.showUnindexedComicMenu(*uc, e) }
 
 	default:
 		c := *item.comic
@@ -1715,16 +1720,62 @@ func comicMenuItems(c yacreader.Comic, onMarkRead, onClearProgress func()) []*fy
 	return items
 }
 
-// showComicMenu shows c's tile context menu, if it has any items to
-// offer (comicMenuItems) -- a no-op otherwise, rather than popping up
-// an empty menu.
+const comicMenuLabelOpenFolder = "Open containing folder"
+
+// showComicMenu shows c's tile context menu: comicMenuItems, then
+// "Open containing folder".
 func (v *View) showComicMenu(c yacreader.Comic, e *fyne.PointEvent) {
 	items := comicMenuItems(c, func() { v.setRead(c, true) }, func() { v.clearProgress(c) })
-	if len(items) == 0 {
-		return
+	if len(items) > 0 {
+		items = append(items, fyne.NewMenuItemSeparator())
 	}
+	items = append(items, fyne.NewMenuItem(comicMenuLabelOpenFolder, func() { v.openContainingFolder(c) }))
 	menu := fyne.NewMenu("", items...)
 	widget.NewPopUpMenu(menu, v.win.Canvas()).ShowAtPosition(e.AbsolutePosition)
+}
+
+// showUnindexedComicMenu is showComicMenu for an unindexed comic: only
+// "Open containing folder", since there's no comic_info row for read/unread.
+func (v *View) showUnindexedComicMenu(uc UnindexedComic, e *fyne.PointEvent) {
+	menu := fyne.NewMenu("", fyne.NewMenuItem(comicMenuLabelOpenFolder, func() { v.openUnindexedContainingFolder(uc) }))
+	widget.NewPopUpMenu(menu, v.win.Canvas()).ShowAtPosition(e.AbsolutePosition)
+}
+
+// openContainingFolder opens c's folder in the OS file manager with c
+// selected (see reveal.InFolder).
+func (v *View) openContainingFolder(c yacreader.Comic) {
+	v.revealOnWorker(func() (string, error) {
+		path, ok, err := v.state.ComicArchivePath(c.Hash)
+		if err != nil {
+			return "", err
+		}
+		if !ok {
+			return "", fmt.Errorf("%s is no longer in the library", c.FileName)
+		}
+		return path, nil
+	})
+}
+
+func (v *View) openUnindexedContainingFolder(uc UnindexedComic) {
+	v.revealOnWorker(func() (string, error) {
+		return v.state.UnindexedComicPath(uc.FolderPath, uc.Name), nil
+	})
+}
+
+// revealOnWorker resolves a path and reveals it off the UI goroutine,
+// showing any error in a dialog.
+func (v *View) revealOnWorker(resolve func() (string, error)) {
+	v.worker.Submit(func() (any, error) {
+		path, err := resolve()
+		if err != nil {
+			return nil, err
+		}
+		return nil, v.revealInFolder(path)
+	}, func(_ any, err error) {
+		if err != nil {
+			v.dispatch(func() { dialog.ShowError(err, v.win) })
+		}
+	})
 }
 
 // folderMenuLabelMarkRead/folderMenuLabelMarkUnread are the folder tile

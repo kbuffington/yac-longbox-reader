@@ -2415,12 +2415,13 @@ func TestActivateItem_UnindexedComic_CallsOnOpenUnindexedComic(t *testing.T) {
 	}
 }
 
-// TestUpdateItem_UnindexedComic_ShowsCoverStatusAndNoMenu is a direct
+// TestUpdateItem_UnindexedComic_ShowsCoverStatusAndMenu is a direct
 // regression test for updateItem's unindexedComic branch. A never-opened
 // unindexed comic (HasProgress=false) shows the placeholder cover (the
 // real decode is async, unreachable here) and the fixed "Not indexed"
-// status with no progress bar.
-func TestUpdateItem_UnindexedComic_ShowsCoverStatusAndNoMenu(t *testing.T) {
+// status with no progress bar, and still gets a context menu (Open
+// containing folder only).
+func TestUpdateItem_UnindexedComic_ShowsCoverStatusAndMenu(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}}}
 	worker := engineworker.New()
@@ -2451,8 +2452,8 @@ func TestUpdateItem_UnindexedComic_ShowsCoverStatusAndNoMenu(t *testing.T) {
 	if !tl.unindexed {
 		t.Error("tile.unindexed should be true after rendering an unindexed comic")
 	}
-	if tl.onTappedSecondary != nil {
-		t.Error("onTappedSecondary should be nil for an unindexed comic -- there's no comic_info row to act on")
+	if tl.onTappedSecondary == nil {
+		t.Error("onTappedSecondary should be set for an unindexed comic (Open containing folder)")
 	}
 }
 
