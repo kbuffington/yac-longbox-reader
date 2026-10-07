@@ -5,6 +5,8 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
 )
@@ -245,5 +247,37 @@ func TestDropdown_Open_ClearsButtonOutline(t *testing.T) {
 	d.Choose(1)
 	if d.btnBg.StrokeWidth == 0 {
 		t.Error("hover outline not restored after closing while still hovered")
+	}
+}
+
+func TestDropdown_Popup_CenteredUnderButton(t *testing.T) {
+	_ = test.NewApp()
+	d := New([]string{"A-Z", "Date Added (recent first)"}, 0, Dark, true, nil)
+	d.SetOptionIcons([]fyne.Resource{theme.MenuIcon(), theme.MenuIcon()})
+	w := test.NewTempWindow(t, container.NewCenter(d))
+	w.Resize(fyne.NewSize(800, 600))
+
+	d.Tapped(&fyne.PointEvent{})
+
+	drv := fyne.CurrentApp().Driver()
+	btnCenter := drv.AbsolutePositionForObject(d).X + d.Size().Width/2
+	content := d.popUp.Content
+	popCenter := drv.AbsolutePositionForObject(content).X + content.Size().Width/2
+	if diff := popCenter - btnCenter; diff < -1 || diff > 1 {
+		t.Errorf("popup center x = %v, button center x = %v, want equal", popCenter, btnCenter)
+	}
+}
+
+func TestDropdown_Popup_ClampedToWindowLeftEdge(t *testing.T) {
+	_ = test.NewApp()
+	d := New([]string{"A", "A much longer option than the button"}, 0, Dark, false, nil)
+	w := test.NewTempWindow(t, container.NewHBox(d, layout.NewSpacer()))
+	w.Resize(fyne.NewSize(800, 600))
+	d.Resize(fyne.NewSize(20, d.MinSize().Height)) // narrower than the list
+
+	d.Tapped(&fyne.PointEvent{})
+
+	if x := fyne.CurrentApp().Driver().AbsolutePositionForObject(d.popUp.Content).X; x < 0 {
+		t.Errorf("popup content x = %v, want >= 0 (inside the window)", x)
 	}
 }

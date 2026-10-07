@@ -296,7 +296,7 @@ func (d *Dropdown) TypedKey(e *fyne.KeyEvent) {
 // themselves on tap/open -- confirmed by reading widget.Select.Tapped,
 // which calls the same Canvas.Focus), builds one row per option,
 // and shows them in a black/white-bordered box directly below the
-// button.
+// button, centered on it.
 func (d *Dropdown) openPopup() {
 	c := fyne.CurrentApp().Driver().CanvasForObject(d)
 	if c == nil {
@@ -320,7 +320,12 @@ func (d *Dropdown) openPopup() {
 	content := container.NewStack(border, container.NewVBox(rowObjs...))
 
 	d.popUp = widget.NewPopUp(content, c)
-	d.popUp.ShowAtRelativePosition(fyne.NewPos(0, d.Size().Height), d)
+	// Centered under the button, clamped inside the window (PopUp doesn't).
+	abs := fyne.CurrentApp().Driver().AbsolutePositionForObject(d)
+	popW := d.popUp.MinSize().Width
+	x := abs.X + (d.Size().Width-popW)/2
+	x = max(0, min(x, c.Size().Width-popW))
+	d.popUp.ShowAtPosition(fyne.NewPos(x, abs.Y+d.Size().Height))
 
 	d.open = true
 	d.Refresh()
