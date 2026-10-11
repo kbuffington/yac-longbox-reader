@@ -161,8 +161,8 @@ func (folderCoverLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 // specific tile ends up populated later in updateItem. Without an
 // explicit size here, canvas.Image.MinSize() defaults to {1, 1}.
 const (
-	tileImageWidth  = 160
-	tileImageHeight = 230
+	tileImageWidth  = 156
+	tileImageHeight = 240
 )
 
 // tileLabelLines caps how many lines of text a tile's title shows before
@@ -323,7 +323,7 @@ type tile struct {
 
 func newTile() *tile {
 	img := canvas.NewImageFromResource(theme.FolderIcon())
-	img.FillMode = canvas.ImageFillOriginal
+	img.FillMode = canvas.ImageFillCover
 	img.SetMinSize(fyne.NewSize(tileImageWidth, tileImageHeight))
 	img.ScaleMode = canvas.ImageScaleFastest
 
@@ -533,7 +533,7 @@ func (t *tile) CreateRenderer() fyne.WidgetRenderer {
 // tileImageWidth:tileImageHeight -- img.FillMode is ImageFillContain,
 // which preserves source aspect ratio, so a mismatched placeholder
 // aspect would letterbox instead of filling the tile's whole cover box.
-var coverPlaceholder = newSolidImage(color.Gray{Y: 0xd8}, 16, 23)
+var coverPlaceholder = newSolidImage(color.Gray{Y: 0xd8}, 13, 20)
 
 func newSolidImage(c color.Color, w, h int) image.Image {
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
