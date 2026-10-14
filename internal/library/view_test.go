@@ -299,7 +299,7 @@ func TestLibraryDarkTheme_Color_RedirectsBackgroundForegroundDisabled(t *testing
 // TestLibraryDarkTheme_Color_PassesThroughOtherNames confirms the
 // override is scoped to exactly those three names -- every other
 // color/size/font/icon lookup must still resolve normally, same as
-// gridThemeOverride/mutedTheme.
+// gridThemeOverride.
 func TestLibraryDarkTheme_Color_PassesThroughOtherNames(t *testing.T) {
 	base := theme.DefaultTheme()
 	d := libraryDarkTheme{base}

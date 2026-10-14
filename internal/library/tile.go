@@ -171,36 +171,6 @@ const (
 // every cell in the grid to fit whatever the single longest title needs.
 const tileLabelLines = 2
 
-// mutedTheme redirects widget.LowImportance's color lookup
-// (theme.ColorNameDisabled) to theme.ColorNamePlaceHolder instead.
-// ColorNameDisabled is deliberately very low contrast in both of Fyne's
-// built-in themes (#e3e3e3 on light, #39393a on dark) -- meant for
-// inactive controls, not secondary-but-still-legible text like the
-// status line. PlaceHolder's color (#888888 light / #b2b2b2 dark) is
-// still visibly muted but stays readable. Also redirects the text size
-// to the wrapped theme's caption size, smaller than the title.
-// Delegates every other color/size/font/icon lookup unchanged, same
-// pattern as gridThemeOverride in view.go.
-type mutedTheme struct {
-	fyne.Theme
-}
-
-func (m mutedTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) color.Color {
-	if name == theme.ColorNameDisabled {
-		return m.Theme.Color(theme.ColorNamePlaceHolder, variant)
-	}
-	return m.Theme.Color(name, variant)
-}
-
-// also used for status text
-func (m mutedTheme) Size(name fyne.ThemeSizeName) float32 {
-	if name == theme.SizeNameText {
-		// return m.Theme.Size(theme.SizeNameCaptionText)
-		return 11.5
-	}
-	return m.Theme.Size(name)
-}
-
 // titleTextSize is the tile title's font size
 func titleTextSize() float32 {
 	// base := theme.DefaultTheme()
@@ -276,7 +246,7 @@ type tile struct {
 	widget.BaseWidget
 	image             *canvas.Image
 	label             *widget.Label
-	statusLabel       *widget.Label
+	statusLabel       *statusLine
 	content           fyne.CanvasObject
 	selectionOutline  *canvas.Rectangle
 	selected          bool
@@ -331,10 +301,7 @@ func newTile() *tile {
 	label.Wrapping = fyne.TextWrapWord
 	label.Truncation = fyne.TextTruncateEllipsis
 
-	statusLabel := widget.NewLabel("")
-	statusLabel.Importance = widget.LowImportance
-
-	mutedStatus := container.NewThemeOverride(statusLabel, mutedTheme{theme.DefaultTheme()})
+	statusLabel := newStatusLine()
 
 	base := theme.DefaultTheme()
 	lineHeight := fyne.MeasureText("Ag", titleTextSize(), fyne.TextStyle{}).Height
@@ -354,7 +321,7 @@ func newTile() *tile {
 	// every side regardless of box size, so 0 gap still leaves
 	// 2*InnerPadding() of dead space between title and status.
 	titleStatusGap := -(theme.InnerPadding() * 1.8)
-	labelBox := container.New(titleStatusLayout{oneLineHeight: oneLineHeight, maxTitleHeight: maxTitleHeight, statusHeight: statusHeight, gap: titleStatusGap}, label, mutedStatus)
+	labelBox := container.New(titleStatusLayout{oneLineHeight: oneLineHeight, maxTitleHeight: maxTitleHeight, statusHeight: statusHeight, gap: titleStatusGap}, label, statusLabel)
 
 	stackLayerBack := canvas.NewRectangle(folderStackBackFillColor)
 	stackLayerBack.StrokeColor = folderStackBackStrokeColor

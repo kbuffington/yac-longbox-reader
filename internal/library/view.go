@@ -42,8 +42,7 @@ import (
 //
 // Also redirects SizeNameText to tile.go's titleTextSize() -- every
 // tile's title label deliberately carries no per-tile theme override of
-// its own (unlike the status line's mutedTheme, which opens its own
-// isolated scope; see mutedTheme's doc comment), specifically so its
+// its own, specifically so its
 // font size shrinks via this shared ancestor while its color still
 // cascades down from here too, same as every other color this override
 // doesn't touch -- composing correctly with baseTheme/libraryDarkTheme's
@@ -556,7 +555,11 @@ type View struct {
 	// resize -- see onWindowResized.
 	lastColumnCount int
 
-	breadcrumbRow  *fyne.Container
+	breadcrumbRow *fyne.Container
+	// crumbBtns/crumbSeps are refreshBreadcrumb's grow-only pool: slot i is
+	// always path level i. See refreshBreadcrumb for why they're reused.
+	crumbBtns      []*widget.Button
+	crumbSeps      []*widget.Label
 	grid           *widget.GridWrap
 	gridContainer  *fyne.Container
 	container      *fyne.Container
@@ -614,8 +617,8 @@ type View struct {
 // widget.LowImportance elements (ColorNameDisabled -- e.g.
 // refreshBreadcrumb's buttons), which would otherwise inherit whatever
 // very-low-contrast ColorNameDisabled shade the ambient light/dark theme
-// defines (see mutedTheme's identical concern for the tile status label,
-// in tile.go -- deliberately not fixed here too, see baseTheme's doc
+// defines (the tile status line avoids it the same way -- see
+// statusLineColor -- deliberately not fixed here too, see baseTheme's doc
 // comment).
 //
 // libraryDarkButtonColor/libraryDarkHoverColor cover widget.Button's own
@@ -634,7 +637,7 @@ var (
 
 // libraryDarkTheme is the Library view's "Background color" black-mode
 // override -- see baseTheme. Delegates every other lookup unchanged, same
-// pattern as gridThemeOverride/mutedTheme.
+// pattern as gridThemeOverride.
 type libraryDarkTheme struct {
 	fyne.Theme
 }
@@ -802,10 +805,9 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 // default theme) when blackBackground is set, otherwise the plain default
 // theme itself. gridThemeOverride (wrapping v.grid, so every tile's title
 // label included) is constructed from this rather than a hardcoded
-// theme.DefaultTheme() literal -- unlike mutedTheme's per-tile status
-// label override (see tile.go), which stays deliberately pinned to the
-// plain default theme (see the View.blackBackground field's doc comment)
-// -- because gridThemeOverride wraps the *entire* grid, including every
+// theme.DefaultTheme() literal -- unlike the tile status line's color
+// (statusLineColor), which stays deliberately pinned to the plain default
+// theme (see the View.blackBackground field's doc comment) -- because gridThemeOverride wraps the *entire* grid, including every
 // tile's title label: leaving it hardcoded would silently block
 // SetBlackBackground's outer override from ever reaching that text.
 func (v *View) baseTheme() fyne.Theme {
@@ -1703,11 +1705,26 @@ func (v *View) findItemIndex(key selectedItemKey) (int, bool) {
 	return 0, false
 }
 
+// refreshBreadcrumb shows v.path in the breadcrumb row, reusing pooled
+// buttons/separators. Rebuilding them each time needed
+// v.outerTheme.Refresh() to theme the new widgets, but every
+// ThemeOverride.Refresh registers a new theme scope, and Fyne caches a
+// full parsed font set per scope, never freed -- ~4.7MB leaked per folder
+// visited. A pooled widget keeps its scope, so the override is only
+// refreshed when the pool grows (a new deepest level this session).
 func (v *View) refreshBreadcrumb() {
-	v.breadcrumbRow.RemoveAll()
-	v.breadcrumbRow.Add(v.storageBtn)
+	grew := false
+	for len(v.crumbBtns) < len(v.path) {
+		idx := len(v.crumbBtns)
+		btn := widget.NewButton("", func() { v.openBreadcrumb(idx) })
+		btn.Importance = widget.LowImportance
+		v.crumbBtns = append(v.crumbBtns, btn)
+		v.crumbSeps = append(v.crumbSeps, widget.NewLabel(">"))
+		grew = true
+	}
+
+	objs := []fyne.CanvasObject{v.storageBtn}
 	for i, n := range v.path {
-		idx := i
 		label := n.Name
 		if i == 0 {
 			label = v.libraryName
@@ -1715,19 +1732,19 @@ func (v *View) refreshBreadcrumb() {
 				label = "Library"
 			}
 		}
-		btn := widget.NewButton(label, func() { v.openBreadcrumb(idx) })
-		btn.Importance = widget.LowImportance
-		v.breadcrumbRow.Add(btn)
+		if v.crumbBtns[i].Text != label {
+			v.crumbBtns[i].SetText(label)
+		}
+		objs = append(objs, v.crumbBtns[i])
 		if i < len(v.path)-1 {
-			v.breadcrumbRow.Add(widget.NewLabel(">"))
+			objs = append(objs, v.crumbSeps[i])
 		}
 	}
+	v.breadcrumbRow.Objects = objs
 	v.breadcrumbRow.Refresh()
-	// container.ThemeOverride's own doc comment: content added to its
-	// subtree *after* construction (like these freshly-built buttons)
-	// needs an explicit Refresh() on the override itself to pick up its
-	// theme, otherwise they can stay colored stale until a later refresh
-	v.outerTheme.Refresh()
+	if grew {
+		v.outerTheme.Refresh() // theme the new pool widgets -- see above
+	}
 }
 
 // openLibrarySwitcher is v.storageBtn's tap handler: shows a popup menu

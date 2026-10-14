@@ -8,7 +8,6 @@ import (
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
-	"fyne.io/fyne/v2/widget"
 )
 
 func TestTile_Tapped_InvokesCallback(t *testing.T) {
@@ -148,60 +147,16 @@ func TestTile_MinSize_UnaffectedByTitleLength(t *testing.T) {
 	}
 }
 
-// TestMutedTheme_Color_RedirectsDisabledToPlaceHolder is the regression
-// test for a real complaint: theme.ColorNameDisabled (what
-// widget.LowImportance uses) is deliberately very low contrast in both
-// Fyne's built-in themes -- #e3e3e3 on light, #39393a on dark -- meant
-// for inactive controls, not secondary-but-legible text. PlaceHolder's
-// color (#888888 light / #b2b2b2 dark) is muted but still readable.
-func TestMutedTheme_Color_RedirectsDisabledToPlaceHolder(t *testing.T) {
-	base := theme.DefaultTheme()
-	mt := mutedTheme{base}
-
-	for _, variant := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark} {
-		got := mt.Color(theme.ColorNameDisabled, variant)
-		want := base.Color(theme.ColorNamePlaceHolder, variant)
-		if got != want {
-			t.Errorf("variant %v: Color(ColorNameDisabled) = %v, want %v (PlaceHolder's color)", variant, got, want)
-		}
-	}
-}
-
-// TestMutedTheme_Color_PassesThroughOtherNames confirms the override is
-// scoped to exactly ColorNameDisabled -- every other color/size/font/icon
-// lookup on the status label must still resolve normally.
-func TestMutedTheme_Color_PassesThroughOtherNames(t *testing.T) {
-	base := theme.DefaultTheme()
-	mt := mutedTheme{base}
-
-	got := mt.Color(theme.ColorNameForeground, theme.VariantLight)
-	want := base.Color(theme.ColorNameForeground, theme.VariantLight)
-	if got != want {
-		t.Errorf("Color(ColorNameForeground) = %v, want unchanged %v", got, want)
-	}
-}
-
-// TestMutedTheme_Size_RedirectsTextToStatusSize confirms the status
-// label renders smaller than the title, same redirect-one-lookup shape
-// as Color above, just for Size.
-func TestMutedTheme_Size_RedirectsTextToStatusSize(t *testing.T) {
-	base := theme.DefaultTheme()
-	mt := mutedTheme{base}
-
-	const want = 11.5 // matches mutedTheme.Size's own hardcoded value
-	if got := mt.Size(theme.SizeNameText); got != want {
-		t.Errorf("Size(SizeNameText) = %v, want %v", got, want)
-	}
-}
-
-func TestMutedTheme_Size_PassesThroughOtherNames(t *testing.T) {
-	base := theme.DefaultTheme()
-	mt := mutedTheme{base}
-
-	got := mt.Size(theme.SizeNamePadding)
-	want := base.Size(theme.SizeNamePadding)
-	if got != want {
-		t.Errorf("Size(SizeNamePadding) = %v, want unchanged %v", got, want)
+// TestStatusLineColor_IsPlaceHolder: the status line uses PlaceHolder
+// (#888888 light / #b2b2b2 dark), muted but legible -- not
+// ColorNameDisabled (widget.LowImportance's color), which is meant for
+// inactive controls and was too low contrast.
+func TestStatusLineColor_IsPlaceHolder(t *testing.T) {
+	_ = test.NewApp()
+	variant := fyne.CurrentApp().Settings().ThemeVariant()
+	want := theme.DefaultTheme().Color(theme.ColorNamePlaceHolder, variant)
+	if got := statusLineColor(); got != want {
+		t.Errorf("statusLineColor() = %v, want %v (PlaceHolder)", got, want)
 	}
 }
 
@@ -220,26 +175,17 @@ func TestTitleTextSize_BetweenCaptionAndTextSize(t *testing.T) {
 	}
 }
 
-// TestTile_StatusLabelIsLowImportance confirms the status line ("Read" /
-// "Not read" / "Page N of M") uses widget.Label's built-in LowImportance
-// styling -- Fyne renders that as theme.ColorNameDisabled, a dimmer,
-// theme-aware color, rather than a hand-picked one that wouldn't adapt
-// to light/dark theme changes. mutedTheme (see above) then redirects
-// that specific lookup to a more legible color.
-func TestTile_StatusLabelIsLowImportance(t *testing.T) {
+// TestTile_StatusLineSetText confirms SetText updates both the exposed
+// Text and the drawn canvas.Text.
+func TestTile_StatusLineSetText(t *testing.T) {
+	_ = test.NewApp()
 	tl := newTile()
-	if tl.statusLabel.Importance != widget.LowImportance {
-		t.Errorf("statusLabel.Importance = %v, want widget.LowImportance", tl.statusLabel.Importance)
+	tl.statusLabel.SetText("Page 3 of 22")
+	if tl.statusLabel.Text != "Page 3 of 22" || tl.statusLabel.text.Text != "Page 3 of 22" {
+		t.Errorf("Text = %q, drawn = %q, want both %q", tl.statusLabel.Text, tl.statusLabel.text.Text, "Page 3 of 22")
 	}
-}
-
-// TestTile_StatusLabelDoesNotWrap locks in that the status line never
-// wraps (it's always short: "Read", "Not read", or "Page N of M"), so
-// its box can be sized to exactly one line, unlike the title's.
-func TestTile_StatusLabelDoesNotWrap(t *testing.T) {
-	tl := newTile()
-	if tl.statusLabel.Wrapping != fyne.TextWrapOff {
-		t.Errorf("statusLabel.Wrapping = %v, want fyne.TextWrapOff", tl.statusLabel.Wrapping)
+	if tl.statusLabel.text.TextSize != statusTextSize {
+		t.Errorf("TextSize = %v, want %v", tl.statusLabel.text.TextSize, statusTextSize)
 	}
 }
 
