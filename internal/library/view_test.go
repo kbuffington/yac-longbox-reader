@@ -359,14 +359,10 @@ func TestView_SetBlackBackground_UpdatesBgRectColorLive(t *testing.T) {
 	}
 }
 
-// TestView_SetBlackBackground_UpdatesGridAndOuterThemeOverrides confirms
-// SetBlackBackground doesn't just repaint bgRect -- it also rewires both
-// ThemeOverrides (the grid's own, and the outer one wrapping the whole
-// view) to the new base theme, which is what actually makes tile titles
-// and toolbar/breadcrumb text/buttons switch to white -- see baseTheme's
-// doc comment for why the grid's override needs its own explicit rebuild
-// rather than inheriting the outer one automatically.
-func TestView_SetBlackBackground_UpdatesGridAndOuterThemeOverrides(t *testing.T) {
+// TestView_SetBlackBackground_UpdatesOuterThemeAndTileTitleColor: black
+// mode reaches the breadcrumb/toolbar via outerTheme and the grid's tile
+// titles via appTheme (the grid is deliberately outside any override).
+func TestView_SetBlackBackground_UpdatesOuterThemeAndTileTitleColor(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}}}
 	worker := engineworker.New()
@@ -380,12 +376,14 @@ func TestView_SetBlackBackground_UpdatesGridAndOuterThemeOverrides(t *testing.T)
 	if got := v.outerTheme.Theme.Color(theme.ColorNameBackground, theme.VariantLight); got != libraryDarkBackgroundColor {
 		t.Errorf("outerTheme.Theme's ColorNameBackground = %v, want %v", got, libraryDarkBackgroundColor)
 	}
-	if got := v.gridTheme.Theme.Color(theme.ColorNameBackground, theme.VariantLight); got != libraryDarkBackgroundColor {
-		t.Errorf("gridTheme.Theme's ColorNameBackground = %v, want %v (grid override must compose with the black theme, not stay pinned to the plain default)", got, libraryDarkBackgroundColor)
+	if got := v.appTheme.Color(colorNameTileTitle, theme.VariantLight); got != libraryDarkForegroundColor {
+		t.Errorf("tile title color = %v, want %v in black mode", got, libraryDarkForegroundColor)
 	}
-	// gridThemeOverride's own suppression must still hold after rewiring.
-	if got := v.gridTheme.Theme.Color(theme.ColorNameShadow, theme.VariantLight); got != color.Transparent {
-		t.Errorf("gridTheme.Theme's ColorNameShadow = %v, want color.Transparent (gridThemeOverride's own suppression)", got)
+
+	v.SetBlackBackground(false)
+	want := v.appTheme.Theme.Color(theme.ColorNameForeground, theme.VariantLight)
+	if got := v.appTheme.Color(colorNameTileTitle, theme.VariantLight); got != want {
+		t.Errorf("tile title color = %v, want the normal foreground %v", got, want)
 	}
 }
 
@@ -4779,9 +4777,14 @@ func TestCacheFolderResult_DropsLibraryWideDataAndEvictsOldest(t *testing.T) {
 	}
 }
 
-func TestLibraryDarkTheme_ScrollBarVisible(t *testing.T) {
-	d := libraryDarkTheme{theme.DefaultTheme()}
-	if got := d.Color(theme.ColorNameScrollBar, theme.VariantLight); got != libraryDarkScrollBarColor {
-		t.Errorf("scrollbar = %v, want %v", got, libraryDarkScrollBarColor)
+func TestAppTheme_ScrollBarVisibleInBlackMode(t *testing.T) {
+	th := &appTheme{Theme: theme.DefaultTheme()}
+	normal := th.Color(theme.ColorNameScrollBar, theme.VariantLight)
+	if normal != theme.DefaultTheme().Color(theme.ColorNameScrollBar, theme.VariantLight) {
+		t.Errorf("scrollbar = %v outside black mode, want Fyne's default", normal)
+	}
+	th.black.Store(true)
+	if got := th.Color(theme.ColorNameScrollBar, theme.VariantLight); got != blackScrollBarColor {
+		t.Errorf("scrollbar = %v in black mode, want %v", got, blackScrollBarColor)
 	}
 }

@@ -74,11 +74,11 @@ func TestTile_ImageUsesFastestScaleMode(t *testing.T) {
 // label in newTile, cap a long title at tileLabelLines lines.
 func TestTile_LabelWrapsAndTruncates(t *testing.T) {
 	tl := newTile()
-	if tl.label.Wrapping != fyne.TextWrapWord {
-		t.Errorf("label.Wrapping = %v, want fyne.TextWrapWord", tl.label.Wrapping)
+	if tl.label.rt.Wrapping != fyne.TextWrapWord {
+		t.Errorf("label.Wrapping = %v, want fyne.TextWrapWord", tl.label.rt.Wrapping)
 	}
-	if tl.label.Truncation != fyne.TextTruncateEllipsis {
-		t.Errorf("label.Truncation = %v, want fyne.TextTruncateEllipsis", tl.label.Truncation)
+	if tl.label.rt.Truncation != fyne.TextTruncateEllipsis {
+		t.Errorf("label.Truncation = %v, want fyne.TextTruncateEllipsis", tl.label.rt.Truncation)
 	}
 }
 

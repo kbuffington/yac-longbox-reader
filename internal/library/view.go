@@ -24,57 +24,6 @@ import (
 	"longbox-reader/internal/seriesname"
 )
 
-// gridThemeOverride suppresses one of GridWrap's own built-in visual
-// effects, replaced elsewhere by this app's own styling: ColorNameShadow,
-// the scroll-edge "more content" shadow, sized to the grid widget's own
-// width, which is narrower than the window once the grid is padded, so
-// it visibly stops short of the window's true edges.
-//
-// ColorNameSelection (the filled background GridWrap paints behind a
-// selected item) is deliberately left alone, not suppressed.
-//
-// Does NOT override SizeNamePadding: an earlier attempt to widen
-// inter-tile spacing this way caused a real, confirmed (via git bisect)
-// ~1px rendering shift specific to the selected item, tied to
-// gridWrapItemRenderer's own selected-state refresh path -- widening
-// tilePadding (tile.go) instead achieves the same visual spacing without
-// touching GridWrap's own internals.
-//
-// Also redirects SizeNameText to tile.go's titleTextSize() -- every
-// tile's title label deliberately carries no per-tile theme override of
-// its own, specifically so its
-// font size shrinks via this shared ancestor while its color still
-// cascades down from here too, same as every other color this override
-// doesn't touch -- composing correctly with baseTheme/libraryDarkTheme's
-// "Background color: black" setting below. Confirmed the hard way: an
-// earlier version wrapped the title label directly in its own
-// ThemeOverride to shrink just its size, and that per-tile override
-// silently disconnected its color from this cascade too (a
-// container.NewThemeOverride'd widget is a hard scope boundary an
-// ancestor's own theme changes can never reach back through), rendering
-// visibly dimmer than intended regardless of the "black background"
-// setting.
-//
-// Delegates every other color/size (and all fonts/icons, via the
-// embedded Theme) unchanged, so nothing else in the app is affected.
-type gridThemeOverride struct {
-	fyne.Theme
-}
-
-func (n gridThemeOverride) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) color.Color {
-	if name == theme.ColorNameShadow {
-		return color.Transparent
-	}
-	return n.Theme.Color(name, variant)
-}
-
-func (n gridThemeOverride) Size(name fyne.ThemeSizeName) float32 {
-	if name == theme.SizeNameText {
-		return titleTextSize()
-	}
-	return n.Theme.Size(name)
-}
-
 // Engine is the subset of *enginestate.State the Library view needs.
 // Declared here rather than importing enginestate directly, so this
 // package doesn't need to know how its caller opens/holds Engine handles
@@ -586,13 +535,14 @@ type View struct {
 	onOpenBookmark   func(BookmarkEntry)
 
 	// blackBackground is the Settings dialog's "Background color"
-	// Black/White toggle (see internal/settings.Show); bgRect/gridTheme/
-	// outerTheme are the pieces that actually realize it -- see baseTheme
-	// and SetBlackBackground.
+	// Black/White toggle (see internal/settings.Show); bgRect, outerTheme
+	// (breadcrumb/toolbar) and appTheme (the grid -- deliberately outside
+	// any ThemeOverride, see appTheme) are the pieces that realize it --
+	// see baseTheme and SetBlackBackground.
 	blackBackground bool
 	bgRect          *canvas.Rectangle
-	gridTheme       *container.ThemeOverride
 	outerTheme      *container.ThemeOverride
+	appTheme        *appTheme
 
 	// loadingIndicator pulses centered over the grid while the current
 	// folder has nothing cached to show yet.
@@ -636,14 +586,10 @@ var (
 	libraryDarkDisabledColor   = color.NRGBA{R: 0xc0, G: 0xc0, B: 0xc0, A: 0xff}
 	libraryDarkButtonColor     = color.Transparent
 	libraryDarkHoverColor      = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x28}
-	// libraryDarkScrollBarColor: the light variant's scrollbar is
-	// translucent black, invisible on the black Library.
-	libraryDarkScrollBarColor = color.NRGBA{R: 0xb0, G: 0xb0, B: 0xb0, A: 0xcc}
 )
 
 // libraryDarkTheme is the Library view's "Background color" black-mode
-// override -- see baseTheme. Delegates every other lookup unchanged, same
-// pattern as gridThemeOverride.
+// override -- see baseTheme. Delegates every other lookup unchanged.
 type libraryDarkTheme struct {
 	fyne.Theme
 }
@@ -660,8 +606,6 @@ func (d libraryDarkTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVari
 		return libraryDarkButtonColor
 	case theme.ColorNameHover:
 		return libraryDarkHoverColor
-	case theme.ColorNameScrollBar:
-		return libraryDarkScrollBarColor
 	}
 	return d.Theme.Color(name, variant)
 }
@@ -773,10 +717,11 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	v.storageBtn = newLibraryStorageButton(v.blackBackground, v.openLibrarySwitcher)
 	v.breadcrumbRow = container.NewHBox()
 	v.grid = widget.NewGridWrap(v.itemCount, v.createItem, v.updateItem)
-	v.gridTheme = container.NewThemeOverride(v.grid, gridThemeOverride{v.baseTheme()})
+	v.appTheme = installAppTheme()
+	v.appTheme.black.Store(v.blackBackground)
 	v.loadingIndicator = newLoadingDots()
 	v.loadingIndicator.Hide()
-	gridStack := container.NewStack(v.gridTheme, container.NewCenter(v.loadingIndicator))
+	gridStack := container.NewStack(v.grid, container.NewCenter(v.loadingIndicator))
 	v.gridContainer = container.New(layout.NewCustomPaddedLayout(0, 0, gridPadding, 0), gridStack)
 
 	// The breadcrumb row sits on a full-width translucent strip; the
@@ -787,12 +732,10 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	breadcrumbStrip := container.NewStack(canvas.NewRectangle(breadcrumbStripColor), padded(v.breadcrumbRow))
 	topRow := container.NewVBox(breadcrumbStrip, padded(toolbar))
 
-	innerContent := container.NewBorder(
-		topRow,
-		nil, nil, nil,
-		v.gridContainer,
-	)
-	v.outerTheme = container.NewThemeOverride(innerContent, v.baseTheme())
+	// Only the top row sits under outerTheme -- the grid must stay outside
+	// every ThemeOverride (see appTheme).
+	v.outerTheme = container.NewThemeOverride(topRow, v.baseTheme())
+	innerContent := container.NewBorder(v.outerTheme, nil, nil, nil, v.gridContainer)
 	v.bgRect = canvas.NewRectangle(v.backgroundFillColor())
 	v.backdrops = newBackdropLoader(opts.BackdropCacheDir)
 	v.backdropFailed = make(map[string]bool)
@@ -800,7 +743,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	v.backdropImage = newBackdropImage()
 	v.backdropTint = canvas.NewRectangle(v.backdropTintColor())
 	v.backdropTint.Hide()
-	v.container = container.New(windowResizeObserverLayout{onResize: v.onWindowResized}, v.bgRect, v.backdropImage, v.backdropTint, v.outerTheme)
+	v.container = container.New(windowResizeObserverLayout{onResize: v.onWindowResized}, v.bgRect, v.backdropImage, v.backdropTint, innerContent)
 
 	win.Canvas().SetOnTypedKey(v.typedKey)
 
@@ -811,13 +754,8 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 // baseTheme returns the theme every color lookup within this View should
 // ultimately resolve against: libraryDarkTheme (wrapping the plain
 // default theme) when blackBackground is set, otherwise the plain default
-// theme itself. gridThemeOverride (wrapping v.grid, so every tile's title
-// label included) is constructed from this rather than a hardcoded
-// theme.DefaultTheme() literal -- unlike the tile status line's color
-// (statusLineColor), which stays deliberately pinned to the plain default
-// theme (see the View.blackBackground field's doc comment) -- because gridThemeOverride wraps the *entire* grid, including every
-// tile's title label: leaving it hardcoded would silently block
-// SetBlackBackground's outer override from ever reaching that text.
+// theme itself. Used by outerTheme (breadcrumb/toolbar) and the dropdown
+// palettes; the grid instead follows appTheme's black flag.
 func (v *View) baseTheme() fyne.Theme {
 	if v.blackBackground {
 		return libraryDarkTheme{theme.DefaultTheme()}
@@ -854,8 +792,8 @@ func (v *View) SetBlackBackground(black bool) {
 	v.backdropTint.FillColor = v.backdropTintColor()
 	v.backdropTint.Refresh()
 
-	v.gridTheme.Theme = gridThemeOverride{v.baseTheme()}
-	v.gridTheme.Refresh()
+	v.appTheme.black.Store(black)
+	v.grid.Refresh()
 
 	v.outerTheme.Theme = v.baseTheme()
 	v.outerTheme.Refresh()

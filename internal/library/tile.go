@@ -218,7 +218,7 @@ func (l titleStatusLayout) MinSize(_ []fyne.CanvasObject) fyne.Size {
 }
 
 func (l titleStatusLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
-	label, status := objects[0].(*widget.Label), objects[1]
+	label, status := objects[0].(*tileTitle), objects[1]
 	inset := theme.InnerPadding()
 
 	titleHeight := l.oneLineHeight
@@ -245,7 +245,7 @@ func (l titleStatusLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 type tile struct {
 	widget.BaseWidget
 	image             *canvas.Image
-	label             *widget.Label
+	label             *tileTitle
 	statusLabel       *statusLine
 	content           fyne.CanvasObject
 	selectionOutline  *canvas.Rectangle
@@ -297,9 +297,8 @@ func newTile() *tile {
 	img.SetMinSize(fyne.NewSize(tileImageWidth, tileImageHeight))
 	img.ScaleMode = canvas.ImageScaleFastest
 
-	label := widget.NewLabel("")
-	label.Wrapping = fyne.TextWrapWord
-	label.Truncation = fyne.TextTruncateEllipsis
+	installAppTheme() // the title's style names (no-op once installed)
+	label := newTileTitle()
 
 	statusLabel := newStatusLine()
 
