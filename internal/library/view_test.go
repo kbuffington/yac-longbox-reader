@@ -4747,3 +4747,34 @@ func TestView_FilterIcon_OutlineOnlyForEverything(t *testing.T) {
 		t.Error("back to Everything, icon is not the outline")
 	}
 }
+
+func TestCacheFolderResult_DropsLibraryWideDataAndEvictsOldest(t *testing.T) {
+	v := &View{folderCache: map[string]comicsAndCounts{}}
+	r := comicsAndCounts{
+		comics:  []yacreader.Comic{{Hash: "h"}},
+		counts:  map[int64]yacreader.ComicCounts{1: {}},
+		folders: []yacreader.Folder{{ID: 1}},
+	}
+	for i := 0; i < folderCacheCapacity+1; i++ {
+		v.cacheFolderResult(fmt.Sprintf("/f%d", i), r)
+	}
+	if len(v.folderCache) != folderCacheCapacity {
+		t.Fatalf("len(folderCache) = %d, want %d", len(v.folderCache), folderCacheCapacity)
+	}
+	if _, ok := v.folderCache["/f0"]; ok {
+		t.Error("oldest entry /f0 not evicted")
+	}
+	got := v.folderCache["/f1"]
+	if got.folders != nil || got.counts != nil || len(got.comics) != 1 {
+		t.Errorf("entry = %+v, want comics kept, folders/counts dropped", got)
+	}
+
+	v.cacheFolderResult("/f1", r) // re-store moves /f1 to most recent
+	v.cacheFolderResult("/new", r)
+	if _, ok := v.folderCache["/f1"]; !ok {
+		t.Error("/f1 evicted despite being re-stored most recently")
+	}
+	if _, ok := v.folderCache["/f2"]; ok {
+		t.Error("/f2 should be the next evicted")
+	}
+}

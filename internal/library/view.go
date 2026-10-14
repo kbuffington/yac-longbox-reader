@@ -531,8 +531,11 @@ type View struct {
 
 	// folderCache holds the last successfully fetched comicsAndCounts per
 	// folder path this session -- see enterFolder (instant cache-hit
-	// display) and refreshComicsAndGrid (always refetches after).
-	folderCache map[string]comicsAndCounts
+	// display) and refreshComicsAndGrid (always refetches after). Entries
+	// drop the library-wide folders/counts (see cacheFolderResult);
+	// folderCacheOrder is least- to most-recently stored, for eviction.
+	folderCache      map[string]comicsAndCounts
+	folderCacheOrder []string
 
 	// folderProgress holds every folder's recursive read-completion (see
 	// computeFolderProgress), keyed by folder ID -- recomputed alongside
@@ -1444,6 +1447,32 @@ func (v *View) enterFolder(mutatePath func()) {
 	v.refreshComicsAndGrid(true, func() {})
 }
 
+// folderCacheCapacity bounds folderCache: the most recently fetched
+// folders (each ~ its comics list) are kept for instant re-entry.
+const folderCacheCapacity = 64
+
+// cacheFolderResult stores r for path in folderCache, without r's
+// folders/counts: those cover the whole library (~900 folders), and a
+// copy per visited folder grew memory with every folder browsed. A cache
+// hit keeps the tree/progress already loaded until the refetch lands.
+func (v *View) cacheFolderResult(path string, r comicsAndCounts) {
+	r.folders, r.counts = nil, nil
+	if _, ok := v.folderCache[path]; ok {
+		for i, p := range v.folderCacheOrder {
+			if p == path {
+				v.folderCacheOrder = append(v.folderCacheOrder[:i], v.folderCacheOrder[i+1:]...)
+				break
+			}
+		}
+	}
+	v.folderCache[path] = r
+	v.folderCacheOrder = append(v.folderCacheOrder, path)
+	if len(v.folderCacheOrder) > folderCacheCapacity {
+		delete(v.folderCache, v.folderCacheOrder[0])
+		v.folderCacheOrder = v.folderCacheOrder[1:]
+	}
+}
+
 // comicsAndCounts bundles refreshComicsAndGrid's fetches into one worker
 // result -- Worker.Submit's result is a single any. Also what
 // folderCache stores per folder path.
@@ -1471,13 +1500,15 @@ type comicsAndCounts struct {
 // Callers that want it run selectNextUnreadComic themselves afterward,
 // only once real (non-cached) data has landed.
 func (v *View) applyFolderResult(current *Node, r comicsAndCounts) {
-	if newRoot, err := BuildTree(r.folders); err == nil {
-		v.root = newRoot
-		v.path = remapPath(newRoot, v.path)
+	if r.folders != nil { // nil for a folderCache entry -- keep the current tree
+		if newRoot, err := BuildTree(r.folders); err == nil {
+			v.root = newRoot
+			v.path = remapPath(newRoot, v.path)
+		}
 	}
 	v.comics = r.comics
 	v.scan = r.scan
-	if !current.Unindexed && v.root != nil {
+	if r.counts != nil && !current.Unindexed && v.root != nil {
 		v.folderProgress = computeFolderProgress(v.root, r.counts)
 	}
 	v.refreshGrid()
@@ -1557,7 +1588,7 @@ func (v *View) refreshComicsAndGrid(enteringFolder bool, then func()) {
 				return
 			}
 			r := result.(comicsAndCounts)
-			v.folderCache[targetPath] = r
+			v.cacheFolderResult(targetPath, r)
 			// Only touch the live display if still on this folder --
 			// otherwise this outdated result would flash over whatever's
 			// actually being shown.
