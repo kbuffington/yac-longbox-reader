@@ -37,9 +37,9 @@ type Comic struct {
 	// here for a file that's actually at "/!Misc/Marvel Tales 030.cbz".
 	// Don't use this to resolve a filesystem path; use DB.FolderPath(c.FolderID)
 	// joined with FileName instead (see enginestate.State.OpenComic).
-	Path     string
-	Hash     string
-	Title    string
+	Path  string
+	Hash  string
+	Title string
 	// Series and Number are comic_info metadata (e.g. from ComicInfo.xml);
 	// empty if unset. Number is text ("1", "-1", "1.5").
 	Series   string

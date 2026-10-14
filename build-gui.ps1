@@ -13,8 +13,12 @@ param(
     [switch]$Release
 )
 
+# GOFLAGS -tags=no_emoji drops Fyne's bundled emoji font: Fyne re-parses
+# its whole fallback font list once per theme scope x text style, and that
+# 4MB font was ~50MB of heap across them. Emoji fall back to system fonts.
 $env:PATH = "C:\ProgramData\mingw64\mingw64\bin;$env:PATH"
 $env:CGO_ENABLED = "1"
+$env:GOFLAGS = "-tags=no_emoji"
 
 if ($Release) {
     go build -ldflags "-H=windowsgui" -o bin\longbox-reader.exe .\cmd\longbox-reader
@@ -24,6 +28,7 @@ if ($Release) {
 $buildExitCode = $LASTEXITCODE
 
 Remove-Item Env:\CGO_ENABLED
+Remove-Item Env:\GOFLAGS
 
 if ($buildExitCode -eq 0) {
     $variant = if ($Release) { "release, no console" } else { "debug, console attached" }

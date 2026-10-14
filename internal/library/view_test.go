@@ -33,7 +33,7 @@ type fakeEngine struct {
 	folderComicCountsCalls int                         // how many times FolderComicCounts was called
 	folderResumeChildCalls []string                    // folder paths FolderResumeChild was called with
 	openUnindexedCalls     []openUnindexedCall
-	unindexedReadCalls     []setReadCall // SetUnindexedRead (read) / ClearUnindexedProgress (!read)
+	unindexedReadCalls     []setReadCall     // SetUnindexedRead (read) / ClearUnindexedProgress (!read)
 	archivePaths           map[string]string // hash -> ComicArchivePath result; missing -> not found
 	comicArchivePathCalls  []string          // hashes ComicArchivePath was called with
 	// blockFolderTree, if non-nil, makes FolderTree block until closed --
