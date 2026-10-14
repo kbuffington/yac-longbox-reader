@@ -4778,3 +4778,10 @@ func TestCacheFolderResult_DropsLibraryWideDataAndEvictsOldest(t *testing.T) {
 		t.Error("/f2 should be the next evicted")
 	}
 }
+
+func TestLibraryDarkTheme_ScrollBarVisible(t *testing.T) {
+	d := libraryDarkTheme{theme.DefaultTheme()}
+	if got := d.Color(theme.ColorNameScrollBar, theme.VariantLight); got != libraryDarkScrollBarColor {
+		t.Errorf("scrollbar = %v, want %v", got, libraryDarkScrollBarColor)
+	}
+}

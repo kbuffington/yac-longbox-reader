@@ -636,6 +636,9 @@ var (
 	libraryDarkDisabledColor   = color.NRGBA{R: 0xc0, G: 0xc0, B: 0xc0, A: 0xff}
 	libraryDarkButtonColor     = color.Transparent
 	libraryDarkHoverColor      = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x28}
+	// libraryDarkScrollBarColor: the light variant's scrollbar is
+	// translucent black, invisible on the black Library.
+	libraryDarkScrollBarColor = color.NRGBA{R: 0xb0, G: 0xb0, B: 0xb0, A: 0xcc}
 )
 
 // libraryDarkTheme is the Library view's "Background color" black-mode
@@ -657,6 +660,8 @@ func (d libraryDarkTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVari
 		return libraryDarkButtonColor
 	case theme.ColorNameHover:
 		return libraryDarkHoverColor
+	case theme.ColorNameScrollBar:
+		return libraryDarkScrollBarColor
 	}
 	return d.Theme.Color(name, variant)
 }
