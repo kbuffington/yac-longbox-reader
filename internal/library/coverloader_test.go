@@ -211,7 +211,7 @@ func TestCoverLoader_LoadArchiveCover_DedupsConcurrentRequestsForSameHash(t *tes
 func TestCoverLoader_LoadArchiveCover_CropsAndScales(t *testing.T) {
 	l := newCoverLoader(10, 2)
 	l.decodeArchive = func(path string) (image.Image, error) {
-		return image.NewRGBA(image.Rect(0, 0, 900, 1200)), nil // exceeds coverMaxWidth/coverMaxHeight
+		return image.NewRGBA(image.Rect(0, 0, 900, 1200)), nil // exceeds coverPixelSize(1)
 	}
 
 	done := make(chan image.Image, 1)
@@ -225,8 +225,8 @@ func TestCoverLoader_LoadArchiveCover_CropsAndScales(t *testing.T) {
 	select {
 	case img := <-done:
 		b := img.Bounds()
-		if b.Dx() > coverMaxWidth || b.Dy() > coverMaxHeight {
-			t.Errorf("decoded image bounds = %v, want within %dx%d", b, coverMaxWidth, coverMaxHeight)
+		if w, h := coverPixelSize(1); b.Dx() > w || b.Dy() > h {
+			t.Errorf("decoded image bounds = %v, want within %dx%d", b, w, h)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("done callback was not invoked within 1s")
@@ -250,36 +250,37 @@ func TestCoverLoader_DecodeCover_ReadsRealFile(t *testing.T) {
 	}
 }
 
-// TestCoverLoader_DecodeCover_DownscalesLargeImage is the regression test
-// for the real memory issue this downscaling exists to fix: a heap
-// profile showed decoded covers averaging ~800KB each (YACReaderLibrary's
-// pre-generated thumbnails run several hundred pixels per side) held in a
-// 200-entry cache -- ~73% of the app's steady-state heap -- despite the
-// Library view only ever displaying them at a 160x230 tile. A source
-// image larger than coverMaxWidth x coverMaxHeight in both dimensions
-// must come back scaled down to fit within that box, aspect ratio
-// preserved (not stretched/cropped).
-func TestCoverLoader_DecodeCover_DownscalesLargeImage(t *testing.T) {
-	path := writeTestCoverFile(t, 800, 1200) // 2:3, above minCoverHeightToWidthRatio (so decodeCover's crop step is a no-op) and larger than coverMaxWidth x coverMaxHeight in both dimensions
-
-	img, err := decodeCover(path)
-	if err != nil {
-		t.Fatalf("decodeCover(%q) error = %v", path, err)
-	}
-	b := img.Bounds()
-	if b.Dx() > coverMaxWidth || b.Dy() > coverMaxHeight {
-		t.Fatalf("decoded image bounds = %v, want within %dx%d", b, coverMaxWidth, coverMaxHeight)
-	}
-	wantRatio := 800.0 / 1200.0
-	gotRatio := float64(b.Dx()) / float64(b.Dy())
-	if diff := wantRatio - gotRatio; diff > 0.01 || diff < -0.01 {
-		t.Errorf("decoded image bounds = %v (ratio %.4f), want aspect ratio preserved (~%.4f)", b, gotRatio, wantRatio)
+// TestCoverLoader_Load_DownscalesToCanvasScale is the regression test
+// for the memory issue cover downscaling exists to fix (full-size covers
+// were ~73% of the heap): a large cover must be cached at the tile's
+// drawn pixel size for the canvas scale, aspect ratio preserved.
+func TestCoverLoader_Load_DownscalesToCanvasScale(t *testing.T) {
+	path := writeTestCoverFile(t, 800, 1200) // 2:3, above minCoverHeightToWidthRatio (no crop)
+	for _, scale := range []float32{1, 1.5, 2} {
+		l := newCoverLoader(10, 1)
+		l.setScale(scale)
+		done := make(chan image.Image, 1)
+		l.load("h", path, func(img image.Image, ok bool) { done <- img })
+		var img image.Image
+		select {
+		case img = <-done:
+		case <-time.After(time.Second):
+			t.Fatal("done callback was not invoked within 1s")
+		}
+		w, h := coverPixelSize(scale)
+		b := img.Bounds()
+		if b.Dx() > w || b.Dy() > h || (b.Dx() != w && b.Dy() != h) {
+			t.Errorf("scale %v: bounds = %v, want fitted to %dx%d", scale, b, w, h)
+		}
+		if got := float64(b.Dx()) / float64(b.Dy()); got < 0.66 || got > 0.67 {
+			t.Errorf("scale %v: ratio %.4f, want ~0.6667", scale, got)
+		}
 	}
 }
 
 func TestScaleToFit_ImageWithinBounds_ReturnsUnchanged(t *testing.T) {
 	src := fakeCoverImage(10)
-	got := scaleToFit(src, coverMaxWidth, coverMaxHeight)
+	got := scaleToFit(src, 312, 480)
 	if got != image.Image(src) {
 		t.Errorf("scaleToFit() returned a different image for one already within bounds, want the original unchanged")
 	}
@@ -287,10 +288,10 @@ func TestScaleToFit_ImageWithinBounds_ReturnsUnchanged(t *testing.T) {
 
 func TestScaleToFit_ImageExceedsBounds_ScalesDownPreservingAspectRatio(t *testing.T) {
 	img := image.NewRGBA(image.Rect(0, 0, 900, 1200))
-	got := scaleToFit(img, coverMaxWidth, coverMaxHeight)
+	got := scaleToFit(img, 312, 480)
 	b := got.Bounds()
-	if b.Dx() > coverMaxWidth || b.Dy() > coverMaxHeight {
-		t.Fatalf("scaleToFit() bounds = %v, want within %dx%d", b, coverMaxWidth, coverMaxHeight)
+	if b.Dx() > 312 || b.Dy() > 480 {
+		t.Fatalf("scaleToFit() bounds = %v, want within 312x480", b)
 	}
 	wantRatio := 900.0 / 1200.0
 	gotRatio := float64(b.Dx()) / float64(b.Dy())
@@ -309,7 +310,7 @@ func TestScaleToFit_ImageExceedsBounds_ScalesDownPreservingAspectRatio(t *testin
 // dimensions -- measured to bring the 200-cover cache down to ~41MB.
 func TestScaleToFit_ImageExceedsBounds_ReturnsYCbCrNotRGBA(t *testing.T) {
 	img := image.NewRGBA(image.Rect(0, 0, 900, 1200))
-	got := scaleToFit(img, coverMaxWidth, coverMaxHeight)
+	got := scaleToFit(img, 312, 480)
 	if _, ok := got.(*image.YCbCr); !ok {
 		t.Errorf("scaleToFit() returned %T, want *image.YCbCr (more memory-efficient than RGBA for caching)", got)
 	}
@@ -383,6 +384,17 @@ func TestCoverLoader_DecodeCover_CropsWideCoverToMinRatio(t *testing.T) {
 
 	b := img.Bounds()
 	if b.Dx() != 71 || b.Dy() != 100 {
-		t.Fatalf("decoded image bounds = %v, want 71x100 (cropped to minCoverHeightToWidthRatio, well within coverMaxWidth/coverMaxHeight so scaleToFit is a no-op)", b)
+		t.Fatalf("decoded image bounds = %v, want 71x100 (cropped to minCoverHeightToWidthRatio, decodeCover crops only)", b)
+	}
+}
+
+func TestCoverPixelSize(t *testing.T) {
+	for _, tc := range []struct {
+		scale float32
+		w, h  int
+	}{{0, tileImageWidth, tileImageHeight}, {1, tileImageWidth, tileImageHeight}, {1.25, 195, 300}, {2, tileImageWidth * 2, tileImageHeight * 2}} {
+		if w, h := coverPixelSize(tc.scale); w != tc.w || h != tc.h {
+			t.Errorf("coverPixelSize(%v) = %dx%d, want %dx%d", tc.scale, w, h, tc.w, tc.h)
+		}
 	}
 }

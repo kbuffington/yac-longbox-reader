@@ -8,24 +8,24 @@ import (
 	"math"
 	"os"
 	"sync"
+	"sync/atomic"
 
 	"golang.org/x/image/draw"
 
 	"longbox-reader/engine/comic"
 )
 
-// coverMaxWidth/coverMaxHeight bound the pixel dimensions decodeCover
-// caches a cover at: 2x tileImageWidth/tileImageHeight, comfortable
-// headroom for high-DPI displays without caching full-resolution pixel
-// data nobody can see. Added after a heap profile showed decoded covers
-// averaging ~800KB each -- YACReaderLibrary's pre-generated thumbnails
-// run several hundred pixels per side -- held in coverCacheCapacity's
-// 200-entry cache, ~73% of the app's steady-state heap, despite the
-// Library view only ever displaying them at a 160x230 tile.
-const (
-	coverMaxWidth  = tileImageWidth * 2
-	coverMaxHeight = tileImageHeight * 2
-)
+// coverPixelSize is the pixel box covers are cached at: the tile's cover
+// size times the canvas scale, i.e. exactly what's drawn -- not full-size
+// pixels nobody can see (a heap profile once showed full-size covers at
+// ~73% of the app's heap). Covers already cached keep their size if the
+// scale changes (e.g. the window moves to another monitor).
+func coverPixelSize(scale float32) (w, h int) {
+	if scale <= 0 {
+		scale = 1
+	}
+	return int(math.Ceil(float64(tileImageWidth * scale))), int(math.Ceil(float64(tileImageHeight * scale)))
+}
 
 // coverCacheCapacity bounds how many decoded covers coverLoader keeps
 // warm at once -- comfortably above what one screen of grid tiles can
@@ -73,6 +73,8 @@ type coverLoader struct {
 	decode        func(path string) (image.Image, error) // decodeCover: a real comic's disk-file cover
 	decodeArchive func(path string) (image.Image, error) // comic.DecodeCoverPage: an unindexed comic's first page
 
+	scaleBits atomic.Uint32 // math.Float32bits of the canvas scale -- see setScale
+
 	mu      sync.Mutex
 	pending map[string][]func(image.Image, bool)
 }
@@ -96,6 +98,18 @@ func newCoverLoader(capacity, workers int) *coverLoader {
 	}
 }
 
+// setScale sets the canvas scale later decodes size covers for (see
+// coverPixelSize). Defaults to 1.
+func (l *coverLoader) setScale(scale float32) {
+	l.scaleBits.Store(math.Float32bits(scale))
+}
+
+// fit scales a decoded, already-cropped cover to the current pixel size.
+func (l *coverLoader) fit(img image.Image) image.Image {
+	w, h := coverPixelSize(math.Float32frombits(l.scaleBits.Load()))
+	return scaleToFit(img, w, h)
+}
+
 // get returns hash's already-decoded cover, if cached, without starting
 // a decode.
 func (l *coverLoader) get(hash string) (image.Image, bool) {
@@ -105,7 +119,13 @@ func (l *coverLoader) get(hash string) (image.Image, bool) {
 // load decodes a real comic's disk-file cover in the background and
 // calls done once ready. See loadWith for the dedup/decode mechanics.
 func (l *coverLoader) load(hash, path string, done func(img image.Image, ok bool)) {
-	l.loadWith(hash, func() (image.Image, error) { return l.decode(path) }, done)
+	l.loadWith(hash, func() (image.Image, error) {
+		img, err := l.decode(path)
+		if err != nil {
+			return nil, err
+		}
+		return l.fit(img), nil
+	}, done)
 }
 
 // loadArchiveCover decodes an unindexed comic's own first page as its
@@ -117,8 +137,7 @@ func (l *coverLoader) loadArchiveCover(hash, path string, done func(img image.Im
 		if err != nil {
 			return nil, err
 		}
-		img = cropToMinAspectRatio(img, minCoverHeightToWidthRatio)
-		return scaleToFit(img, coverMaxWidth, coverMaxHeight), nil
+		return l.fit(cropToMinAspectRatio(img, minCoverHeightToWidthRatio)), nil
 	}, done)
 }
 
@@ -162,9 +181,8 @@ func (l *coverLoader) loadWith(hash string, decode func() (image.Image, error), 
 // an image file from disk. YACReaderLibrary's own covers are JPEGs;
 // image.Decode is format-sniffing anyway (see the blank jpeg/png
 // imports above), so this also just works for the PNG fixtures this
-// package's tests use. The decoded image is downscaled to fit within
-// coverMaxWidth x coverMaxHeight before returning -- see that constant's
-// doc comment for why.
+// package's tests use. Crops too-wide covers (cropToMinAspectRatio);
+// scaling to the display size is coverLoader.fit's job.
 func decodeCover(path string) (image.Image, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -175,8 +193,7 @@ func decodeCover(path string) (image.Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	img = cropToMinAspectRatio(img, minCoverHeightToWidthRatio)
-	return scaleToFit(img, coverMaxWidth, coverMaxHeight), nil
+	return cropToMinAspectRatio(img, minCoverHeightToWidthRatio), nil
 }
 
 // subImager is satisfied by every stdlib image type image.Decode can

@@ -1313,6 +1313,7 @@ func (v *View) setTileCover(t *tile, hash string) {
 		return
 	}
 	t.setCoverPlaceholder()
+	v.covers.setScale(v.win.Canvas().Scale())
 	v.covers.load(hash, v.state.CoverPath(hash), func(img image.Image, ok bool) {
 		v.dispatch(func() {
 			if t.coverHash != hash {
@@ -1338,6 +1339,7 @@ func (v *View) setTileCoverUnindexed(t *tile, item *UnindexedComic) {
 		return
 	}
 	t.setCoverPlaceholder()
+	v.covers.setScale(v.win.Canvas().Scale())
 	path := v.state.UnindexedComicPath(item.FolderPath, item.Name)
 	v.covers.loadArchiveCover(item.Hash, path, func(img image.Image, ok bool) {
 		v.dispatch(func() {
