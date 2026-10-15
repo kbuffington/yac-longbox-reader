@@ -771,7 +771,25 @@ func (v *View) baseTheme() fyne.Theme {
 	if v.blackBackground {
 		return libraryDarkTheme{theme.DefaultTheme()}
 	}
-	return theme.DefaultTheme()
+	return libraryLightTheme{theme.DefaultTheme()}
+}
+
+// libraryLightInputBorderColor replaces Fyne's light input border (#e3e3e3)
+// in white mode: the "Unread first" checkbox's box was nearly invisible on
+// the translucent white breadcrumb strip.
+var libraryLightInputBorderColor = color.NRGBA{R: 0x8c, G: 0x8c, B: 0x8c, A: 0xff}
+
+// libraryLightTheme is outerTheme's white-mode theme: the default theme
+// with a darker input border. Delegates every other lookup unchanged.
+type libraryLightTheme struct {
+	fyne.Theme
+}
+
+func (l libraryLightTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) color.Color {
+	if name == theme.ColorNameInputBorder {
+		return libraryLightInputBorderColor
+	}
+	return l.Theme.Color(name, variant)
 }
 
 // backgroundFillColor returns bgRect's fill for the current

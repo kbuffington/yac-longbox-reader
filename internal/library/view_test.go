@@ -4794,3 +4794,14 @@ func TestView_BreadcrumbStrip_FollowsBlackBackground(t *testing.T) {
 		t.Errorf("black mode strip = %v, want translucent black", got)
 	}
 }
+
+func TestLibraryLightTheme_DarkerInputBorderOnly(t *testing.T) {
+	l := libraryLightTheme{theme.DefaultTheme()}
+	if got := l.Color(theme.ColorNameInputBorder, theme.VariantLight); got != libraryLightInputBorderColor {
+		t.Errorf("input border = %v, want %v", got, libraryLightInputBorderColor)
+	}
+	want := theme.DefaultTheme().Color(theme.ColorNameForeground, theme.VariantLight)
+	if got := l.Color(theme.ColorNameForeground, theme.VariantLight); got != want {
+		t.Errorf("foreground = %v, want unchanged %v", got, want)
+	}
+}
