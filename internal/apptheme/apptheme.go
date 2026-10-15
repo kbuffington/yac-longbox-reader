@@ -37,6 +37,10 @@ var (
 	// black. Grey rather than white, since this is app-wide and dialog
 	// scrollbars sit on light backgrounds.
 	LibraryBlackScrollBar = color.NRGBA{R: 0xb0, G: 0xb0, B: 0xb0, A: 0xcc}
+	// LightInputBorder replaces Fyne's light-variant input border
+	// (#e3e3e3), which left unchecked checkboxes in the settings dialogs
+	// nearly invisible on their white backgrounds.
+	LightInputBorder = color.NRGBA{R: 0x8c, G: 0x8c, B: 0x8c, A: 0xff}
 )
 
 // Theme is the installed app theme. Library black mode is app state, not a
@@ -80,6 +84,10 @@ func (t *Theme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) color
 	case theme.ColorNameScrollBar:
 		if t.libraryBlack.Load() {
 			return LibraryBlackScrollBar
+		}
+	case theme.ColorNameInputBorder:
+		if variant == theme.VariantLight {
+			return LightInputBorder
 		}
 	}
 	return t.Theme.Color(name, variant)

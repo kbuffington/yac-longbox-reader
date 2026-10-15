@@ -42,3 +42,14 @@ func TestTheme_Colors(t *testing.T) {
 		t.Errorf("tile title size = %v, want %v", got, TileTitleSize)
 	}
 }
+
+func TestTheme_LightInputBorderOnly(t *testing.T) {
+	th := &Theme{Theme: theme.DefaultTheme()}
+	if got := th.Color(theme.ColorNameInputBorder, theme.VariantLight); got != LightInputBorder {
+		t.Errorf("light input border = %v, want %v", got, LightInputBorder)
+	}
+	want := theme.DefaultTheme().Color(theme.ColorNameInputBorder, theme.VariantDark)
+	if got := th.Color(theme.ColorNameInputBorder, theme.VariantDark); got != want {
+		t.Errorf("dark input border = %v, want Fyne's default %v", got, want)
+	}
+}

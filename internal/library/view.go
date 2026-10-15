@@ -776,8 +776,9 @@ func (v *View) baseTheme() fyne.Theme {
 
 // libraryLightInputBorderColor replaces Fyne's light input border (#e3e3e3)
 // in white mode: the "Unread first" checkbox's box was nearly invisible on
-// the translucent white breadcrumb strip.
-var libraryLightInputBorderColor = color.NRGBA{R: 0x8c, G: 0x8c, B: 0x8c, A: 0xff}
+// the translucent white breadcrumb strip. Same value the app theme uses
+// for dialogs (apptheme.LightInputBorder).
+var libraryLightInputBorderColor = apptheme.LightInputBorder
 
 // libraryLightTheme is outerTheme's white-mode theme: the default theme
 // with a darker input border. Delegates every other lookup unchanged.
