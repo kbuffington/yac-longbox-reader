@@ -107,7 +107,8 @@ const gridPadding = 15
 // and toolbar row
 const breadcrumbPadding = 10
 
-// breadcrumbStripColor is the full-width strip behind the breadcrumb row:
+// breadcrumbStripColor is the full-width strip behind the breadcrumb row
+// and toolbar:
 // translucent black in black mode, translucent white otherwise (black
 // made the dark breadcrumb text hard to read on a white background).
 func breadcrumbStripColor(black bool) color.Color {
@@ -516,7 +517,7 @@ type View struct {
 	lastColumnCount int
 
 	breadcrumbRow *fyne.Container
-	// breadcrumbStrip is the translucent bar behind breadcrumbRow.
+	// breadcrumbStrip is the translucent bar behind breadcrumbRow and the toolbar.
 	breadcrumbStrip *canvas.Rectangle
 	// crumbBtns/crumbSeps are refreshBreadcrumb's grow-only pool: slot i is
 	// always path level i. See refreshBreadcrumb for why they're reused.
@@ -734,13 +735,13 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	gridStack := container.NewStack(v.grid, container.NewCenter(v.loadingIndicator))
 	v.gridContainer = container.New(layout.NewCustomPaddedLayout(0, 0, gridPadding, 0), gridStack)
 
-	// The breadcrumb row sits on a full-width translucent strip; the
+	// The breadcrumb row and toolbar sit on a full-width translucent strip; the
 	// padding goes inside it so the strip itself reaches both edges.
 	padded := func(o fyne.CanvasObject) fyne.CanvasObject {
 		return container.New(layout.NewCustomPaddedLayout(0, 0, breadcrumbPadding, breadcrumbPadding), o)
 	}
 	v.breadcrumbStrip = canvas.NewRectangle(breadcrumbStripColor(v.blackBackground))
-	topRow := container.NewVBox(container.NewStack(v.breadcrumbStrip, padded(v.breadcrumbRow)), padded(toolbar))
+	topRow := container.NewStack(v.breadcrumbStrip, container.NewVBox(padded(v.breadcrumbRow), padded(toolbar)))
 
 	// Only the top row sits under outerTheme -- the grid must stay outside
 	// every ThemeOverride (see package apptheme).
