@@ -107,8 +107,15 @@ const gridPadding = 15
 // and toolbar row
 const breadcrumbPadding = 10
 
-// breadcrumbStripColor is the full-width strip behind the breadcrumb row.
-var breadcrumbStripColor = color.NRGBA{A: 0x80}
+// breadcrumbStripColor is the full-width strip behind the breadcrumb row:
+// translucent black in black mode, translucent white otherwise (black
+// made the dark breadcrumb text hard to read on a white background).
+func breadcrumbStripColor(black bool) color.Color {
+	if black {
+		return color.NRGBA{A: 0x80}
+	}
+	return color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x80}
+}
 
 // comicEntry unifies a real yacreader.Comic and a synthetic
 // UnindexedComic for buildItems' single sort pass -- exactly one of
@@ -509,6 +516,8 @@ type View struct {
 	lastColumnCount int
 
 	breadcrumbRow *fyne.Container
+	// breadcrumbStrip is the translucent bar behind breadcrumbRow.
+	breadcrumbStrip *canvas.Rectangle
 	// crumbBtns/crumbSeps are refreshBreadcrumb's grow-only pool: slot i is
 	// always path level i. See refreshBreadcrumb for why they're reused.
 	crumbBtns      []*widget.Button
@@ -730,8 +739,8 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	padded := func(o fyne.CanvasObject) fyne.CanvasObject {
 		return container.New(layout.NewCustomPaddedLayout(0, 0, breadcrumbPadding, breadcrumbPadding), o)
 	}
-	breadcrumbStrip := container.NewStack(canvas.NewRectangle(breadcrumbStripColor), padded(v.breadcrumbRow))
-	topRow := container.NewVBox(breadcrumbStrip, padded(toolbar))
+	v.breadcrumbStrip = canvas.NewRectangle(breadcrumbStripColor(v.blackBackground))
+	topRow := container.NewVBox(container.NewStack(v.breadcrumbStrip, padded(v.breadcrumbRow)), padded(toolbar))
 
 	// Only the top row sits under outerTheme -- the grid must stay outside
 	// every ThemeOverride (see package apptheme).
@@ -792,6 +801,9 @@ func (v *View) SetBlackBackground(black bool) {
 
 	v.backdropTint.FillColor = v.backdropTintColor()
 	v.backdropTint.Refresh()
+
+	v.breadcrumbStrip.FillColor = breadcrumbStripColor(black)
+	v.breadcrumbStrip.Refresh()
 
 	v.appTheme.SetLibraryBlack(black)
 	v.grid.Refresh()

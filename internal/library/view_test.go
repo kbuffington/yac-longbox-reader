@@ -4777,3 +4777,20 @@ func TestCacheFolderResult_DropsLibraryWideDataAndEvictsOldest(t *testing.T) {
 		t.Error("/f2 should be the next evicted")
 	}
 }
+
+func TestView_BreadcrumbStrip_FollowsBlackBackground(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}}}
+	worker := engineworker.New()
+	defer worker.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, _ := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+
+	if got := v.breadcrumbStrip.FillColor; got != breadcrumbStripColor(false) {
+		t.Errorf("white mode strip = %v, want translucent white", got)
+	}
+	v.SetBlackBackground(true)
+	if got := v.breadcrumbStrip.FillColor; got != breadcrumbStripColor(true) {
+		t.Errorf("black mode strip = %v, want translucent black", got)
+	}
+}
