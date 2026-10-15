@@ -17,7 +17,6 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 )
 
@@ -78,7 +77,7 @@ type coverPanel struct {
 	widget.BaseWidget
 	cover   *canvas.Image
 	titleBg *canvas.Rectangle
-	title   *widget.Label
+	title   *overlayLabel
 	content fyne.CanvasObject
 }
 
@@ -100,18 +99,13 @@ func newCoverPanelWithDecode(title, coverPath string, win fyne.Window, decode fu
 	p := &coverPanel{
 		cover:   canvas.NewImageFromImage(coverPanelPlaceholder),
 		titleBg: canvas.NewRectangle(color.Black),
-		title:   widget.NewLabel(title),
+		title:   newOverlayLabel(title),
 	}
 	p.cover.FillMode = canvas.ImageFillContain
 	// p.title.Wrapping is set dynamically by coverPanelLayout.Layout on
 	// every layout pass (see its doc comment), not fixed here.
 
-	raw := container.New(coverPanelLayout{win: win}, p.cover, p.titleBg, p.title)
-	// overlayBarColors (progressbar.go) forces white text so the title
-	// reads clearly against titleBg's black background -- canvas.Image
-	// and canvas.Rectangle don't consult theme colors at all, so this
-	// only ever affects p.title.
-	p.content = container.NewThemeOverride(raw, overlayBarColors{theme.DefaultTheme()})
+	p.content = container.New(coverPanelLayout{win: win}, p.cover, p.titleBg, p.title)
 	p.ExtendBaseWidget(p)
 
 	p.loadCover(coverPath, decode, dispatch)
@@ -199,10 +193,10 @@ func (coverPanelLayout) MinSize(_ []fyne.CanvasObject) fyne.Size {
 func (l coverPanelLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	cover := objects[0].(*canvas.Image)
 	chipBg := objects[1].(*canvas.Rectangle)
-	title := objects[2].(*widget.Label)
+	title := objects[2].(*overlayLabel)
 
 	// A degenerate (0-sized) Layout pass happens at construction time --
-	// container.NewThemeOverride's own constructor calls Refresh() on its
+	// a Refresh can lay out its
 	// wrapped content before this widget has ever been given real
 	// dimensions. Nothing meaningful can be laid out yet, so skip it.
 	if size.Width <= 0 || size.Height <= 0 {
@@ -235,7 +229,7 @@ func (l coverPanelLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	// the same quirk), so both MinSize() results already include that
 	// inset -- titleBg is sized to match exactly, with no additional
 	// padding layered on top.
-	title.Wrapping = fyne.TextWrapOff
+	title.SetWrapping(fyne.TextWrapOff)
 	title.Resize(fyne.NewSize(coverPanelProbeSize, coverPanelProbeSize))
 	natural := title.MinSize()
 
@@ -244,7 +238,7 @@ func (l coverPanelLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 		title.Resize(natural)
 		labelSize = natural
 	} else {
-		title.Wrapping = fyne.TextWrapWord
+		title.SetWrapping(fyne.TextWrapWord)
 		title.Resize(fyne.NewSize(chipCapWidth, coverPanelProbeSize))
 		labelSize = fyne.NewSize(chipCapWidth, title.MinSize().Height)
 		title.Resize(labelSize)

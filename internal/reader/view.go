@@ -1618,6 +1618,12 @@ func (v *View) closeComicThen(then func()) {
 				dialog.ShowError(err, v.win)
 			}
 			then()
+			// After then() has swapped the window away, so nothing blanks
+			// on screen: Fyne can keep the closed view reachable for a
+			// while (its renderer cache, last-hovered object), and the
+			// displayed pages are ~tens of MB each.
+			v.pageImageLeft.Image = nil
+			v.pageImageRight.Image = nil
 		})
 	})
 }

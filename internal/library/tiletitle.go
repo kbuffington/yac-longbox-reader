@@ -3,10 +3,12 @@ package library
 import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/widget"
+
+	"longbox-reader/internal/apptheme"
 )
 
 // tileTitle is a tile's title: word-wrapped, ellipsis-truncated text sized
-// and colored by appTheme's tile-title names. A RichText rather than a
+// and colored by apptheme's tile-title names. A RichText rather than a
 // widget.Label, since a Label can't take a custom color name.
 type tileTitle struct {
 	widget.BaseWidget
@@ -18,8 +20,8 @@ type tileTitle struct {
 func newTileTitle() *tileTitle {
 	t := &tileTitle{seg: &widget.TextSegment{Style: widget.RichTextStyle{
 		Inline:    true,
-		SizeName:  sizeNameTileTitle,
-		ColorName: colorNameTileTitle,
+		SizeName:  apptheme.SizeNameTileTitle,
+		ColorName: apptheme.ColorNameTileTitle,
 	}}}
 	t.rt = widget.NewRichText(t.seg)
 	t.rt.Wrapping = fyne.TextWrapWord

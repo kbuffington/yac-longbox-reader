@@ -7,7 +7,6 @@ import (
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/layout"
-	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
 	"longbox-reader/internal/dropdown"
@@ -123,8 +122,7 @@ func newTopBar(opts topBarOptions) *topBar {
 	t.SetContinuous(opts.Mode == PageDisplayContinuous)
 	right := container.NewHBox(t.fitDropdown, t.widthDropdown, t.pagesDropdown, t.mangaBtn, t.settingsBtn)
 	bar := container.NewBorder(nil, nil, nil, right)
-	mutedBar := container.NewThemeOverride(bar, overlayBarColors{theme.DefaultTheme()})
-	padded := container.New(layout.NewCustomPaddedLayout(progressBarPadding, progressBarPadding, progressBarPadding, progressBarPadding), mutedBar)
+	padded := container.New(layout.NewCustomPaddedLayout(progressBarPadding, progressBarPadding, progressBarPadding, progressBarPadding), bar)
 
 	bg := canvas.NewRectangle(color.Black)
 	barContent := container.NewStack(bg, padded)

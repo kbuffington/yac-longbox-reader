@@ -36,7 +36,7 @@ func TestNewContinueIndicator_Left_LabelText_BreaksAfterTo(t *testing.T) {
 func TestNewContinueIndicator_Right_UsesNavigateNextIcon(t *testing.T) {
 	c := newContinueIndicator(continueIndicatorRight)
 
-	want := theme.NavigateNextIcon().Name()
+	want := overlayIcon(theme.NavigateNextIcon()).Name()
 	if got := c.icon.Resource.Name(); got != want {
 		t.Errorf("icon.Resource.Name() = %q, want %q (NavigateNextIcon)", got, want)
 	}
@@ -45,7 +45,7 @@ func TestNewContinueIndicator_Right_UsesNavigateNextIcon(t *testing.T) {
 func TestNewContinueIndicator_Left_UsesNavigateBackIcon(t *testing.T) {
 	c := newContinueIndicator(continueIndicatorLeft)
 
-	want := theme.NavigateBackIcon().Name()
+	want := overlayIcon(theme.NavigateBackIcon()).Name()
 	if got := c.icon.Resource.Name(); got != want {
 		t.Errorf("icon.Resource.Name() = %q, want %q (NavigateBackIcon)", got, want)
 	}
@@ -133,7 +133,7 @@ func TestContinueIndicator_SetNext_SwitchesLabel(t *testing.T) {
 	if c.label.Text != continuePrevLabel {
 		t.Errorf("label = %q after SetNext(false)", c.label.Text)
 	}
-	if got, want := c.icon.Resource.Name(), theme.NavigateBackIcon().Name(); got != want {
+	if got, want := c.icon.Resource.Name(), overlayIcon(theme.NavigateBackIcon()).Name(); got != want {
 		t.Errorf("icon changed to %q, want %q (edge icon fixed)", got, want)
 	}
 }

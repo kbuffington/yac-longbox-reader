@@ -16,6 +16,7 @@ import (
 
 	"longbox-reader/engine/localscan"
 	"longbox-reader/engine/yacreader"
+	"longbox-reader/internal/apptheme"
 	"longbox-reader/internal/engineworker"
 )
 
@@ -376,13 +377,13 @@ func TestView_SetBlackBackground_UpdatesOuterThemeAndTileTitleColor(t *testing.T
 	if got := v.outerTheme.Theme.Color(theme.ColorNameBackground, theme.VariantLight); got != libraryDarkBackgroundColor {
 		t.Errorf("outerTheme.Theme's ColorNameBackground = %v, want %v", got, libraryDarkBackgroundColor)
 	}
-	if got := v.appTheme.Color(colorNameTileTitle, theme.VariantLight); got != libraryDarkForegroundColor {
+	if got := v.appTheme.Color(apptheme.ColorNameTileTitle, theme.VariantLight); got != libraryDarkForegroundColor {
 		t.Errorf("tile title color = %v, want %v in black mode", got, libraryDarkForegroundColor)
 	}
 
 	v.SetBlackBackground(false)
 	want := v.appTheme.Theme.Color(theme.ColorNameForeground, theme.VariantLight)
-	if got := v.appTheme.Color(colorNameTileTitle, theme.VariantLight); got != want {
+	if got := v.appTheme.Color(apptheme.ColorNameTileTitle, theme.VariantLight); got != want {
 		t.Errorf("tile title color = %v, want the normal foreground %v", got, want)
 	}
 }
@@ -4774,17 +4775,5 @@ func TestCacheFolderResult_DropsLibraryWideDataAndEvictsOldest(t *testing.T) {
 	}
 	if _, ok := v.folderCache["/f2"]; ok {
 		t.Error("/f2 should be the next evicted")
-	}
-}
-
-func TestAppTheme_ScrollBarVisibleInBlackMode(t *testing.T) {
-	th := &appTheme{Theme: theme.DefaultTheme()}
-	normal := th.Color(theme.ColorNameScrollBar, theme.VariantLight)
-	if normal != theme.DefaultTheme().Color(theme.ColorNameScrollBar, theme.VariantLight) {
-		t.Errorf("scrollbar = %v outside black mode, want Fyne's default", normal)
-	}
-	th.black.Store(true)
-	if got := th.Color(theme.ColorNameScrollBar, theme.VariantLight); got != blackScrollBarColor {
-		t.Errorf("scrollbar = %v in black mode, want %v", got, blackScrollBarColor)
 	}
 }

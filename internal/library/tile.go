@@ -10,6 +10,8 @@ import (
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+
+	"longbox-reader/internal/apptheme"
 )
 
 // tilePadding is the space reserved around each tile's image+label, on
@@ -173,9 +175,7 @@ const tileLabelLines = 2
 
 // titleTextSize is the tile title's font size
 func titleTextSize() float32 {
-	// base := theme.DefaultTheme()
-	// return (base.Size(theme.SizeNameText) + base.Size(theme.SizeNameCaptionText)) / 2
-	return 13
+	return apptheme.TileTitleSize
 }
 
 // titleStatusLayout puts the status line right below the title's actual
@@ -297,7 +297,7 @@ func newTile() *tile {
 	img.SetMinSize(fyne.NewSize(tileImageWidth, tileImageHeight))
 	img.ScaleMode = canvas.ImageScaleFastest
 
-	installAppTheme() // the title's style names (no-op once installed)
+	apptheme.Install() // the title's style names (no-op once installed)
 	label := newTileTitle()
 
 	statusLabel := newStatusLine()

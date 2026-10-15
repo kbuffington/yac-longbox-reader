@@ -18,6 +18,7 @@ import (
 
 	"longbox-reader/engine/localscan"
 	"longbox-reader/engine/yacreader"
+	"longbox-reader/internal/apptheme"
 	"longbox-reader/internal/dropdown"
 	"longbox-reader/internal/engineworker"
 	"longbox-reader/internal/reveal"
@@ -537,12 +538,12 @@ type View struct {
 	// blackBackground is the Settings dialog's "Background color"
 	// Black/White toggle (see internal/settings.Show); bgRect, outerTheme
 	// (breadcrumb/toolbar) and appTheme (the grid -- deliberately outside
-	// any ThemeOverride, see appTheme) are the pieces that realize it --
+	// any ThemeOverride, see package apptheme) are the pieces that realize it --
 	// see baseTheme and SetBlackBackground.
 	blackBackground bool
 	bgRect          *canvas.Rectangle
 	outerTheme      *container.ThemeOverride
-	appTheme        *appTheme
+	appTheme        *apptheme.Theme
 
 	// loadingIndicator pulses centered over the grid while the current
 	// folder has nothing cached to show yet.
@@ -582,7 +583,7 @@ type View struct {
 // "highlight" overlay). We override this for darkmode
 var (
 	libraryDarkBackgroundColor = color.Black
-	libraryDarkForegroundColor = color.NRGBA{R: 0xf2, G: 0xf2, B: 0xf2, A: 0xff}
+	libraryDarkForegroundColor = apptheme.LibraryDarkForeground
 	libraryDarkDisabledColor   = color.NRGBA{R: 0xc0, G: 0xc0, B: 0xc0, A: 0xff}
 	libraryDarkButtonColor     = color.Transparent
 	libraryDarkHoverColor      = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x28}
@@ -717,8 +718,8 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	v.storageBtn = newLibraryStorageButton(v.blackBackground, v.openLibrarySwitcher)
 	v.breadcrumbRow = container.NewHBox()
 	v.grid = widget.NewGridWrap(v.itemCount, v.createItem, v.updateItem)
-	v.appTheme = installAppTheme()
-	v.appTheme.black.Store(v.blackBackground)
+	v.appTheme = apptheme.Install()
+	v.appTheme.SetLibraryBlack(v.blackBackground)
 	v.loadingIndicator = newLoadingDots()
 	v.loadingIndicator.Hide()
 	gridStack := container.NewStack(v.grid, container.NewCenter(v.loadingIndicator))
@@ -733,9 +734,9 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	topRow := container.NewVBox(breadcrumbStrip, padded(toolbar))
 
 	// Only the top row sits under outerTheme -- the grid must stay outside
-	// every ThemeOverride (see appTheme).
+	// every ThemeOverride (see package apptheme).
 	v.outerTheme = container.NewThemeOverride(topRow, v.baseTheme())
-	innerContent := container.NewBorder(v.outerTheme, nil, nil, nil, v.gridContainer)
+	innerContent := container.NewBorder(newRefreshBarrier(v.outerTheme), nil, nil, nil, v.gridContainer)
 	v.bgRect = canvas.NewRectangle(v.backgroundFillColor())
 	v.backdrops = newBackdropLoader(opts.BackdropCacheDir)
 	v.backdropFailed = make(map[string]bool)
@@ -755,7 +756,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 // ultimately resolve against: libraryDarkTheme (wrapping the plain
 // default theme) when blackBackground is set, otherwise the plain default
 // theme itself. Used by outerTheme (breadcrumb/toolbar) and the dropdown
-// palettes; the grid instead follows appTheme's black flag.
+// palettes; the grid instead follows apptheme's Library black flag.
 func (v *View) baseTheme() fyne.Theme {
 	if v.blackBackground {
 		return libraryDarkTheme{theme.DefaultTheme()}
@@ -792,7 +793,7 @@ func (v *View) SetBlackBackground(black bool) {
 	v.backdropTint.FillColor = v.backdropTintColor()
 	v.backdropTint.Refresh()
 
-	v.appTheme.black.Store(black)
+	v.appTheme.SetLibraryBlack(black)
 	v.grid.Refresh()
 
 	v.outerTheme.Theme = v.baseTheme()

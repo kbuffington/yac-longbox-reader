@@ -42,7 +42,7 @@ type continueIndicator struct {
 	widget.BaseWidget
 	side    continueIndicatorSide
 	bg      *canvas.Rectangle
-	label   *widget.Label
+	label   *overlayLabel
 	icon    *widget.Icon
 	content fyne.CanvasObject
 }
@@ -54,8 +54,8 @@ func newContinueIndicator(side continueIndicatorSide) *continueIndicator {
 	c := &continueIndicator{
 		side:  side,
 		bg:    canvas.NewRectangle(continueIndicatorBgColor),
-		label: widget.NewLabel(labelForSide(side)),
-		icon:  widget.NewIcon(navigateIconForSide(side)),
+		label: newOverlayLabel(labelForSide(side)),
+		icon:  widget.NewIcon(overlayIcon(navigateIconForSide(side))),
 	}
 	// Square on the edge side, rounded on the inward side -- a flush tab,
 	// not a floating card.
@@ -66,7 +66,7 @@ func newContinueIndicator(side continueIndicatorSide) *continueIndicator {
 		c.bg.TopLeftCornerRadius = continueIndicatorCornerRadius
 		c.bg.BottomLeftCornerRadius = continueIndicatorCornerRadius
 	}
-	c.label.Alignment = fyne.TextAlignCenter
+	c.label.SetAlignment(fyne.TextAlignCenter)
 
 	iconBox := container.NewGridWrap(fyne.NewSize(continueIndicatorIconSize, continueIndicatorIconSize), c.icon)
 	inner := container.New(layout.NewCustomPaddedVBoxLayout(continueIndicatorGap),
@@ -74,9 +74,7 @@ func newContinueIndicator(side continueIndicatorSide) *continueIndicator {
 	padded := container.New(layout.NewCustomPaddedLayout(
 		continueIndicatorPadding, continueIndicatorPadding, continueIndicatorPadding, continueIndicatorPadding),
 		inner)
-	stacked := container.NewStack(c.bg, padded)
-	// overlayBarColors forces white text/icon so it reads against black.
-	c.content = container.NewThemeOverride(stacked, overlayBarColors{theme.DefaultTheme()})
+	c.content = container.NewStack(c.bg, padded)
 
 	c.ExtendBaseWidget(c)
 	c.Hide()

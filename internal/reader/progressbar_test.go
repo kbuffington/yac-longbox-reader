@@ -47,26 +47,14 @@ func newProgressBarForTest(t *testing.T, opts progressBarOptions) *progressBar {
 	return p
 }
 
-func TestOverlayBarColors_RedirectsForegroundToWhite(t *testing.T) {
-	base := theme.DefaultTheme()
-	pc := overlayBarColors{base}
-
-	for _, variant := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark} {
-		got := pc.Color(theme.ColorNameForeground, variant)
-		if got != color.White {
-			t.Errorf("variant %v: Color(ColorNameForeground) = %v, want color.White", variant, got)
-		}
-	}
-}
-
-func TestOverlayBarColors_PassesThroughOtherNames(t *testing.T) {
-	base := theme.DefaultTheme()
-	pc := overlayBarColors{base}
-
-	got := pc.Color(theme.ColorNamePrimary, theme.VariantLight)
-	want := base.Color(theme.ColorNamePrimary, theme.VariantLight)
-	if got != want {
-		t.Errorf("Color(ColorNamePrimary) = %v, want unchanged %v", got, want)
+// TestOverlayLabel_IsWhite: overlay text resolves to white through the
+// app theme, not a ThemeOverride (which leaked -- see package apptheme).
+func TestOverlayLabel_IsWhite(t *testing.T) {
+	_ = test.NewApp()
+	l := newOverlayLabel("12")
+	got := fyne.CurrentApp().Settings().Theme().Color(l.seg.Style.ColorName, theme.VariantLight)
+	if got != color.White {
+		t.Errorf("overlay label color = %v, want white", got)
 	}
 }
 

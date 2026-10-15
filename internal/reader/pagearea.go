@@ -63,7 +63,7 @@ type pageLoadError struct {
 	widget.BaseWidget
 	bg      *canvas.Rectangle
 	icon    *widget.Icon
-	label   *widget.Label
+	label   *overlayLabel
 	content fyne.CanvasObject
 }
 
@@ -71,15 +71,15 @@ func newPageLoadError() *pageLoadError {
 	e := &pageLoadError{
 		bg:    canvas.NewRectangle(continueIndicatorBgColor),
 		icon:  widget.NewIcon(theme.ErrorIcon()),
-		label: widget.NewLabel(pageLoadErrorLabel),
+		label: newOverlayLabel(pageLoadErrorLabel),
 	}
 	e.bg.CornerRadius = pageLoadErrorCornerRadius
-	e.label.Alignment = fyne.TextAlignCenter
+	e.label.SetAlignment(fyne.TextAlignCenter)
 	iconBox := container.NewGridWrap(fyne.NewSize(pageLoadErrorIconSize, pageLoadErrorIconSize), e.icon)
 	inner := container.New(layout.NewCustomPaddedVBoxLayout(pageLoadErrorGap), container.NewCenter(iconBox), e.label)
 	padded := container.New(layout.NewCustomPaddedLayout(
 		pageLoadErrorPadding, pageLoadErrorPadding, pageLoadErrorPadding, pageLoadErrorPadding), inner)
-	e.content = container.NewThemeOverride(container.NewStack(e.bg, padded), overlayBarColors{theme.DefaultTheme()})
+	e.content = container.NewStack(e.bg, padded)
 	e.ExtendBaseWidget(e)
 	e.Hide()
 	return e

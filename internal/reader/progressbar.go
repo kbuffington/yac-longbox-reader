@@ -45,26 +45,6 @@ const (
 	neighborCoverBottomPadding float32 = 12
 )
 
-// overlayBarColors redirects ColorNameForeground to white, which is
-// widget.Label's default text color -- so a bar's text/icon content
-// reads clearly against its own fixed-color background (progressBarRed
-// for progressBar, black for topBar) instead of whatever the active
-// theme's ordinary (dark-on-light or light-on-dark) foreground color is.
-// seekSlider itself doesn't consult theme colors at all (it paints fixed
-// white/red shapes directly), so this override only ever affects label/
-// icon-tinting lookups in practice. Delegates every other lookup
-// unchanged, same pattern as noShadowTheme/mutedTheme.
-type overlayBarColors struct {
-	fyne.Theme
-}
-
-func (p overlayBarColors) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) color.Color {
-	if name == theme.ColorNameForeground {
-		return color.White
-	}
-	return p.Theme.Color(name, variant)
-}
-
 // progressBar is the Reader's bottom-of-screen page scrubber: a white
 // slider on a red background, current page number on the left, total
 // page count on the right, flanked at the outer edges by skip-to-
@@ -78,8 +58,8 @@ func (p overlayBarColors) Color(name fyne.ThemeColorName, variant fyne.ThemeVari
 type progressBar struct {
 	widget.BaseWidget
 	slider       *seekSlider
-	currentLabel *widget.Label
-	totalLabel   *widget.Label
+	currentLabel *overlayLabel
+	totalLabel   *overlayLabel
 	prevBtn      *skipButton
 	nextBtn      *skipButton
 	prevCover    *neighborCover
@@ -131,8 +111,8 @@ func newProgressBar(opts progressBarOptions) *progressBar {
 		p.onSeek(v)
 	})
 
-	p.currentLabel = widget.NewLabel("")
-	p.totalLabel = widget.NewLabel(fmt.Sprintf("%d", opts.Total))
+	p.currentLabel = newOverlayLabel("")
+	p.totalLabel = newOverlayLabel(fmt.Sprintf("%d", opts.Total))
 
 	p.prevBtn = newSkipButton(theme.MediaSkipPreviousIcon(), opts.HasPrevious, opts.OnSkipPrevious)
 	p.nextBtn = newSkipButton(theme.MediaSkipNextIcon(), opts.HasNext, opts.OnSkipNext)
@@ -165,8 +145,7 @@ func (p *progressBar) arrange() {
 	// buttons instead stretch to the bar's full height, so their hover
 	// fill covers the whole red bar, not just a padded middle strip.
 	scrubber := container.NewBorder(nil, nil, startLabel, endLabel, p.slider)
-	mutedScrubber := container.NewThemeOverride(scrubber, overlayBarColors{theme.DefaultTheme()})
-	scrubberPadded := container.New(layout.NewCustomPaddedLayout(progressBarPadding, progressBarPadding, progressBarPadding, progressBarPadding), mutedScrubber)
+	scrubberPadded := container.New(layout.NewCustomPaddedLayout(progressBarPadding, progressBarPadding, progressBarPadding, progressBarPadding), scrubber)
 
 	// CustomPaddedHBoxLayout(0), not NewHBox: HBox's default gap would
 	// leave a visible space between a button and its divider.
