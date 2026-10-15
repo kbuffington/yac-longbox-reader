@@ -37,6 +37,12 @@ This codebase has a history of concurrency bugs that only `-race` or targeted st
 - `crop-zoom.ps1 -InPath <shot.png> -OutPath <crop.png> -X -Y -Width -Height -Scale` crops a region out of an existing screenshot and scales it up — useful for inspecting one small grid tile/widget in detail rather than the whole window at once.
 - `send-keys.ps1 -Keys "<SendKeys string>"` activates the running `longbox-reader` window and sends it keystrokes (e.g. `-Keys "{BACKSPACE}"` to go up a folder level, `-Keys "{DOWN}{DOWN}{ENTER}"` to navigate and open something) — for driving the app into the state a screenshot needs to capture, without asking the user to do it by hand. [SendKeys syntax reference](https://learn.microsoft.com/dotnet/api/system.windows.forms.sendkeys).
 
+**Debug server** (memory/perf investigation, driving the app without keystrokes) -- `build-gui.ps1 -Debug` compiles in `cmd/longbox-reader/debugserver.go` (build tag `debugserver`; plain and `-Release` builds contain none of it, the stub in `debugserver_off.go` takes its place). It listens on `localhost:6061`: `/debug/pprof/*`, `/state` (view, window title, Library folder, open comic hash), `/folders` (every comic folder's path), `/nav?path=`, `/scroll` (grid to bottom), `/open?folder=&hash=`, `/back` (the Reader's real back path -- anything else skips its cleanup and skews results). `verify.ps1` also vets with the tag so it can't rot. Scripts (run from PowerShell, not Git Bash -- Bash rewrites `/X-Men/...` arguments into Windows paths):
+- `debug-snap.ps1 -Label x` -- forced-GC heap profile to `scratch\heap_x.pb.gz` plus a one-line live/Go-reserved/Task-Manager summary; diff two with `go tool pprof -top -inuse_space -base a.pb.gz b.pb.gz`.
+- `debug-walk.ps1 -Count 160` -- jumps through distinct comic folders (seeded shuffle), snapshotting periodically.
+- `debug-reader-cycle.ps1 -Folder <path> -Hash <hash> -Count 30` -- guarded open/close cycles (checks `/state` after every step, aborts on mismatch). Opening writes last-opened time to the library -- use an already-read comic.
+Both drivers end by waiting out Fyne's 1-minute cache and forcing a repaint before a final `<label>-settled` snapshot -- compare that one; mid-run numbers include closed views Fyne hasn't purged yet.
+
 **CLI smoke-test harness** (`cmd/enginecli`) — exercises the whole engine against a real YACReaderLibrary without a GUI. `build-enginecli.ps1` wraps the build (pure Go, no CGO_ENABLED/MinGW setup needed unlike the GUI):
 ```bash
 .\build-enginecli.ps1
@@ -138,7 +144,7 @@ Fyne v2.8 keeps two never-pruned global caches keyed by theme scope / canvas obj
 
 Fyne also keeps closed views reachable for a while (renderer/canvas caches expire after 1 minute but are only purged on a frame that repaints; it also remembers e.g. the last hovered object), so release big pixel data on close (`reader.View.closeComicThen` clears its page images) and measure after a repaint past that minute. A vendored Fyne copy with a stack print in `internal/cache.OverrideTheme` pinpoints whatever is still creating scopes.
 
-To measure: a temporary `net/http/pprof` endpoint plus a temporary `/nav?path=` handler calling `library.View.NavigateToPath` walks hundreds of distinct folders without keystrokes; compare `heap?gc=1` snapshots with `go tool pprof -base`.
+To measure: the debug server and its scripts (see "Debug server" under Commands).
 
 ### Concurrency gotchas (don't re-learn these the hard way)
 

@@ -9,16 +9,27 @@
 # stdout/stderr (panics, print-debugging) actually shows up during
 # development.
 
+#
+# -Debug compiles in the localhost debug server (pprof + driving endpoints,
+# cmd/longbox-reader/debugserver.go) -- opt-in only, never with -Release.
+# See CLAUDE.md's "Debug server" section.
+
 param(
-    [switch]$Release
+    [switch]$Release,
+    [switch]$Debug
 )
+
+if ($Release -and $Debug) {
+    Write-Host "-Release and -Debug are mutually exclusive" -ForegroundColor Red
+    exit 1
+}
 
 # GOFLAGS -tags=no_emoji drops Fyne's bundled emoji font: Fyne re-parses
 # its whole fallback font list once per theme scope x text style, and that
 # 4MB font was ~50MB of heap across them. Emoji fall back to system fonts.
 $env:PATH = "C:\ProgramData\mingw64\mingw64\bin;$env:PATH"
 $env:CGO_ENABLED = "1"
-$env:GOFLAGS = "-tags=no_emoji"
+$env:GOFLAGS = if ($Debug) { "-tags=no_emoji,debugserver" } else { "-tags=no_emoji" }
 
 if ($Release) {
     go build -ldflags "-H=windowsgui" -o bin\longbox-reader.exe .\cmd\longbox-reader
@@ -31,7 +42,7 @@ Remove-Item Env:\CGO_ENABLED
 Remove-Item Env:\GOFLAGS
 
 if ($buildExitCode -eq 0) {
-    $variant = if ($Release) { "release, no console" } else { "debug, console attached" }
+    $variant = if ($Release) { "release, no console" } elseif ($Debug) { "dev, console attached, DEBUG SERVER on localhost:6061" } else { "dev, console attached" }
     Write-Host "Built bin\longbox-reader.exe ($variant)" -ForegroundColor Green
 } else {
     Write-Host "Build failed (exit code $buildExitCode)" -ForegroundColor Red

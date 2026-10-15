@@ -29,6 +29,12 @@ Write-Host "==> go vet ./..." -ForegroundColor Cyan
 go vet ./...
 if ($LASTEXITCODE -ne 0) { $exitCode = $LASTEXITCODE }
 
+Write-Host "==> go vet ./... (debugserver tag)" -ForegroundColor Cyan
+$env:GOFLAGS = "-tags=no_emoji,debugserver"
+go vet ./...
+if ($LASTEXITCODE -ne 0) { $exitCode = $LASTEXITCODE }
+$env:GOFLAGS = "-tags=no_emoji"
+
 Write-Host "==> gofmt -l ." -ForegroundColor Cyan
 $unformatted = gofmt -l .
 if ($unformatted) {

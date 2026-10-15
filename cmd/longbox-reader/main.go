@@ -984,6 +984,7 @@ func main() {
 	// never reaches openLibrary.
 	applyTitleBarDarkMode(a.cfg.LibraryBlackBackground)
 
+	startDebugServer(a) // no-op unless built with -tags debugserver
 	fyneApp.Run()
 }
 
