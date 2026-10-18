@@ -389,6 +389,10 @@ func (s *State) MarkRead() error                           { return s.session.Ma
 func (s *State) IsAnimatedPage(i int) bool                 { return s.session.IsAnimatedPage(i) }
 func (s *State) AnimatedPageBytes(i int) ([]byte, error)   { return s.session.AnimatedPageBytes(i) }
 
+// HasOpenComic reports whether a comic session is open -- the delegating
+// methods above panic without one.
+func (s *State) HasOpenComic() bool { return s.session != nil }
+
 // SetDisplayCap forwards to the open session, if any, and remembers the
 // cap for the next one (see applyDisplayCap).
 func (s *State) SetDisplayCap(w, h int) {

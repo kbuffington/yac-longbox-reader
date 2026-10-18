@@ -12,10 +12,12 @@ import (
 	"net/http"
 	_ "net/http/pprof" // registers /debug/pprof/* on http.DefaultServeMux
 	"sort"
+	"strconv"
 
 	"fyne.io/fyne/v2"
 
 	"longbox-reader/engine/yacreader"
+	"longbox-reader/internal/reader"
 )
 
 const debugServerAddr = "localhost:6061"
@@ -48,6 +50,20 @@ func startDebugServer(a *application) {
 			}
 		})
 	})
+	// /next, /prev, /page?n= (0-based) turn pages through the Reader's real
+	// navigation. Fire-and-forget: poll /state's page for the turn to land
+	// (debug-page.ps1 does). /next past the last page continues to the
+	// next issue when that setting is on, like a key press would.
+	http.HandleFunc("/next", a.debugReader(func(v *reader.View) { v.DebugNext() }))
+	http.HandleFunc("/prev", a.debugReader(func(v *reader.View) { v.DebugPrev() }))
+	http.HandleFunc("/page", func(w http.ResponseWriter, r *http.Request) {
+		n, err := strconv.Atoi(r.URL.Query().Get("n"))
+		if err != nil || n < 0 {
+			http.Error(w, "need ?n=<0-based page>", http.StatusBadRequest)
+			return
+		}
+		a.debugReader(func(v *reader.View) { v.DebugSeek(n) })(w, r)
+	})
 	go func() {
 		fmt.Println("debug server on http://" + debugServerAddr)
 		if err := http.ListenAndServe(debugServerAddr, nil); err != nil {
@@ -69,14 +85,33 @@ func (a *application) onWorker(fn func() (any, error)) (any, error) {
 	return r.v, r.err
 }
 
+// debugReader wraps fn as a handler running on the UI goroutine against
+// the open Reader; 409 if no comic is open.
+func (a *application) debugReader(fn func(*reader.View)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var open bool
+		fyne.DoAndWait(func() {
+			if a.readerView != nil {
+				open = true
+				fn(a.readerView)
+			}
+		})
+		if !open {
+			http.Error(w, "no comic open", http.StatusConflict)
+		}
+	}
+}
+
 // debugState reports which view is showing, the window title, the
-// Library's current folder and the open comic's hash.
+// Library's current folder, and the open comic's hash and page (0-based).
 func (a *application) debugState(w http.ResponseWriter, r *http.Request) {
 	var st struct {
 		View          string `json:"view"`
 		Title         string `json:"title"`
 		LibraryFolder string `json:"libraryFolder"`
 		ComicHash     string `json:"comicHash"`
+		Page          int    `json:"page"`
+		PageCount     int    `json:"pageCount"`
 	}
 	fyne.DoAndWait(func() {
 		st.View = "library"
@@ -89,6 +124,15 @@ func (a *application) debugState(w http.ResponseWriter, r *http.Request) {
 			st.LibraryFolder, _ = a.libraryView.CurrentFolderComics()
 		}
 	})
+	if st.View == "reader" {
+		// Session is worker-owned; a close racing this read is tolerated.
+		_, _ = a.onWorker(func() (any, error) {
+			if a.state.HasOpenComic() {
+				st.Page, st.PageCount = a.state.CurrentPage(), a.state.PageCount()
+			}
+			return nil, nil
+		})
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(st)
 }
