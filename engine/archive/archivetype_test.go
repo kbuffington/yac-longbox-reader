@@ -11,6 +11,8 @@ func TestIsComicArchive(t *testing.T) {
 		{"Saga 01.cbr", true},
 		{"Saga 01.CBZ", true},
 		{"Saga 01.CBR", true},
+		{"Saga 01.pdf", true},
+		{"Saga 01.PDF", true},
 		{"Saga 01.zip", false},
 		{"Saga 01.txt", false},
 		{"Saga 01", false},

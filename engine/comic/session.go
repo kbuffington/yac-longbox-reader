@@ -232,7 +232,7 @@ func openArchive(path string) (archive.Archive, error) {
 	if !archive.IsComicArchive(path) {
 		return nil, fmt.Errorf("unsupported comic archive type: %s", path)
 	}
-	return archive.Open(path) // by content: .cbz/.cbr are sometimes swapped
+	return archive.Open(path) // by content: .cbz/.cbr/.pdf are sometimes misnamed
 }
 
 // decodeArchivePage fetches page i's raw bytes from arc and decodes them
@@ -244,8 +244,16 @@ func openArchive(path string) (archive.Archive, error) {
 // prefetch-sourced cache hit is therefore NOT always pixel-identical to
 // an on-demand decode of the same page: prefetch-sourced entries may be
 // downscaled to fit the reader window, while on-demand decodes never
-// are.
+// are. Archives implementing archive.PageRenderer (PDF) skip the byte
+// round-trip.
 func decodeArchivePage(arc archive.Archive, i int) (image.Image, error) {
+	if r, ok := arc.(archive.PageRenderer); ok {
+		img, err := r.PageImage(i)
+		if err != nil {
+			return nil, fmt.Errorf("render page %d: %w", i, err)
+		}
+		return img, nil
+	}
 	data, err := arc.PageBytes(i)
 	if err != nil {
 		return nil, err

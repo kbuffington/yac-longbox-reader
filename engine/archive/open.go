@@ -14,6 +14,7 @@ import (
 var (
 	zipMagics = [][]byte{[]byte("PK\x03\x04"), []byte("PK\x05\x06"), []byte("PK\x07\x08")}
 	rarMagic  = []byte("Rar!\x1a\x07") // RAR 4 and 5 share this prefix
+	pdfMagic  = []byte("%PDF-")
 )
 
 // Open opens a comic archive by its content, not its extension -- comic
@@ -30,6 +31,11 @@ func Open(path string) (Archive, error) {
 		return OpenZip(path)
 	case bytes.HasPrefix(head, rarMagic):
 		return OpenRar(path)
+	case bytes.HasPrefix(head, pdfMagic):
+		return OpenPdf(path)
+	}
+	if strings.EqualFold(filepath.Ext(path), ".pdf") {
+		return OpenPdf(path)
 	}
 	if strings.EqualFold(filepath.Ext(path), ".cbr") {
 		return OpenRar(path)

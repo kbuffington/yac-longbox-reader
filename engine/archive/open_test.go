@@ -60,3 +60,17 @@ func TestOpen_MissingFile(t *testing.T) {
 		t.Error("Open(missing) error = nil")
 	}
 }
+
+func TestOpen_DetectsPdfByContent(t *testing.T) {
+	for _, name := range []string{"right.pdf", "pdf-named.cbz", "pdf-named.cbr"} {
+		a, err := Open(copyAs(t, "sample.pdf", name))
+		if err != nil {
+			t.Errorf("sample.pdf as %s: Open() error = %v", name, err)
+			continue
+		}
+		if _, ok := a.(PageRenderer); !ok {
+			t.Errorf("sample.pdf as %s: not opened as PDF", name)
+		}
+		a.Close()
+	}
+}
