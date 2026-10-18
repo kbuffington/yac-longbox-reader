@@ -733,7 +733,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	v.loadingIndicator = newLoadingDots()
 	v.loadingIndicator.Hide()
 	gridStack := container.NewStack(v.grid, container.NewCenter(v.loadingIndicator))
-	v.gridContainer = container.New(layout.NewCustomPaddedLayout(0, 0, gridPadding, 0), gridStack)
+	v.gridContainer = container.New(layout.NewCustomPaddedLayout(0, 0, gridPadding, gridPadding), gridStack)
 
 	// The breadcrumb row and toolbar sit on a full-width translucent strip; the
 	// padding goes inside it so the strip itself reaches both edges.
@@ -1047,7 +1047,11 @@ func (v *View) updateItem(id widget.GridWrapItemID, obj fyne.CanvasObject) {
 			t.label.SetText(folder.Name)
 		}
 		p := v.folderProgress[folder.ID]
-		if count := folderCountText(p.total, p.complete); t.statusLabel.Text != count {
+		count := folderCountText(p.total, p.complete)
+		if folder.Unindexed {
+			count = "" // no counts for a folder library.ydb hasn't indexed -- not "0 comics"
+		}
+		if t.statusLabel.Text != count {
 			t.statusLabel.SetText(count)
 		}
 		t.setProgress(p.fraction(), p.visible())

@@ -4805,3 +4805,24 @@ func TestLibraryLightTheme_DarkerInputBorderOnly(t *testing.T) {
 		t.Errorf("foreground = %v, want unchanged %v", got, want)
 	}
 }
+
+func TestUpdateItem_UnindexedFolder_NoStatusLine(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}}}
+	worker := engineworker.New()
+	defer worker.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	v.cachedItems = []gridItem{{folder: &Node{Unindexed: true, Folder: yacreader.Folder{Name: "New Series", Path: "/New Series"}}}}
+	tl := v.createItem().(*tile)
+	tl.statusLabel.SetText("stale") // recycled from an indexed tile
+	v.updateItem(0, tl)
+
+	if tl.statusLabel.Text != "" {
+		t.Errorf("status = %q for an unindexed folder, want empty (not \"0 comics\")", tl.statusLabel.Text)
+	}
+}
