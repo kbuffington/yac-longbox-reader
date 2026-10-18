@@ -1,5 +1,7 @@
 package archive
 
+import "image"
+
 // Page describes one image entry within an archive, in reading order.
 type Page struct {
 	Name string
@@ -14,4 +16,11 @@ type Archive interface {
 	// PageBytes returns the decompressed bytes of the page at index i.
 	PageBytes(i int) ([]byte, error)
 	Close() error
+}
+
+// PageRenderer is implemented by archives whose pages are rendered rather
+// than stored as encoded images (PDF). comic.decodeArchivePage prefers it
+// over PageBytes + image.Decode.
+type PageRenderer interface {
+	PageImage(i int) (image.Image, error)
 }
