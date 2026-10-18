@@ -19,7 +19,7 @@ var (
 	// FileName (extension included) when it lacks series/number metadata --
 	// without it, "01.cbz" (no other release-tag suffix) would never be
 	// recognized as containing an issue number at all.
-	numericRe = regexp.MustCompile(`(?i)^#?-?\d+(\.\d+)?(\.(cbz|cbr))?$`)
+	numericRe = regexp.MustCompile(`(?i)^#?-?\d+(\.\d+)?(\.(cbz|cbr|pdf))?$`)
 )
 
 // minPrefixMatchesForMajority is StripCommonPrefixes's minimum match

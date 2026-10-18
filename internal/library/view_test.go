@@ -933,6 +933,7 @@ func TestStripKnownExtension(t *testing.T) {
 	}{
 		{name: "cbz stripped", in: "Saga 01.cbz", want: "Saga 01"},
 		{name: "cbr stripped, case-insensitive", in: "Saga 01.CBR", want: "Saga 01"},
+		{name: "pdf stripped", in: "Saga 01.pdf", want: "Saga 01"},
 		{name: "extension after a release-tag suffix", in: "Saga 01 (digital).cbz", want: "Saga 01 (digital)"},
 		{name: "unrecognized extension left unchanged", in: "Saga 01.txt", want: "Saga 01.txt"},
 		{name: "no extension left unchanged", in: "Saga 01", want: "Saga 01"},

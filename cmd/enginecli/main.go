@@ -32,7 +32,7 @@ func main() {
 func usage() {
 	fmt.Println("usage:")
 	fmt.Println("  enginecli list <path-to-library.ydb>")
-	fmt.Println("  enginecli page <path-to-comic.cbz-or-cbr> <page-index> <output-file.png>")
+	fmt.Println("  enginecli page <path-to-comic.cbz-cbr-or-pdf> <page-index> <output-file.png>")
 	fmt.Println("  enginecli page --library <path-to-library.ydb> <library-relative-comic-path> <page-index> <output-file.png>")
 	fmt.Println(`    (the relative path is the one 'list' prints, e.g. "/Saga/Saga 01.cbz")`)
 	fmt.Println("    (output is always PNG-encoded, regardless of the source page's original format)")

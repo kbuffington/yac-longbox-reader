@@ -50,6 +50,11 @@ func TestStripCommonPrefixes(t *testing.T) {
 			want:  []string{"01.cbz", "02.cbz"},
 		},
 		{
+			name:  "pdf-suffixed issue number",
+			input: []string{"Saga 01.pdf", "Saga 02.pdf"},
+			want:  []string{"01.pdf", "02.pdf"},
+		},
+		{
 			name:  "extension-suffixed issue number with a release-tag suffix (all-share exception)",
 			input: []string{"Saga 01 (digital).cbz", "Saga 02 (digital).cbz"},
 			want:  []string{"01 (digital).cbz", "02 (digital).cbz"},
