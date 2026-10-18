@@ -20,7 +20,8 @@ type Archive interface {
 
 // PageRenderer is implemented by archives whose pages are rendered rather
 // than stored as encoded images (PDF). comic.decodeArchivePage prefers it
-// over PageBytes + image.Decode.
+// over PageBytes + image.Decode. PageImage renders page i to fit within
+// maxW x maxH; either <= 0 means the renderer's default size.
 type PageRenderer interface {
-	PageImage(i int) (image.Image, error)
+	PageImage(i, maxW, maxH int) (image.Image, error)
 }

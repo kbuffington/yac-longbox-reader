@@ -1273,3 +1273,51 @@ func TestMangaMode_WrapsProgressStore(t *testing.T) {
 		t.Error("folder row leaked across libraryDir")
 	}
 }
+
+func TestOpenComic_CarriesDisplayCapIntoNewSession(t *testing.T) {
+	dir := newTestLibrary(t)
+	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+	comics, err := s.ComicsInFolder(2)
+	if err != nil || len(comics) != 1 {
+		t.Fatalf("ComicsInFolder() = %+v, %v", comics, err)
+	}
+
+	if _, err := s.OpenComic(comics[0]); err != nil {
+		t.Fatalf("OpenComic() error = %v", err)
+	}
+	s.SetDisplayCap(500, 600)
+	if err := s.CloseComic(); err != nil {
+		t.Fatalf("CloseComic() error = %v", err)
+	}
+	if _, err := s.OpenComic(comics[0]); err != nil {
+		t.Fatalf("second OpenComic() error = %v", err)
+	}
+	if w, h := s.session.DisplayCap(); w != 500 || h != 600 {
+		t.Errorf("new session DisplayCap() = %dx%d, want 500x600", w, h)
+	}
+}
+
+func TestSetDisplayCap_BeforeAnyOpen_AppliesToFirstSession(t *testing.T) {
+	dir := newTestLibrary(t)
+	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+	comics, err := s.ComicsInFolder(2)
+	if err != nil || len(comics) != 1 {
+		t.Fatalf("ComicsInFolder() = %+v, %v", comics, err)
+	}
+
+	s.SetDisplayCap(320, 240) // no session yet: must not panic
+	if _, err := s.OpenComic(comics[0]); err != nil {
+		t.Fatalf("OpenComic() error = %v", err)
+	}
+	if w, h := s.session.DisplayCap(); w != 320 || h != 240 {
+		t.Errorf("DisplayCap() = %dx%d, want 320x240", w, h)
+	}
+}

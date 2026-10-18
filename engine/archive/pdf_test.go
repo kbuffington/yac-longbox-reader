@@ -18,7 +18,7 @@ func openSamplePdf(t *testing.T) Archive {
 
 func TestOpenPdf_PagesInOrder(t *testing.T) {
 	pages := openSamplePdf(t).Pages()
-	want := []string{"page0001.pdf", "page0002.pdf", "page0003.pdf"}
+	want := []string{"page0001.pdf", "page0002.pdf", "page0003.pdf", "page0004.pdf"}
 	if len(pages) != len(want) {
 		t.Fatalf("got %d pages, want %d", len(pages), len(want))
 	}
@@ -38,11 +38,12 @@ func TestOpenPdf_PageImageSizeAndPixels(t *testing.T) {
 	}{
 		{0, 1855, 2400, [3]uint8{204, 26, 26}},
 		{1, 2400, 1553, [3]uint8{26, 51, 204}},
+		{3, 1855, 2400, [3]uint8{229, 140, 140}}, // 50% red over white
 	}
 	for _, c := range cases {
-		img, err := r.PageImage(c.page)
+		img, err := r.PageImage(c.page, 0, 0)
 		if err != nil {
-			t.Fatalf("PageImage(%d) error = %v", c.page, err)
+			t.Fatalf("PageImage(%d, 0, 0) error = %v", c.page, err)
 		}
 		b := img.Bounds()
 		if abs(b.Dx()-c.w) > 1 || abs(b.Dy()-c.h) > 1 {
@@ -60,7 +61,7 @@ func TestOpenPdf_PageImageSizeAndPixels(t *testing.T) {
 }
 
 func TestOpenPdf_VectorPageRendersOnWhite(t *testing.T) {
-	img, err := openSamplePdf(t).(PageRenderer).PageImage(2)
+	img, err := openSamplePdf(t).(PageRenderer).PageImage(2, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,9 +84,9 @@ func TestOpenPdf_PageBytesIsPNG(t *testing.T) {
 
 func TestOpenPdf_OutOfRange(t *testing.T) {
 	r := openSamplePdf(t).(PageRenderer)
-	for _, i := range []int{-1, 3} {
-		if _, err := r.PageImage(i); err == nil {
-			t.Errorf("PageImage(%d) should error", i)
+	for _, i := range []int{-1, 4} {
+		if _, err := r.PageImage(i, 0, 0); err == nil {
+			t.Errorf("PageImage(%d, 0, 0) should error", i)
 		}
 	}
 }
@@ -104,7 +105,7 @@ func TestOpenPdf_ClosedArchiveErrors(t *testing.T) {
 	if err := a.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.(PageRenderer).PageImage(0); err == nil {
+	if _, err := a.(PageRenderer).PageImage(0, 0, 0); err == nil {
 		t.Error("PageImage after Close should error")
 	}
 	if err := a.Close(); err != nil {
@@ -121,7 +122,7 @@ func TestOpenPdf_ConcurrentRenders(t *testing.T) {
 		wg.Add(1)
 		go func(g int) {
 			defer wg.Done()
-			img, err := docs[g%2].(PageRenderer).PageImage(g % 3)
+			img, err := docs[g%2].(PageRenderer).PageImage(g%3, 0, 0)
 			if err != nil {
 				t.Errorf("goroutine %d: %v", g, err)
 				return
@@ -139,4 +140,27 @@ func abs(x int) int {
 		return -x
 	}
 	return x
+}
+
+func TestOpenPdf_PageImageFitsBox(t *testing.T) {
+	r := openSamplePdf(t).(PageRenderer)
+	cases := []struct {
+		page, maxW, maxH int
+		w, h             int // expected, +-1 for rounding
+	}{
+		{0, 0, 0, 1855, 2400},       // no cap: pdfRenderLongEdge
+		{0, 1000, 1000, 773, 1000},  // portrait, height-bound
+		{1, 1000, 1000, 1000, 647},  // wide, width-bound
+		{0, 1000, 4000, 1000, 1294}, // fit-width-shaped cap
+	}
+	for _, c := range cases {
+		img, err := r.PageImage(c.page, c.maxW, c.maxH)
+		if err != nil {
+			t.Fatalf("PageImage(%d, %d, %d) error = %v", c.page, c.maxW, c.maxH, err)
+		}
+		b := img.Bounds()
+		if abs(b.Dx()-c.w) > 1 || abs(b.Dy()-c.h) > 1 {
+			t.Errorf("PageImage(%d, %d, %d) = %dx%d, want ~%dx%d", c.page, c.maxW, c.maxH, b.Dx(), b.Dy(), c.w, c.h)
+		}
+	}
 }

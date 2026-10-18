@@ -262,3 +262,24 @@ func TestViewFit_Width_ScrollShowsThumbThenHides(t *testing.T) {
 		t.Error("thumb still visible after scrollbarHideDelay")
 	}
 }
+
+// DisplayCapFor is what main.go pushes before a comic opens, so it must
+// match the cap the View itself pushes later.
+func TestDisplayCapFor_MatchesView(t *testing.T) {
+	size := fyne.NewSize(1200, 900)
+	cases := []struct {
+		mode PageDisplayMode
+		fit  FitMode
+		w, h int
+	}{
+		{PageDisplaySingle, FitHeight, 900 * continuousCapHeightFactor, 900},
+		{PageDisplaySingle, FitWidth, 1200, 1200 * continuousCapHeightFactor},
+		{PageDisplaySingle, FitBoth, 1200, 900},
+		{PageDisplayContinuous, FitHeight, 600, 600 * continuousCapHeightFactor},
+	}
+	for _, c := range cases {
+		if w, h := DisplayCapFor(size, c.mode, c.fit, ContinuousWidthHalf); w != c.w || h != c.h {
+			t.Errorf("DisplayCapFor(mode=%d, fit=%d) = (%d,%d), want (%d,%d)", c.mode, c.fit, w, h, c.w, c.h)
+		}
+	}
+}

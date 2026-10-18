@@ -130,7 +130,7 @@ func DecodeCoverPage(path string) (image.Image, error) {
 	if len(arc.Pages()) == 0 {
 		return nil, fmt.Errorf("no readable pages in archive: %s", path)
 	}
-	img, err := decodeArchivePage(arc, 0)
+	img, err := decodeArchivePage(arc, 0, 0, 0)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrPageLoadFailed, err)
 	}
@@ -245,10 +245,11 @@ func openArchive(path string) (archive.Archive, error) {
 // an on-demand decode of the same page: prefetch-sourced entries may be
 // downscaled to fit the reader window, while on-demand decodes never
 // are. Archives implementing archive.PageRenderer (PDF) skip the byte
-// round-trip.
-func decodeArchivePage(arc archive.Archive, i int) (image.Image, error) {
+// round-trip and render straight into the maxW x maxH box (0,0 = their
+// default); byte-decoded pages ignore the box.
+func decodeArchivePage(arc archive.Archive, i, maxW, maxH int) (image.Image, error) {
 	if r, ok := arc.(archive.PageRenderer); ok {
-		img, err := r.PageImage(i)
+		img, err := r.PageImage(i, maxW, maxH)
 		if err != nil {
 			return nil, fmt.Errorf("render page %d: %w", i, err)
 		}
@@ -273,11 +274,12 @@ type pageDecoder struct {
 func (d pageDecoder) PageCount() int { return len(d.arc.Pages()) }
 
 func (d pageDecoder) DecodePage(i int) (image.Image, error) {
-	img, err := decodeArchivePage(d.arc, i)
+	w, h := d.cap.get()
+	img, err := decodeArchivePage(d.arc, i, w, h)
 	if err != nil {
 		return nil, err
 	}
-	if w, h := d.cap.get(); w > 0 && h > 0 {
+	if w > 0 && h > 0 {
 		img = downscaleToFit(img, w, h)
 	}
 	return img, nil
@@ -303,7 +305,8 @@ func (s *Session) pageImage(i int) (image.Image, error) {
 	if img, ok := s.cache.Get(i); ok {
 		return img, nil
 	}
-	img, err := decodeArchivePage(s.arc, i)
+	w, h := s.displayCap.get()
+	img, err := decodeArchivePage(s.arc, i, w, h)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrPageLoadFailed, err)
 	}

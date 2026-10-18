@@ -1,4 +1,4 @@
-// genpdf writes ../sample.pdf: a 3-page fixture for engine/archive's PDF
+// genpdf writes ../sample.pdf: a 4-page fixture for engine/archive's PDF
 // tests. Run from engine/archive/testdata/genpdf: go run .
 package main
 
@@ -10,12 +10,15 @@ import (
 
 func main() {
 	pages := []struct {
-		w, h    int
-		content string
+		w, h      int
+		content   string
+		resources string
 	}{
-		{612, 792, "0.8 0.1 0.1 rg 0 0 612 792 re f"},
-		{1224, 792, "0.1 0.2 0.8 rg 0 0 1224 792 re f"},
-		{612, 792, "8 w 0 0 0 RG 72 72 m 540 720 l S"},
+		{612, 792, "0.8 0.1 0.1 rg 0 0 612 792 re f", ""},
+		{1224, 792, "0.1 0.2 0.8 rg 0 0 1224 792 re f", ""},
+		{612, 792, "8 w 0 0 0 RG 72 72 m 540 720 l S", ""},
+		// 50%-opaque red fill (PDFium still renders it opaque, on white).
+		{612, 792, "/GS1 gs 0.8 0.1 0.1 rg 0 0 612 792 re f", " /Resources << /ExtGState << /GS1 << /ca 0.5 >> >> >>"},
 	}
 	var objs []string
 	kids := ""
@@ -25,7 +28,7 @@ func main() {
 	objs = append(objs, "<< /Type /Catalog /Pages 2 0 R >>")
 	objs = append(objs, fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", kids, len(pages)))
 	for i, p := range pages {
-		objs = append(objs, fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] /Contents %d 0 R >>", p.w, p.h, 4+2*i))
+		objs = append(objs, fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] /Contents %d 0 R%s >>", p.w, p.h, 4+2*i, p.resources))
 		objs = append(objs, fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(p.content), p.content))
 	}
 	var b bytes.Buffer

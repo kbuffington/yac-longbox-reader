@@ -471,12 +471,15 @@ func (a *application) openComicInReader(c yacreader.Comic, landOnLastPageIfRead 
 	var mangaMode bool
 	var mangaErr error
 
+	capW, capH := a.readerDisplayCap(title, c.FileName)
+
 	loading := reader.NewLoading(title, coverPath, a.win, a.cfg.ReaderBackgroundBlack, fyne.Do)
 	a.win.SetContent(loading.CanvasObject())
 	a.readerView = nil
 	applyTitleBarDarkMode(a.cfg.ReaderBackgroundBlack)
 
 	a.worker.Submit(func() (any, error) {
+		a.state.SetDisplayCap(capW, capH)
 		img, err := a.state.OpenComic(c)
 		if err != nil && !errors.Is(err, comic.ErrPageLoadFailed) {
 			return nil, err
@@ -548,6 +551,15 @@ func (a *application) openComicInReader(c yacreader.Comic, landOnLastPageIfRead 
 	})
 }
 
+// readerDisplayCap is the decode cap the Reader will push once laid out,
+// computed from the window size up front so a comic's first pages decode
+// at it rather than uncapped (PDF pages would otherwise render twice).
+// names are passed to reader.PageModeFor, as for the Reader's PageMode.
+func (a *application) readerDisplayCap(names ...string) (w, h int) {
+	mode := reader.PageModeFor(reader.PageDisplayMode(a.cfg.ReaderPageDisplayMode), names...)
+	return reader.DisplayCapFor(a.win.Canvas().Size(), mode, reader.FitMode(a.cfg.ReaderFitMode), reader.ContinuousWidth(a.cfg.ReaderContinuousWidth))
+}
+
 // onOpenUnindexedComic is library.Options.OnOpenUnindexedComic's handler --
 // tapping a tile for a comic engine/localscan found that library.ydb
 // hasn't indexed yet. Deliberately simpler than openComicInReader (and
@@ -564,12 +576,15 @@ func (a *application) onOpenUnindexedComic(folderPath, fileName, hash string) {
 	var mangaMode bool
 	var mangaErr error
 
+	capW, capH := a.readerDisplayCap(title)
+
 	loading := reader.NewLoading(title, "", a.win, a.cfg.ReaderBackgroundBlack, fyne.Do)
 	a.win.SetContent(loading.CanvasObject())
 	a.readerView = nil
 	applyTitleBarDarkMode(a.cfg.ReaderBackgroundBlack)
 
 	a.worker.Submit(func() (any, error) {
+		a.state.SetDisplayCap(capW, capH)
 		img, err := a.state.OpenUnindexedComic(folderPath, fileName, hash)
 		if err != nil && !errors.Is(err, comic.ErrPageLoadFailed) {
 			return nil, err

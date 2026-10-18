@@ -155,12 +155,19 @@ func (v *View) continuousInput(moved, forward bool) {
 	}
 }
 
-// displayCapFor is the engine decode cap for a size-sized reader:
-// continuous mode is bounded by page width only.
+// displayCapFor is the engine decode cap for a size-sized reader.
 func (v *View) displayCapFor(size fyne.Size) (w, h int) {
-	if v.pageMode != PageDisplayContinuous {
+	return DisplayCapFor(size, v.pageMode, v.fitMode, v.continuousWidth)
+}
+
+// DisplayCapFor is the engine decode cap for a size-sized reader in the
+// given modes: continuous mode is bounded by page width only. Exported so
+// the app can push it before a comic opens, ahead of the View's own
+// resize-driven push.
+func DisplayCapFor(size fyne.Size, mode PageDisplayMode, fit FitMode, width ContinuousWidth) (w, h int) {
+	if mode != PageDisplayContinuous {
 		// Fit width/height scale past window-contain along one axis.
-		switch v.fitMode {
+		switch fit {
 		case FitWidth:
 			return int(size.Width), int(size.Width) * continuousCapHeightFactor
 		case FitHeight:
@@ -168,6 +175,6 @@ func (v *View) displayCapFor(size fyne.Size) (w, h int) {
 		}
 		return int(size.Width), int(size.Height)
 	}
-	pw := continuousPageWidth(size.Width, v.continuousWidth)
+	pw := continuousPageWidth(size.Width, width)
 	return int(pw), int(pw) * continuousCapHeightFactor
 }

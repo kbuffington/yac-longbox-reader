@@ -30,6 +30,9 @@ func (d *displayCap) set(w, h int) (changed bool) {
 	return changed
 }
 
+// DisplayCap returns the current cap (0,0 = uncapped).
+func (s *Session) DisplayCap() (w, h int) { return s.displayCap.get() }
+
 // SetDisplayCap sets the target size Prefetcher-sourced page decodes
 // are downscaled to fit within -- called by internal/reader whenever
 // the reader window's content size changes (debounced there). w,h <= 0

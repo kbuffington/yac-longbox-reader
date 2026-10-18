@@ -15,8 +15,9 @@ import (
 	"github.com/klippa-app/go-pdfium/requests"
 )
 
-// pdfRenderLongEdge is the rendered page's long edge in px (~230 DPI on a
-// standard comic page). The Prefetcher's displayCap downscales from here.
+// pdfRenderLongEdge is the long edge in px (~230 DPI on a standard comic
+// page) for renders with no box: covers, backdrops, and decodes before
+// the Reader has pushed a display cap.
 const pdfRenderLongEdge = 2400
 
 var errPdfClosed = errors.New("pdf archive closed")
@@ -70,11 +71,15 @@ func OpenPdf(path string) (Archive, error) {
 
 func (p *pdfArchive) Pages() []Page { return p.pages }
 
-// PageImage renders page i to fit pdfRenderLongEdge, composited over
-// white (transparent pages would otherwise show the Reader background).
-func (p *pdfArchive) PageImage(i int) (image.Image, error) {
+// PageImage renders page i to fit maxW x maxH (pdfRenderLongEdge square
+// if either is <= 0), composited over white (transparent pages would
+// otherwise show the Reader background).
+func (p *pdfArchive) PageImage(i, maxW, maxH int) (image.Image, error) {
 	if i < 0 || i >= len(p.pages) {
 		return nil, fmt.Errorf("page index %d out of range", i)
+	}
+	if maxW <= 0 || maxH <= 0 {
+		maxW, maxH = pdfRenderLongEdge, pdfRenderLongEdge
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -83,14 +88,19 @@ func (p *pdfArchive) PageImage(i int) (image.Image, error) {
 	}
 	res, err := p.inst.RenderPageInPixels(&requests.RenderPageInPixels{
 		Page:   requests.Page{ByIndex: &requests.PageByIndex{Document: p.doc, Index: i}},
-		Width:  pdfRenderLongEdge,
-		Height: pdfRenderLongEdge,
+		Width:  maxW,
+		Height: maxH,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("render page %d: %w", i, err)
 	}
 	defer res.Cleanup() // WASM pixel buffer is only valid until Cleanup
 	src := res.Result.RenderedImage
+	if rgba, ok := src.(*image.RGBA); ok && res.Result.HasTransparency {
+		// Transparent pages come back straight-alpha (on transparent
+		// black) despite the RGBA type; draw.Over needs to know.
+		src = &image.NRGBA{Pix: rgba.Pix, Stride: rgba.Stride, Rect: rgba.Rect}
+	}
 	b := src.Bounds()
 	out := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
 	draw.Draw(out, out.Bounds(), image.White, image.Point{}, draw.Src)
@@ -100,7 +110,7 @@ func (p *pdfArchive) PageImage(i int) (image.Image, error) {
 
 // PageBytes PNG-encodes PageImage, for Archive's contract (enginecli).
 func (p *pdfArchive) PageBytes(i int) ([]byte, error) {
-	img, err := p.PageImage(i)
+	img, err := p.PageImage(i, 0, 0)
 	if err != nil {
 		return nil, err
 	}

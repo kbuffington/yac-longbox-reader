@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"image"
 	"path/filepath"
+	"sync"
 
 	"longbox-reader/engine/comic"
 	"longbox-reader/engine/localscan"
@@ -33,6 +34,20 @@ type State struct {
 	// -- CloseComic skips bumpFolderResume, since its containing folder may
 	// have no real library.ydb ID. Progress is still tracked normally.
 	sessionSkipFolderResume bool
+	// capW/capH: the last display cap pushed, applied to each new session
+	// so its first pages aren't decoded uncapped (and, for PDF, rendered
+	// twice) before the Reader's own resize-driven push. capMu: the Reader
+	// sets it on the UI goroutine, opens read it on the worker.
+	capMu      sync.Mutex
+	capW, capH int
+}
+
+// applyDisplayCap gives a newly opened session the last pushed cap.
+func (s *State) applyDisplayCap(sess *comic.Session) {
+	s.capMu.Lock()
+	w, h := s.capW, s.capH
+	s.capMu.Unlock()
+	sess.SetDisplayCap(w, h)
 }
 
 // Open opens library.ydb (both a read connection and a write connection)
@@ -189,6 +204,7 @@ func (s *State) OpenUnindexedComic(folderPath, fileName, hash string) (image.Ima
 	if err != nil {
 		return nil, err
 	}
+	s.applyDisplayCap(sess)
 	img, err := sess.CurrentPageImage()
 	if err != nil && !errors.Is(err, comic.ErrPageLoadFailed) {
 		sess.Close()
@@ -338,6 +354,7 @@ func (s *State) OpenComic(c yacreader.Comic) (image.Image, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.applyDisplayCap(sess)
 	// sess commits even if the page fails to decode (ErrPageLoadFailed) --
 	// only comic.Open itself failing is fatal. Otherwise s.session would
 	// stay nil after a tolerated failure, tripping the "already open"
@@ -371,7 +388,17 @@ func (s *State) CurrentPage() int                          { return s.session.Cu
 func (s *State) MarkRead() error                           { return s.session.MarkRead() }
 func (s *State) IsAnimatedPage(i int) bool                 { return s.session.IsAnimatedPage(i) }
 func (s *State) AnimatedPageBytes(i int) ([]byte, error)   { return s.session.AnimatedPageBytes(i) }
-func (s *State) SetDisplayCap(w, h int)                    { s.session.SetDisplayCap(w, h) }
+
+// SetDisplayCap forwards to the open session, if any, and remembers the
+// cap for the next one (see applyDisplayCap).
+func (s *State) SetDisplayCap(w, h int) {
+	s.capMu.Lock()
+	s.capW, s.capH = w, h
+	s.capMu.Unlock()
+	if s.session != nil {
+		s.session.SetDisplayCap(w, h)
+	}
+}
 
 // CloseComic closes the currently open comic (no-op if none open),
 // checkpoints to library.ydb, bumps folder_resume up the ancestor chain,
