@@ -7,7 +7,8 @@ Open `.pdf` comics in the Reader like `.cbz`/`.cbr`. YACReaderLibrary already in
 ## Decisions
 
 - **Renderer: PDFium compiled to WASM, run under wazero** (`github.com/klippa-app/go-pdfium`, `webassembly` mode). Correct for any PDF (vector art, text, mixed pages), pure Go, so `engine/` stays cgo-free and ships no DLL. Rejected: embedded-image extraction (pdfcpu) -- fast but breaks on vector/tiled/JBIG2 pages; hybrid -- most code, still ships PDFium; native pdfium.dll via cgo -- faster but adds cgo to `engine/` and a DLL to distribute.
-- **Fixed render size**: long edge 2400px (~230 DPI on a standard comic page). Prefetched pages are then downscaled by the existing `displayCap` path like any other page. The cap is not pushed into the renderer, since that would mean re-rendering on every window resize.
+- **Render at the display cap** (revised after measuring): `PageImage(i, maxW, maxH)` renders straight into the current `displayCap` box. That box already follows window size, fit mode, and continuous width. A fixed 2400px long edge was too large for a ~1400px window (16MB RGBA pages, an extra compositing copy, and a downscale pass) and too small for fit-width/continuous on a wide window, where it got upscaled and looked soft. Re-rendering on resize costs nothing extra: `SetDisplayCap` already clears the cache and CBZ pages re-decode then too. No cap set (0,0: covers, backdrop, the first decode before the Reader pushes a cap) falls back to a 2400px long edge.
+- **Carry the cap across sessions**: each `comic.Session` starts uncapped, and the Reader only pushes a cap on a size/mode change. So `enginestate.State` remembers the last cap and applies it to each newly opened session. Otherwise every PDF open would render its first pages twice.
 - **Bypass encode/decode**: PDF pages hand back an `image.Image` directly instead of going through `PageBytes` → `image.Decode`.
 
 ## Engine
