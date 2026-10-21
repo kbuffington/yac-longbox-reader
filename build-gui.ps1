@@ -7,8 +7,10 @@
 # subsystem) -- pass it for a build meant to be handed out/shipped. The
 # default (no -Release) keeps the console, since that's where this app's
 # stdout/stderr (panics, print-debugging) actually shows up during
-# development.
-
+# development. -Release also adds the migrated_fynedo tag: opts in to
+# Fyne's fyne.Do threading model, dropping its startup "not been migrated"
+# warning and its per-call thread checks. Dev builds keep both, so a UI
+# call made off the main goroutine still logs "Error in Fyne call thread".
 #
 # -Debug compiles in the localhost debug server (pprof + driving endpoints,
 # cmd/longbox-reader/debugserver.go) -- opt-in only, never with -Release.
@@ -29,7 +31,7 @@ if ($Release -and $Debug) {
 # 4MB font was ~50MB of heap across them. Emoji fall back to system fonts.
 $env:PATH = "C:\ProgramData\mingw64\mingw64\bin;$env:PATH"
 $env:CGO_ENABLED = "1"
-$env:GOFLAGS = if ($Debug) { "-tags=no_emoji,debugserver" } else { "-tags=no_emoji" }
+$env:GOFLAGS = if ($Debug) { "-tags=no_emoji,debugserver" } elseif ($Release) { "-tags=no_emoji,migrated_fynedo" } else { "-tags=no_emoji" }
 
 if ($Release) {
     go build -ldflags "-H=windowsgui" -o bin\longbox-reader.exe .\cmd\longbox-reader
