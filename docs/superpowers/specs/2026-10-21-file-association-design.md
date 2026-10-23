@@ -6,8 +6,8 @@ Let longbox-reader be Windows' handler for .cbz/.cbr (and, separately, .pdf) and
 
 - Double-clicking a comic in Explorer opens it in the Reader.
 - A running instance receives the file instead of a second process starting.
-- Registration from the Settings dialog, per-user (HKCU), no admin, no installer.
-- .cbz/.cbr and .pdf opt in independently -- most users won't want PDFs going here.
+- Automatic per-user (HKCU) registration as an "Open with" option for .cbz/.cbr/.pdf at startup -- no admin, no installer, no UI.
+- Never touches the default app; users pick that themselves.
 
 Non-goals: installer, macOS/Linux registration (stubs only), silently forcing the default (Windows 10+ protects `UserChoice`; the user confirms once in Default Apps or "Open with -> Always").
 
@@ -62,15 +62,9 @@ Disable(group): remove the group's OpenWithProgids values, `SupportedTypes` and 
 
 Base key injectable so tests run under `HKCU\Software\LongboxReaderTest`.
 
-## 4. Settings UI (`internal/settings`)
+## 4. Startup registration (revised 2026-10-23)
 
-New "File associations" section (Windows only; hidden elsewhere), two existing-style `toggleSwitch` rows:
-- "Open .cbz / .cbr files with Longbox Reader"
-- "Open .pdf files with Longbox Reader"
-
-Toggle reflects `Status` when the dialog opens. OnElsewhere shows as on with a muted "registered to a different location -- toggle to update" note. Applied immediately on toggle (an OS action, not staged until Save). After an enable, a muted line plus "Choose default apps..." button opening `ms-settings:defaultapps`, since Windows requires the user to confirm the default. After a disable that left the ProgID in place (still the user's default), a muted note pointing at the same button. Errors -> `dialog.ShowError`, toggle reverts. Settings gets these via new `Options` callbacks so the package stays registry-free.
-
-Nothing is stored in `config.json`: the registry is the source of truth.
+Originally a Settings section with per-group checkboxes plus a "Choose default apps..." button; dropped. Instead `registerFileTypes` runs at startup on a goroutine: for each group whose `Status` isn't `On`, `Enable` it. That re-points registration when the exe moves (last launched wins) and skips `go run` temp exes. No Settings UI, nothing in `config.json`.
 
 ## Testing
 
@@ -79,4 +73,4 @@ Nothing is stored in `config.json`: the registry is the source of truth.
 - `classifyPath`: inside/outside, case differences, sibling prefix, drive-root library, nested libraries, YACReader folder-path format.
 - `DB.ComicByPath`, `OpenExternalComic`: existing fixtures.
 - `NavigateToPathThen`: tree-not-yet-loaded and folder-load-completes cases.
-- Manual: `run-gui.ps1` with a path arg; second launch forwards and focuses (incl. minimized); multi-select Open in Explorer (last wins, no errors); open while a comic is open and while one is loading; register via Settings, double-click an indexed comic, an unindexed one, one outside every library, one in a non-active library; `verify.ps1 -Race`.
+- Manual: `run-gui.ps1` with a path arg; second launch forwards and focuses (incl. minimized); multi-select Open in Explorer (last wins, no errors); open while a comic is open and while one is loading; double-click in Explorer an indexed comic, an unindexed one, one outside every library, one in a non-active library; `verify.ps1 -Race`.

@@ -468,6 +468,7 @@ type View struct {
 	onOpenUnindexedComic func(folderPath, fileName, hash string)
 
 	initialFolderPath  string
+	pendingNav         *pendingNav
 	onFolderChanged    func(string)
 	onToggleFullScreen func()
 
@@ -944,7 +945,7 @@ func (v *View) CanvasObject() fyne.CanvasObject {
 // CloseComic already bumped this folder's resume pointer.
 func (v *View) Refresh() {
 	v.win.Canvas().SetOnTypedKey(v.typedKey)
-	v.refreshComicsAndGrid(true, func() {})
+	v.refreshComicsAndGrid(true, noDone)
 }
 
 // RefreshThen is Refresh plus a completion callback, called once
@@ -959,7 +960,11 @@ func (v *View) Refresh() {
 // could just as easily be the very comic being navigated back to.
 func (v *View) RefreshThen(then func()) {
 	v.win.Canvas().SetOnTypedKey(v.typedKey)
-	v.refreshComicsAndGrid(false, then)
+	v.refreshComicsAndGrid(false, func(err error, _ bool) {
+		if err == nil {
+			then()
+		}
+	})
 }
 
 // SetHideDuplicateSeriesNames updates the flag and redraws the currently
@@ -1350,20 +1355,35 @@ func (v *View) refreshTree() {
 		return BuildTree(folders)
 	}, func(result any, err error) {
 		v.dispatch(func() {
+			nav := v.pendingNav
+			v.pendingNav = nil
 			if err != nil {
 				v.loadingIndicator.Hide()
 				dialog.ShowError(err, v.win)
+				if nav != nil {
+					nav.then(false)
+				}
 				return
 			}
 			root := result.(*Node)
 			v.root = root
 			v.path = []*Node{root}
-			if chain := FindPathChain(root, v.initialFolderPath); chain != nil {
+			initial := v.initialFolderPath
+			if nav != nil {
+				initial = nav.path
+			}
+			chain := FindPathChain(root, initial)
+			if chain != nil {
 				v.path = chain
 			}
 			v.notifyFolderChanged()
 			v.showBackdrop(v.path[len(v.path)-1])
-			v.refreshComicsAndGrid(true, func() {})
+			done := noDone
+			if nav != nil {
+				found := chain != nil
+				done = func(err error, stillCurrent bool) { nav.then(found && err == nil && stillCurrent) }
+			}
+			v.refreshComicsAndGrid(true, done)
 		})
 	})
 }
@@ -1411,6 +1431,11 @@ func (v *View) scheduleLoadingIndicator() {
 }
 
 func (v *View) enterFolder(mutatePath func()) {
+	v.enterFolderThen(mutatePath, noDone)
+}
+
+// enterFolderThen is enterFolder plus refreshComicsAndGrid's done callback.
+func (v *View) enterFolderThen(mutatePath func(), done func(err error, stillCurrent bool)) {
 	mutatePath()
 	v.notifyFolderChanged()
 	v.refreshBreadcrumb() // reflect the new v.path immediately, not just on a cache hit or once the fetch lands
@@ -1424,7 +1449,7 @@ func (v *View) enterFolder(mutatePath func()) {
 		v.grid.Refresh()
 		v.scheduleLoadingIndicator()
 	}
-	v.refreshComicsAndGrid(true, func() {})
+	v.refreshComicsAndGrid(true, done)
 }
 
 // folderCacheCapacity bounds folderCache: the most recently fetched
@@ -1504,7 +1529,10 @@ func (v *View) applyFolderResult(current *Node, r comicsAndCounts) {
 // returning to it from the Reader (View.Refresh) -- from in-place
 // re-fetches (e.g. after a context-menu mark-read) that must leave the
 // current selection alone.
-func (v *View) refreshComicsAndGrid(enteringFolder bool, then func()) {
+//
+// done runs once the fetch lands, on every outcome; stillCurrent is
+// whether the folder was still the one shown.
+func (v *View) refreshComicsAndGrid(enteringFolder bool, done func(err error, stillCurrent bool)) {
 	current := v.path[len(v.path)-1]
 	targetPath := current.Path
 	v.worker.Submit(func() (any, error) {
@@ -1565,6 +1593,7 @@ func (v *View) refreshComicsAndGrid(enteringFolder bool, then func()) {
 					v.loadingIndicator.Hide()
 				}
 				dialog.ShowError(err, v.win)
+				done(err, stillCurrent)
 				return
 			}
 			r := result.(comicsAndCounts)
@@ -1580,7 +1609,7 @@ func (v *View) refreshComicsAndGrid(enteringFolder bool, then func()) {
 					v.selectNextUnreadComic(r.resumeOK, r.resumeIsFolder, r.resumeKey)
 				}
 			}
-			then()
+			done(nil, stillCurrent)
 		})
 	})
 }
@@ -1616,6 +1645,36 @@ func (v *View) NavigateToPath(path string) {
 	}
 	v.enterFolder(func() { v.path = chain })
 }
+
+// NavigateToPathThen is NavigateToPath plus a completion callback, called
+// once path's items have loaded (ok true) or navigation failed (ok false:
+// no such folder, load error, or navigated away first). Waits for the
+// folder tree if it hasn't loaded yet (latest call wins).
+func (v *View) NavigateToPathThen(path string, then func(ok bool)) {
+	if v.root == nil {
+		if v.pendingNav != nil {
+			v.pendingNav.then(false)
+		}
+		v.pendingNav = &pendingNav{path: path, then: then}
+		return
+	}
+	chain := FindPathChain(v.root, path)
+	if chain == nil {
+		then(false)
+		return
+	}
+	v.enterFolderThen(func() { v.path = chain }, func(err error, stillCurrent bool) {
+		then(err == nil && stillCurrent)
+	})
+}
+
+// pendingNav is a NavigateToPathThen call waiting for the folder tree.
+type pendingNav struct {
+	path string
+	then func(ok bool)
+}
+
+func noDone(error, bool) {}
 
 // toggleBookmark is bookmarkBtn's tap handler: reports the current
 // folder's Path to onToggleBookmark, which owns deciding add vs. remove
@@ -2012,7 +2071,7 @@ func (v *View) setFolderRead(folder *Node, read bool) {
 				dialog.ShowError(err, v.win)
 				return
 			}
-			v.refreshComicsAndGrid(false, func() {})
+			v.refreshComicsAndGrid(false, noDone)
 		})
 	})
 }

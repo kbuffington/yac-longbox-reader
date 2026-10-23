@@ -22,6 +22,7 @@ import (
 	"longbox-reader/internal/library"
 	"longbox-reader/internal/reader"
 	"longbox-reader/internal/settings"
+	"longbox-reader/internal/singleinstance"
 )
 
 // appTitle is this app's own name, as shown in the OS window's title bar
@@ -53,6 +54,15 @@ type application struct {
 	// whether it was OS-maximized) as of the last toggleFullScreen(true) call
 	fsWidth, fsHeight int
 	fsMaximized       bool
+
+	// pendingFile is the latest file to open from the command line or a
+	// forwarded launch (see requestOpenFile). fileOpenBusy: one is being
+	// routed; comicOpening: a comic open is in flight (LoadingView up);
+	// settingsOpen: the Settings dialog is up. Each holds pendingFile back.
+	pendingFile  string
+	fileOpenBusy bool
+	comicOpening bool
+	settingsOpen bool
 }
 
 // openLibrary opens dir as the active library: a new enginestate.State (a
@@ -62,20 +72,23 @@ type application struct {
 // resetting a.cfg.LastFolderPath, if switching to a genuinely different
 // library) before calling this -- openLibrary itself only sets
 // a.cfg.ActiveLibraryIndex to dir's position via setActiveLibrary and
-// does not verify the library changed.
-func (a *application) openLibrary(dir, name string) {
+// does not verify the library changed. Returns false if it didn't open
+// (missing library prompt or an error dialog instead).
+func (a *application) openLibrary(dir, name string) bool {
 	if !libraryFileExists(dir) {
 		a.promptMissingLibrary(dir, name)
-		return
+		return false
 	}
 	progressPath := filepath.Join(filepath.Dir(a.configPath), "progress.db")
 	state, err := enginestate.Open(dir, progressPath)
 	if err != nil {
 		dialog.ShowError(err, a.win)
-		return
+		return false
 	}
-	if a.state != nil {
-		a.state.Close()
+	if old := a.state; old != nil {
+		// On the worker (FIFO), so jobs the old view already queued against
+		// it -- e.g. backToLibrary's refresh -- run before it closes.
+		a.worker.Submit(func() (any, error) { return nil, old.Close() }, nil)
 	}
 	a.state = state
 	a.setActiveLibrary(dir)
@@ -105,6 +118,8 @@ func (a *application) openLibrary(dir, name string) {
 	a.win.SetContent(a.libraryView.CanvasObject())
 	a.readerView = nil
 	applyTitleBarDarkMode(a.cfg.LibraryBlackBackground)
+	a.drainOpenFile() // a file queued before any library was open (first run)
+	return true
 }
 
 // activeLibraryDir returns a.cfg's currently active library's Dir, or ""
@@ -345,6 +360,7 @@ func (a *application) onFolderChanged(path string) {
 // through the same dialog.
 func (a *application) openSettings() {
 	previousActiveDir := a.activeLibraryDir()
+	a.settingsOpen = true
 	settings.Show(a.win, settings.Options{
 		Libraries:                a.cfg.Libraries,
 		ActiveDir:                previousActiveDir,
@@ -355,6 +371,8 @@ func (a *application) openSettings() {
 		Bookmarks:                a.cfg.Bookmarks,
 		PickLibrary:              firstrun.PickLibrary,
 		OnSave: func(libraries []config.LibraryConfig, activeDir string, hideDuplicateSeriesNames bool, hideFileExtensions bool, blackBackground bool, selectNextUnreadInFolder bool) {
+			a.settingsOpen = false
+			defer a.drainOpenFile()
 			a.cfg.HideDuplicateSeriesNames = hideDuplicateSeriesNames
 			a.cfg.HideFileExtensions = hideFileExtensions
 			a.cfg.LibraryBlackBackground = blackBackground
@@ -393,9 +411,12 @@ func (a *application) openSettings() {
 			applyTitleBarDarkMode(a.cfg.LibraryBlackBackground)
 		},
 		OnCancel: func() {
+			a.settingsOpen = false
 			if len(a.cfg.Libraries) == 0 {
 				a.quit()
+				return
 			}
+			a.drainOpenFile()
 		},
 		OnRemoveBookmark: a.onRemoveBookmark,
 	})
@@ -432,9 +453,11 @@ func (a *application) onOpenComic(c yacreader.Comic) {
 // store's pending flag), and here that neighbor could just as easily be
 // the very comic being navigated back to a few taps later.
 func (a *application) onSkipComic(forward bool) {
+	a.comicOpening = true // hold queued files until the neighbor's open lands
 	a.libraryView.RefreshThen(func() {
 		next, ok := a.libraryView.NeighboringComic(a.currentComic.Hash, forward)
 		if !ok {
+			a.openSettled()
 			return
 		}
 		a.openComicInReader(next, true)
@@ -473,6 +496,7 @@ func (a *application) openComicInReader(c yacreader.Comic, landOnLastPageIfRead 
 
 	capW, capH := a.readerDisplayCap(title, c.FileName)
 
+	a.comicOpening = true
 	loading := reader.NewLoading(title, coverPath, a.win, a.cfg.ReaderBackgroundBlack, fyne.Do)
 	a.win.SetContent(loading.CanvasObject())
 	a.readerView = nil
@@ -494,6 +518,7 @@ func (a *application) openComicInReader(c yacreader.Comic, landOnLastPageIfRead 
 		return img, err
 	}, func(result any, err error) {
 		fyne.Do(func() {
+			defer a.openSettled()
 			loading.Stop()
 			if err != nil && !errors.Is(err, comic.ErrPageLoadFailed) {
 				a.backToLibrary()
@@ -571,13 +596,25 @@ func (a *application) readerDisplayCap(names ...string) (w, h int) {
 // preferences (background color, page mode, spread/border detection,
 // etc.) still come from a.cfg like any other comic.
 func (a *application) onOpenUnindexedComic(folderPath, fileName, hash string) {
-	title := stripKnownExtension(fileName)
 	_, mangaHashes := a.libraryView.CurrentFolderComics()
+	a.openStandalone(stripKnownExtension(fileName), folderPath, mangaHashes, false, func() (image.Image, string, error) {
+		img, err := a.state.OpenUnindexedComic(folderPath, fileName, hash)
+		return img, hash, err
+	})
+}
+
+// openStandalone opens a comic with no yacreader.Comic behind it
+// (unindexed or external): open runs on the worker and returns the first
+// page and the comic's hash. mangaFolder/mangaHashes feed the manga
+// setting; comicOnly limits it to comic scope (no folder to apply to).
+func (a *application) openStandalone(title, mangaFolder string, mangaHashes []string, comicOnly bool, open func() (image.Image, string, error)) {
+	var hash string
 	var mangaMode bool
 	var mangaErr error
 
 	capW, capH := a.readerDisplayCap(title)
 
+	a.comicOpening = true
 	loading := reader.NewLoading(title, "", a.win, a.cfg.ReaderBackgroundBlack, fyne.Do)
 	a.win.SetContent(loading.CanvasObject())
 	a.readerView = nil
@@ -585,14 +622,16 @@ func (a *application) onOpenUnindexedComic(folderPath, fileName, hash string) {
 
 	a.worker.Submit(func() (any, error) {
 		a.state.SetDisplayCap(capW, capH)
-		img, err := a.state.OpenUnindexedComic(folderPath, fileName, hash)
+		img, h, err := open()
 		if err != nil && !errors.Is(err, comic.ErrPageLoadFailed) {
 			return nil, err
 		}
-		mangaMode, mangaErr = a.state.MangaMode(hash, folderPath)
+		hash = h
+		mangaMode, mangaErr = a.state.MangaMode(hash, mangaFolder)
 		return img, err
 	}, func(result any, err error) {
 		fyne.Do(func() {
+			defer a.openSettled()
 			loading.Stop()
 			if err != nil && !errors.Is(err, comic.ErrPageLoadFailed) {
 				a.backToLibrary()
@@ -635,7 +674,8 @@ func (a *application) onOpenUnindexedComic(folderPath, fileName, hash string) {
 				ContinueToNextIssue:          a.cfg.ReaderContinueToNextIssue,
 				OnContinueToNextIssueChanged: a.onReaderContinueToNextIssueChanged,
 				MangaMode:                    mangaMode,
-				OnMangaModeChanged:           a.mangaModeSaver(hash, folderPath, mangaHashes),
+				OnMangaModeChanged:           a.mangaModeSaver(hash, mangaFolder, mangaHashes),
+				MangaComicOnly:               comicOnly,
 				HasPreviousComic:             false,
 				HasNextComic:                 false,
 				OnToggleFullScreen:           a.toggleFullScreen,
@@ -875,6 +915,18 @@ func main() {
 	// GOGC=100 threshold, without changing the cache's own size/behavior.
 	debug.SetMemoryLimit(400 << 20) // 400MB
 
+	// A file to open (Explorer double-click passes it as the only arg).
+	// If another instance is running, hand it over and exit.
+	var openArg string
+	if len(os.Args) > 1 {
+		openArg, _ = filepath.Abs(os.Args[1])
+	}
+	instance, forwarded := acquireInstance(openArg)
+	if forwarded {
+		return
+	}
+	go registerFileTypes()
+
 	// A unique ID is required for Fyne's own Preferences API, which the
 	// folder-picker dialog (firstrun.PickLibrary) uses internally to
 	// remember its last-visited folder and view layout -- without one,
@@ -999,8 +1051,42 @@ func main() {
 	// never reaches openLibrary.
 	applyTitleBarDarkMode(a.cfg.LibraryBlackBackground)
 
+	if openArg != "" {
+		a.requestOpenFile(openArg)
+	}
+	if instance != nil {
+		instance.Serve(func(path string) {
+			fyne.Do(func() {
+				a.focusWindow()
+				if path != "" {
+					a.requestOpenFile(path)
+				}
+			})
+		})
+	}
+
 	startDebugServer(a) // no-op unless built with -tags debugserver
 	fyneApp.Run()
+	if instance != nil {
+		instance.Close() // not in SetOnClosed: a.quit (fyneApp.Quit) may skip it
+	}
+}
+
+// acquireInstance claims single-instance ownership, or forwards arg to the
+// running owner (forwarded true -- the caller exits). Any failure just
+// runs this process normally, without a server.
+func acquireInstance(arg string) (srv *singleinstance.Server, forwarded bool) {
+	cacheDir, err := os.UserCacheDir()
+	if err != nil {
+		return nil, false
+	}
+	sock := filepath.Join(cacheDir, "longbox-reader", "instance.sock")
+	srv, forwarded, err = singleinstance.Acquire(`Local\LongboxReader`, sock, arg)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "single instance:", err)
+		return nil, false
+	}
+	return srv, forwarded
 }
 
 // windowSizeAndMaximized returns the size to persist -- preferring the

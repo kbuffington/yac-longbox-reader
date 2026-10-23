@@ -440,3 +440,22 @@ func TestDates_ColumnsMissing_ReadAsZero(t *testing.T) {
 		t.Errorf("FolderTree() error = %v", err)
 	}
 }
+
+func TestFindComicInFolder(t *testing.T) {
+	db := newTestDB(t)
+	defer db.Close()
+
+	c, ok, err := db.FindComicInFolder("/saga", "SAGA 01.cbz")
+	if err != nil || !ok {
+		t.Fatalf("FindComicInFolder() ok = %v, err = %v; want found", ok, err)
+	}
+	if c.Hash != "hash-saga-1" || c.CurrentPage != 4 {
+		t.Errorf("got hash %q page %d, want hash-saga-1 page 4", c.Hash, c.CurrentPage)
+	}
+	if _, ok, err := db.FindComicInFolder("/Saga", "missing.cbz"); err != nil || ok {
+		t.Errorf("missing file: ok = %v, err = %v; want not found", ok, err)
+	}
+	if _, ok, err := db.FindComicInFolder("/NullFolder", "Saga 01.cbz"); err != nil || ok {
+		t.Errorf("wrong folder: ok = %v, err = %v; want not found", ok, err)
+	}
+}

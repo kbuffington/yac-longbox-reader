@@ -3624,7 +3624,7 @@ func TestSelectNextUnread_ResumesIntoSubfolder_ThenBackToOwnComic(t *testing.T) 
 	// v.selected back to -1 to re-exercise entering-folder directly.
 	engine.folderResume["/A"] = fakeResume{isFolder: false, key: "a2"}
 	v.selected = -1
-	v.refreshComicsAndGrid(true, func() {})
+	v.refreshComicsAndGrid(true, noDone)
 	drainUntil(t, pending, func() bool { return v.selected >= 0 })
 
 	if v.cachedItems[v.selected].comic == nil || v.cachedItems[v.selected].comic.Hash != "a2" {
@@ -4598,7 +4598,7 @@ func TestRefreshComicsAndGrid_UnindexedFolder_SkipsDBCallsAndUsesScan(t *testing
 
 	unindexed := &Node{Unindexed: true, Folder: yacreader.Folder{Name: "NewSeries", Path: "/NewSeries"}}
 	v.path = append(v.path, unindexed)
-	v.refreshComicsAndGrid(true, func() {})
+	v.refreshComicsAndGrid(true, noDone)
 	drainUntil(t, pending, func() bool { return len(v.cachedItems) == 1 })
 
 	if len(engine.comicsInFolderCalls) != comicsCallsBefore {
@@ -4825,5 +4825,83 @@ func TestUpdateItem_UnindexedFolder_NoStatusLine(t *testing.T) {
 
 	if tl.statusLabel.Text != "" {
 		t.Errorf("status = %q for an unindexed folder, want empty (not \"0 comics\")", tl.statusLabel.Text)
+	}
+}
+
+func navTestEngine() *fakeEngine {
+	return &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "A", Path: "/A"},
+		},
+		comics: map[int64][]yacreader.Comic{
+			2: {{ID: 1, FolderID: 2, FileName: "a1.cbz", Hash: "a1"}},
+		},
+	}
+}
+
+// TestView_NavigateToPathThen_CallsBackOnceItemsLoad: the callback fires
+// only after the target folder's items are in cachedItems.
+func TestView_NavigateToPathThen_CallsBackOnceItemsLoad(t *testing.T) {
+	_ = test.NewApp()
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, navTestEngine(), func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	var result *bool
+	v.NavigateToPathThen("/A", func(ok bool) { result = &ok })
+	drainUntil(t, pending, func() bool { return result != nil })
+
+	if !*result {
+		t.Fatal("NavigateToPathThen ok = false, want true")
+	}
+	if len(v.cachedItems) != 1 || v.cachedItems[0].comic == nil || v.cachedItems[0].comic.Hash != "a1" {
+		t.Errorf("cachedItems = %+v, want a1", v.cachedItems)
+	}
+}
+
+func TestView_NavigateToPathThen_UnknownPath_ReportsFalse(t *testing.T) {
+	_ = test.NewApp()
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, navTestEngine(), func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	var result *bool
+	v.NavigateToPathThen("/nope", func(ok bool) { result = &ok })
+	if result == nil || *result {
+		t.Fatalf("result = %v, want immediate false", result)
+	}
+}
+
+// TestView_NavigateToPathThen_BeforeTreeLoads waits for the tree, then
+// lands on the requested folder instead of the initial one.
+func TestView_NavigateToPathThen_BeforeTreeLoads(t *testing.T) {
+	_ = test.NewApp()
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, navTestEngine(), func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+
+	var result *bool
+	v.NavigateToPathThen("/A", func(ok bool) { result = &ok })
+	drainUntil(t, pending, func() bool { return result != nil })
+
+	if !*result {
+		t.Fatal("ok = false, want true")
+	}
+	if got := v.path[len(v.path)-1].Path; got != "/A" {
+		t.Errorf("current folder = %q, want /A", got)
 	}
 }

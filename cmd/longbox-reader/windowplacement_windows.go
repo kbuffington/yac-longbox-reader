@@ -284,3 +284,38 @@ const swpClearTopmostFlags = 0x0002 | 0x0001 | 0x0010
 func clearAlwaysOnTop(handle nativeWindowHandle) {
 	procSetWindowPos.Call(uintptr(handle), hwndNotopmost, 0, 0, 0, 0, uintptr(swpClearTopmostFlags))
 }
+
+var (
+	procIsIconic            = user32.NewProc("IsIconic")
+	procSetForegroundWindow = user32.NewProc("SetForegroundWindow")
+	procFlashWindowEx       = user32.NewProc("FlashWindowEx")
+)
+
+const (
+	swRestore       = 9  // SW_RESTORE
+	flashwAll       = 3  // FLASHW_ALL
+	flashwTimerNoFG = 12 // FLASHW_TIMERNOFG
+)
+
+// flashWInfo mirrors native FLASHWINFO.
+type flashWInfo struct {
+	CbSize    uint32
+	Hwnd      uintptr
+	DwFlags   uint32
+	UCount    uint32
+	DwTimeout uint32
+}
+
+// bringToFront restores the window if minimized and activates it,
+// flashing its taskbar button if Windows' foreground lock refuses.
+func bringToFront(handle nativeWindowHandle) {
+	if iconic, _, _ := procIsIconic.Call(uintptr(handle)); iconic != 0 {
+		procShowWindow.Call(uintptr(handle), swRestore)
+	}
+	if ok, _, _ := procSetForegroundWindow.Call(uintptr(handle)); ok != 0 {
+		return
+	}
+	info := flashWInfo{Hwnd: uintptr(handle), DwFlags: flashwAll | flashwTimerNoFG}
+	info.CbSize = uint32(unsafe.Sizeof(info))
+	procFlashWindowEx.Call(uintptr(unsafe.Pointer(&info)))
+}

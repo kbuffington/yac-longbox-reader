@@ -199,7 +199,23 @@ func (s *State) OpenUnindexedComic(folderPath, fileName, hash string) (image.Ima
 		return nil, fmt.Errorf("a comic is already open (close it first)")
 	}
 	libraryRoot := filepath.Dir(s.libraryDir)
-	path := filepath.Join(libraryRoot, folderPath, fileName)
+	return s.openUntracked(filepath.Join(libraryRoot, folderPath, fileName), hash)
+}
+
+// OpenExternalComic opens a comic by absolute path -- one outside the
+// library, or one in it the Library view couldn't navigate to. Tracked
+// like an unindexed comic (see OpenUnindexedComic).
+func (s *State) OpenExternalComic(path, hash string) (image.Image, error) {
+	if s.session != nil {
+		return nil, fmt.Errorf("a comic is already open (close it first)")
+	}
+	return s.openUntracked(path, hash)
+}
+
+// openUntracked opens path with local-only progress: no library.ydb
+// writer, no folder-resume bump. Shared by OpenUnindexedComic and
+// OpenExternalComic.
+func (s *State) openUntracked(path, hash string) (image.Image, error) {
 	sess, err := comic.Open(path, hash, 0, false, s.progress, nil)
 	if err != nil {
 		return nil, err
@@ -240,6 +256,18 @@ func (s *State) SetUnindexedRead(hash string, numPages int) error {
 // never-opened -- nothing to push, since library.ydb defaults to unread.
 func (s *State) ClearUnindexedProgress(hash string) error {
 	return s.progress.Delete(hash)
+}
+
+// FindComicInFolder looks up a comic by library-relative folder path and
+// file name (see yacreader.DB.FindComicInFolder), also returning
+// library.ydb's own spelling of its folder path.
+func (s *State) FindComicInFolder(folderPath, fileName string) (c yacreader.Comic, realFolderPath string, ok bool, err error) {
+	c, ok, err = s.db.FindComicInFolder(folderPath, fileName)
+	if err != nil || !ok {
+		return c, "", ok, err
+	}
+	realFolderPath, err = s.db.FolderPath(c.FolderID)
+	return c, realFolderPath, err == nil, err
 }
 
 // ComicArchivePath returns the on-disk archive path of the indexed comic

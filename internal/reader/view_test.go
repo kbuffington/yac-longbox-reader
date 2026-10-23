@@ -3999,3 +3999,50 @@ func TestView_Manga_ProgressRingLeftAndCounterClockwise(t *testing.T) {
 		t.Errorf("ring X = %v after disabling, want right side", x)
 	}
 }
+
+func TestView_MangaComicOnly_SkipsPromptAndUsesComicScope(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	var gotScope MangaScope = -1
+	v, _ := newTestViewWithManga(win, worker, engine, engine.pages[0], PageDisplaySingle, false, false, func(_ bool, s MangaScope) { gotScope = s })
+	v.mangaComicOnly = true
+	win.SetContent(v.CanvasObject())
+
+	v.openMangaDialog()
+
+	if v.mangaDialog != nil {
+		t.Error("mangaDialog shown, want no prompt")
+	}
+	if !v.mangaMode || gotScope != MangaScopeComic {
+		t.Errorf("mangaMode = %v, scope = %v; want true, MangaScopeComic", v.mangaMode, gotScope)
+	}
+}
+
+// TestView_Closing_DropsLateCallbacks: work dispatched after the close
+// starts (e.g. a first layout's spread turn) must not run against the
+// closed session, but the close's own completion still does.
+func TestView_Closing_DropsLateCallbacks(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{pages: testPages(3), current: 0}
+	worker := engineworker.New()
+	defer worker.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestViewWithManga(win, worker, engine, engine.pages[0], PageDisplaySingle, false, false, nil)
+	win.SetContent(v.CanvasObject())
+
+	closed := false
+	v.CloseThen(func() { closed = true })
+	late := false
+	v.dispatch(func() { late = true })
+
+	drainIdle(t, pending)
+	if !closed {
+		t.Fatal("close completion never ran")
+	}
+	if late {
+		t.Error("callback dispatched after close started ran, want dropped")
+	}
+}

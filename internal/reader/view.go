@@ -118,9 +118,14 @@ type View struct {
 	// dispatch marshals a closure that touches Fyne widgets onto the
 	// correct goroutine -- same reasoning as internal/library.View's
 	// identically-named field: fyne.Do in production, a channel-based
-	// hand-off in tests (see view_test.go).
-	dispatch func(func())
-	onBack   func()
+	// hand-off in tests (see view_test.go). Once closing, it drops
+	// callbacks: work queued after CloseComic (e.g. a first layout's spread
+	// turn when the comic is closed right after opening) would otherwise
+	// touch a nil session. rawDispatch is the unguarded original.
+	dispatch    func(func())
+	rawDispatch func(func())
+	closing     bool
+	onBack      func()
 
 	// onBackgroundColorChanged reports a Reading Settings background-color
 	// change to the caller (cmd/longbox-reader persists it to config.json)
@@ -193,6 +198,7 @@ type View struct {
 	mangaMode          bool
 	onMangaModeChanged func(enabled bool, scope MangaScope)
 	mangaDialog        *mangaModeDialog
+	mangaComicOnly     bool
 
 	// continueToNextIssue mirrors ReaderContinueToNextIssue -- governs
 	// auto-continue in both directions (see showBarsOrContinueToNextIssue/
@@ -338,6 +344,9 @@ type Options struct {
 	// manga dialog choice so the caller can persist it at that scope.
 	MangaMode          bool
 	OnMangaModeChanged func(enabled bool, scope MangaScope)
+	// MangaComicOnly skips the scope prompt (always MangaScopeComic) --
+	// for a comic with no library folder to apply a folder default to.
+	MangaComicOnly bool
 
 	// HasPreviousComic/HasNextComic seed progressBar's skip-to-previous/
 	// skip-to-next-comic buttons' initial enabled state: whether another
@@ -385,7 +394,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 		worker:                       worker,
 		state:                        state,
 		win:                          win,
-		dispatch:                     dispatch,
+		rawDispatch:                  dispatch,
 		onBack:                       opts.OnBack,
 		onBackgroundColorChanged:     opts.OnBackgroundColorChanged,
 		backgroundBlack:              opts.BackgroundBlack,
@@ -409,12 +418,20 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 		onContinueToNextIssueChanged: opts.OnContinueToNextIssueChanged,
 		mangaMode:                    opts.MangaMode,
 		onMangaModeChanged:           opts.OnMangaModeChanged,
+		mangaComicOnly:               opts.MangaComicOnly,
 		hasNextComic:                 opts.HasNextComic,
 		onSkipNext:                   opts.OnSkipNext,
 		hasPreviousComic:             opts.HasPreviousComic,
 		onSkipPrevious:               opts.OnSkipPrevious,
 		onToggleFullScreen:           opts.OnToggleFullScreen,
 		onSetCursorVisible:           opts.OnSetCursorVisible,
+	}
+	v.dispatch = func(fn func()) {
+		v.rawDispatch(func() {
+			if !v.closing {
+				fn()
+			}
+		})
 	}
 
 	v.topBar = newTopBar(topBarOptions{
@@ -1279,6 +1296,10 @@ func (v *View) openMangaDialog() {
 	if v.mangaDialog != nil {
 		return
 	}
+	if v.mangaComicOnly {
+		v.setMangaMode(!v.mangaMode, MangaScopeComic)
+		return
+	}
 	v.mangaDialog = showMangaModeDialog(v.win, v.mangaMode,
 		func(scope MangaScope) { v.setMangaMode(!v.mangaMode, scope) },
 		func() { v.mangaDialog = nil })
@@ -1588,6 +1609,7 @@ func (v *View) seekPage(page int) {
 // surfaces without blocking navigation) -- shared by back() (returns to
 // the Library view) and skipComic() (opens a neighboring comic instead).
 func (v *View) closeComicThen(then func()) {
+	v.closing = true
 	v.win.Canvas().SetOnTypedKey(nil)
 	if v.barsHideTimer != nil {
 		v.barsHideTimer.Stop()
@@ -1613,7 +1635,7 @@ func (v *View) closeComicThen(then func()) {
 	v.worker.Submit(func() (any, error) {
 		return nil, v.state.CloseComic()
 	}, func(_ any, err error) {
-		v.dispatch(func() {
+		v.rawDispatch(func() {
 			if err != nil {
 				dialog.ShowError(err, v.win)
 			}
@@ -1654,6 +1676,12 @@ func (v *View) WindowFocusGained() {
 }
 
 // back closes the current comic and returns to the Library view.
+// CloseThen closes the comic exactly like back(), then runs then instead
+// of OnBack -- for the app opening a different file into the Reader.
+func (v *View) CloseThen(then func()) {
+	v.closeComicThen(then)
+}
+
 func (v *View) back() {
 	v.closeComicThen(v.onBack)
 }

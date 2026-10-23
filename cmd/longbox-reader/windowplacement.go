@@ -47,6 +47,10 @@ import "time"
 //		Removes the OS-level "always on top" flag GLFW's fullscreen
 //		implementation sets, if present. Best-effort -- a no-op on
 //		platforms without support.
+//
+//	bringToFront(nativeWindowHandle)
+//		Restores the window if minimized and activates it (flashing its
+//		taskbar button if the OS refuses). Best-effort.
 type nativeWindowHandle uintptr
 
 // waitForOwnWindow polls briefly, synchronously on the calling goroutine,

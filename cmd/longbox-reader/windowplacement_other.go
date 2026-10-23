@@ -21,3 +21,5 @@ func setNormalPlacement(nativeWindowHandle, int, int, bool) {}
 func setTitleBarDarkMode(nativeWindowHandle, bool) {}
 
 func clearAlwaysOnTop(nativeWindowHandle) {}
+
+func bringToFront(nativeWindowHandle) {}

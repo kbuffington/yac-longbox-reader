@@ -413,3 +413,27 @@ func (db *DB) FindComicByPath(path string) (c Comic, ok bool, err error) {
 	}
 	return c, true, nil
 }
+
+// FindComicInFolder returns the comic named fileName directly inside the
+// folder at folderPath (library-relative, e.g. "/Saga"). Matches on
+// folder.path + fileName, not comic.path (see Comic.Path), and
+// case-insensitively, since it's fed Windows filesystem paths. ok is
+// false if none matches.
+func (db *DB) FindComicInFolder(folderPath, fileName string) (c Comic, ok bool, err error) {
+	rows, err := db.sql.Query(`
+		SELECT `+db.comicSelectColumns()+`
+		FROM comic c
+		JOIN comic_info ci ON c.comicInfoId = ci.id
+		JOIN folder f ON c.parentId = f.id
+		WHERE f.path = ? COLLATE NOCASE AND c.fileName = ? COLLATE NOCASE
+		LIMIT 1`, folderPath, fileName)
+	if err != nil {
+		return Comic{}, false, wrapQueryErr("find comic in folder", err)
+	}
+	defer rows.Close()
+	comics, err := scanComics(rows)
+	if err != nil || len(comics) == 0 {
+		return Comic{}, false, err
+	}
+	return comics[0], true, nil
+}

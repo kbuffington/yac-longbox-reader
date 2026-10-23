@@ -1321,3 +1321,52 @@ func TestSetDisplayCap_BeforeAnyOpen_AppliesToFirstSession(t *testing.T) {
 		t.Errorf("DisplayCap() = %dx%d, want 320x240", w, h)
 	}
 }
+
+func TestFindComicInFolder_ReturnsComicAndRealFolderPath(t *testing.T) {
+	dir := newTestLibrary(t)
+	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	c, folder, ok, err := s.FindComicInFolder("/SAGA", "saga 01.cbz")
+	if err != nil || !ok {
+		t.Fatalf("FindComicInFolder() ok = %v, err = %v; want found", ok, err)
+	}
+	if c.Hash != "saga-01-hash" || folder != "/Saga" {
+		t.Errorf("got hash %q folder %q, want saga-01-hash /Saga", c.Hash, folder)
+	}
+	if _, _, ok, err := s.FindComicInFolder("/Saga", "nope.cbz"); err != nil || ok {
+		t.Errorf("missing: ok = %v, err = %v; want not found", ok, err)
+	}
+}
+
+func TestOpenExternalComic_OpensAbsolutePath(t *testing.T) {
+	dir := newTestLibrary(t)
+	extDir := t.TempDir()
+	extPath := filepath.Join(extDir, "Ext 01.cbz")
+	writeSampleCbz(t, extPath)
+
+	s, err := Open(dir, filepath.Join(t.TempDir(), "progress.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer s.Close()
+
+	if _, err := s.OpenExternalComic(extPath, "ext-hash"); err != nil {
+		t.Fatalf("OpenExternalComic() error = %v", err)
+	}
+	if s.PageCount() != 5 {
+		t.Fatalf("PageCount() = %d, want 5", s.PageCount())
+	}
+	if _, err := s.OpenExternalComic(extPath, "ext-hash"); err == nil {
+		t.Error("second OpenExternalComic() while one is open error = nil, want non-nil")
+	}
+	if err := s.CloseComic(); err != nil {
+		t.Fatalf("CloseComic() error = %v", err)
+	}
+	if _, _, ok, err := s.progress.GetFolderResume(dir, "/"); err != nil || ok {
+		t.Errorf("GetFolderResume(/) ok = %v, err = %v; want no resume pointer", ok, err)
+	}
+}
