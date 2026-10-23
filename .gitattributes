@@ -2,3 +2,5 @@
 *.go text eol=lf
 *.sh text eol=lf
 engine/archive/testdata/*.pdf -text
+engine/archive/testdata/*.cb7 -text
+engine/archive/testdata/*.cbt -text

@@ -53,6 +53,10 @@ func TestOpen_UnknownContent_FallsBackToExtension(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "cbr") {
 		t.Errorf("corrupt .cbr: err = %v, want a cbr open error", err)
 	}
+	_, err = Open(copyAs(t, "corrupt.cbt", "x.cbt"))
+	if err == nil || !strings.Contains(err.Error(), "cbt") {
+		t.Errorf("corrupt .cbt: err = %v, want a cbt open error", err)
+	}
 }
 
 func TestOpen_MissingFile(t *testing.T) {

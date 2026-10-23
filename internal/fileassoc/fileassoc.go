@@ -7,7 +7,7 @@ package fileassoc
 type Group int
 
 const (
-	Comics Group = iota // .cbz, .cbr
+	Comics Group = iota // .cbz, .cbr, .cb7, .cbt
 	PDF                 // .pdf
 )
 
@@ -37,7 +37,7 @@ func (g Group) extensions() []string {
 	if g == PDF {
 		return []string{".pdf"}
 	}
-	return []string{".cbz", ".cbr"}
+	return []string{".cbz", ".cbr", ".cb7", ".cbt"}
 }
 
 func (g Group) description() string {

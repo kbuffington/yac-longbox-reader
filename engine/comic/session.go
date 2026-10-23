@@ -232,7 +232,7 @@ func openArchive(path string) (archive.Archive, error) {
 	if !archive.IsComicArchive(path) {
 		return nil, fmt.Errorf("unsupported comic archive type: %s", path)
 	}
-	return archive.Open(path) // by content: .cbz/.cbr/.pdf are sometimes misnamed
+	return archive.Open(path) // by content: comic archives are sometimes misnamed
 }
 
 // decodeArchivePage fetches page i's raw bytes from arc and decodes them

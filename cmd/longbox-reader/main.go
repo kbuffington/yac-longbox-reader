@@ -715,14 +715,14 @@ func windowTitleForComic(c yacreader.Comic) string {
 	return issueDisplayName(c) + " - " + appTitle
 }
 
-// stripKnownExtension removes a trailing ".cbz"/".cbr"/".pdf" (case-insensitive)
+// stripKnownExtension removes a trailing ".cbz"/".cbr"/".cb7"/".cbt"/".pdf" (case-insensitive)
 // from name, if present -- the archive extensions this app's Engine
 // recognizes (see engine/archive). A no-op for names with any other or
 // no extension. Deliberately duplicated from internal/library's
 // identically-named, unexported helper rather than shared across the
 // package boundary.
 func stripKnownExtension(name string) string {
-	for _, ext := range []string{".cbz", ".cbr", ".pdf"} {
+	for _, ext := range []string{".cbz", ".cbr", ".cb7", ".cbt", ".pdf"} {
 		if len(name) > len(ext) && strings.EqualFold(name[len(name)-len(ext):], ext) {
 			return name[:len(name)-len(ext)]
 		}

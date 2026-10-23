@@ -9,7 +9,7 @@ import (
 	"longbox-reader/internal/fileassoc"
 )
 
-// registerFileTypes lists this exe under "Open with" for .cbz/.cbr/.pdf
+// registerFileTypes lists this exe under "Open with" for comic archives and .pdf
 // on every launch, so a moved exe re-points it (last launched wins). Never
 // touches the default app -- that's the user's call. Best-effort; skips
 // `go run` temp exes.
