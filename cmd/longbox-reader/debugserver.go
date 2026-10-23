@@ -2,7 +2,7 @@
 
 // Debug-only HTTP endpoints for measuring and driving the running app
 // without keystrokes. Compiled in only with the debugserver build tag
-// (build-gui.ps1 -Debug); see debugserver_off.go for the release stub and
+// (scripts\build-gui.ps1 -Debug); see debugserver_off.go for the release stub and
 // CLAUDE.md's "Debug server" section for the scripts that use it.
 package main
 

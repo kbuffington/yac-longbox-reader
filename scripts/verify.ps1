@@ -12,6 +12,10 @@ param(
     [switch]$Race
 )
 
+# Paths below are repo-relative; run from anywhere.
+Push-Location "$PSScriptRoot\.."
+try {
+
 # GOFLAGS -tags=no_emoji drops Fyne's bundled emoji font: Fyne re-parses
 # its whole fallback font list once per theme scope x text style, and that
 # 4MB font was ~50MB of heap across them. Emoji fall back to system fonts.
@@ -60,3 +64,6 @@ if ($exitCode -eq 0) {
     Write-Host "One or more checks failed (see above)" -ForegroundColor Red
 }
 exit $exitCode
+} finally {
+    Pop-Location
+}

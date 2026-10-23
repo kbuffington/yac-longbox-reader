@@ -2,7 +2,7 @@
 # scales it up, for zooming into a small UI detail (e.g. a single grid
 # tile) that's too small to inspect clearly in the full screenshot.
 #
-# Usage: .\crop-zoom.ps1 -InPath shot.png -OutPath crop.png -X 20 -Y 85 -Width 135 -Height 250 -Scale 3
+# Usage: .\scripts\debug\crop-zoom.ps1 -InPath shot.png -OutPath crop.png -X 20 -Y 85 -Width 135 -Height 250 -Scale 3
 
 param(
     [Parameter(Mandatory = $true)][string]$InPath,
@@ -13,6 +13,10 @@ param(
     [Parameter(Mandatory = $true)][int]$Height,
     [int]$Scale = 3
 )
+
+# Paths below are repo-relative; run from anywhere.
+Push-Location "$PSScriptRoot\..\.."
+try {
 
 Add-Type -AssemblyName System.Drawing
 
@@ -38,3 +42,6 @@ $zoomed.Save($OutPath, [System.Drawing.Imaging.ImageFormat]::Png)
 $zoomed.Dispose()
 
 Write-Host "Saved cropped/zoomed image to $OutPath" -ForegroundColor Green
+} finally {
+    Pop-Location
+}

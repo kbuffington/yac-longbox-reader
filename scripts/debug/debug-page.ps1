@@ -1,12 +1,12 @@
-# Turns pages in a running -Debug build (build-gui.ps1 -Debug) through
+# Turns pages in a running -Debug build (scripts\build-gui.ps1 -Debug) through
 # the debug server's /next, /prev and /page endpoints -- the Reader's real
 # navigation, no keystrokes or window focus needed. Waits for each turn to
 # land (polls /state's page) before the next, since a turn sent while one
 # is in flight is dropped. Prints the final /state.
 #
-# Usage: .\debug-page.ps1 -Next 10        # forward 10 spreads
-#        .\debug-page.ps1 -Prev 3
-#        .\debug-page.ps1 -Page 19        # jump to 0-based page 19
+# Usage: .\scripts\debug\debug-page.ps1 -Next 10        # forward 10 spreads
+#        .\scripts\debug\debug-page.ps1 -Prev 3
+#        .\scripts\debug\debug-page.ps1 -Page 19        # jump to 0-based page 19
 #
 # Moves reading progress like a real page turn (written back to the
 # library on close). -Next past the last page continues to the next issue
@@ -18,6 +18,10 @@ param(
     [int]$Page = -1,
     [int]$TimeoutMs = 5000
 )
+
+# Paths below are repo-relative; run from anywhere.
+Push-Location "$PSScriptRoot\..\.."
+try {
 
 $base = "http://localhost:6061"
 
@@ -54,3 +58,6 @@ if ($Page -ge 0) { Step "$base/page?n=$Page" }
 for ($i = 0; $i -lt $Next; $i++) { Step "$base/next" }
 for ($i = 0; $i -lt $Prev; $i++) { Step "$base/prev" }
 State | ConvertTo-Json -Compress
+} finally {
+    Pop-Location
+}

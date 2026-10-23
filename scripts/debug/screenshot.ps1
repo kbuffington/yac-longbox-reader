@@ -4,7 +4,7 @@
 # since this is a native desktop app with no browser-based inspection
 # available.
 #
-# Usage: .\screenshot.ps1 [-Path <output.png>] [-ProcessId <pid>]
+# Usage: .\scripts\debug\screenshot.ps1 [-Path <output.png>] [-ProcessId <pid>]
 #
 # -ProcessId picks one instance when several are running (default: the
 # first found).
@@ -13,6 +13,10 @@ param(
     [string]$Path = "screenshot.png",
     [int]$ProcessId = 0
 )
+
+# Paths below are repo-relative; run from anywhere.
+Push-Location "$PSScriptRoot\..\.."
+try {
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -53,3 +57,6 @@ $graphics.Dispose()
 $bmp.Dispose()
 
 Write-Host "Saved screenshot to $Path" -ForegroundColor Green
+} finally {
+    Pop-Location
+}

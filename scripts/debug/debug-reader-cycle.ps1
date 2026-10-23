@@ -1,16 +1,16 @@
 # Opens and closes one comic -Count times in a running -Debug build
-# (build-gui.ps1 -Debug), through the Reader's real back path, verifying
+# (scripts\build-gui.ps1 -Debug), through the Reader's real back path, verifying
 # via /state after every step and aborting on any mismatch (a wrong step
 # otherwise silently turns the whole run into error dialogs).
-# Snapshots (debug-snap.ps1) every -SnapEvery cycles; ends like
-# debug-walk.ps1 with a cache-expiry wait, a forced repaint, and a final
+# Snapshots (scripts\debug\debug-snap.ps1) every -SnapEvery cycles; ends like
+# scripts\debug\debug-walk.ps1 with a cache-expiry wait, a forced repaint, and a final
 # "<Label>-settled" snapshot.
 #
 # Opening a comic writes its last-opened time back to the library -- use
 # one that's already read. Get -Folder/-Hash by opening it once by hand
 # and reading http://localhost:6061/state (libraryFolder, comicHash).
 #
-# Usage: .\debug-reader-cycle.ps1 -Folder "/X-Men/..." -Hash 9130a4... -Count 30
+# Usage: .\scripts\debug\debug-reader-cycle.ps1 -Folder "/X-Men/..." -Hash 9130a4... -Count 30
 
 param(
     [Parameter(Mandatory)][string]$Folder,
@@ -19,6 +19,10 @@ param(
     [int]$SnapEvery = 10,
     [string]$Label = "reader"
 )
+
+# Paths below are repo-relative; run from anywhere.
+Push-Location "$PSScriptRoot\..\.."
+try {
 
 $base = "http://localhost:6061"
 function State { Invoke-RestMethod "$base/state" }
@@ -58,3 +62,6 @@ $here = (State).libraryFolder
 Invoke-WebRequest "$base/nav?path=/" -UseBasicParsing | Out-Null; Start-Sleep -Seconds 12
 Invoke-WebRequest "$base/nav?path=$([uri]::EscapeDataString($here))" -UseBasicParsing | Out-Null; Start-Sleep -Seconds 12
 & "$PSScriptRoot\debug-snap.ps1" -Label "$Label-settled"
+} finally {
+    Pop-Location
+}

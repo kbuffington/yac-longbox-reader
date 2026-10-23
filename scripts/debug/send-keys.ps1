@@ -3,14 +3,18 @@
 # verification (this is a native desktop app with no browser-based
 # automation available).
 #
-# Usage: .\send-keys.ps1 -Keys "{BACKSPACE}"
-#        .\send-keys.ps1 -Keys "{DOWN}{DOWN}{ENTER}"
+# Usage: .\scripts\debug\send-keys.ps1 -Keys "{BACKSPACE}"
+#        .\scripts\debug\send-keys.ps1 -Keys "{DOWN}{DOWN}{ENTER}"
 # SendKeys syntax: https://learn.microsoft.com/dotnet/api/system.windows.forms.sendkeys
 
 param(
     [Parameter(Mandatory = $true)]
     [string]$Keys
 )
+
+# Paths below are repo-relative; run from anywhere.
+Push-Location "$PSScriptRoot\..\.."
+try {
 
 Add-Type -AssemblyName System.Windows.Forms
 
@@ -33,3 +37,6 @@ if (-not $proc -or $proc.MainWindowHandle -eq [IntPtr]::Zero) {
 Start-Sleep -Milliseconds 300
 [System.Windows.Forms.SendKeys]::SendWait($Keys)
 Write-Host "Sent keys: $Keys" -ForegroundColor Green
+} finally {
+    Pop-Location
+}

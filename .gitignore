@@ -8,3 +8,5 @@
 !cmd/longbox-reader/icon/*.png
 out.*
 scratch/
+/brainstorm-*.sh
+

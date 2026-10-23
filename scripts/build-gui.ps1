@@ -21,6 +21,10 @@ param(
     [switch]$Debug
 )
 
+# Paths below are repo-relative; run from anywhere.
+Push-Location "$PSScriptRoot\.."
+try {
+
 if ($Release -and $Debug) {
     Write-Host "-Release and -Debug are mutually exclusive" -ForegroundColor Red
     exit 1
@@ -50,3 +54,6 @@ if ($buildExitCode -eq 0) {
     Write-Host "Build failed (exit code $buildExitCode)" -ForegroundColor Red
 }
 exit $buildExitCode
+} finally {
+    Pop-Location
+}

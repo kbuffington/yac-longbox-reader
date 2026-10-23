@@ -1,11 +1,11 @@
-# Walks a running -Debug build (build-gui.ps1 -Debug) through -Count
+# Walks a running -Debug build (scripts\build-gui.ps1 -Debug) through -Count
 # distinct comic folders (shuffled with -Seed, so runs are repeatable),
-# one every -DelaySeconds, snapshotting (debug-snap.ps1) every -SnapEvery.
+# one every -DelaySeconds, snapshotting (scripts\debug\debug-snap.ps1) every -SnapEvery.
 # Ends by waiting out Fyne's 1-minute renderer cache and forcing a repaint
 # (expired cache entries are only purged on a repainting frame) before a
 # final "<Label>-settled" snapshot -- compare that one, not mid-walk ones.
 #
-# Usage: .\debug-walk.ps1 -Count 160 -Label walk
+# Usage: .\scripts\debug\debug-walk.ps1 -Count 160 -Label walk
 
 param(
     [int]$Count = 160,
@@ -14,6 +14,10 @@ param(
     [double]$DelaySeconds = 3,
     [string]$Label = "walk"
 )
+
+# Paths below are repo-relative; run from anywhere.
+Push-Location "$PSScriptRoot\..\.."
+try {
 
 $base = "http://localhost:6061"
 function Nav($path) {
@@ -43,3 +47,6 @@ Start-Sleep -Seconds 70
 Nav "/"; Start-Sleep -Seconds 12
 Nav $walk[0]; Start-Sleep -Seconds 12
 & "$PSScriptRoot\debug-snap.ps1" -Label "$Label-settled"
+} finally {
+    Pop-Location
+}

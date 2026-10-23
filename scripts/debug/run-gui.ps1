@@ -1,6 +1,6 @@
 # Launches the already-built bin\longbox-reader.exe detached, so the
 # tool call that starts it returns immediately instead of blocking for
-# the lifetime of the GUI window. Run .\build-gui.ps1 first if the exe
+# the lifetime of the GUI window. Run .\scripts\build-gui.ps1 first if the exe
 # is stale or missing.
 #
 # -Wait keeps the launcher attached (blocks until the app closes) --
@@ -17,8 +17,12 @@ param(
     [string]$LogPath
 )
 
+# Paths below are repo-relative; run from anywhere.
+Push-Location "$PSScriptRoot\..\.."
+try {
+
 if (-not (Test-Path bin\longbox-reader.exe)) {
-    Write-Host "bin\longbox-reader.exe not found -- run .\build-gui.ps1 first" -ForegroundColor Red
+    Write-Host "bin\longbox-reader.exe not found -- run .\scripts\build-gui.ps1 first" -ForegroundColor Red
     exit 1
 }
 
@@ -37,4 +41,7 @@ if ($LogPath) {
     Write-Host "Launched bin\longbox-reader.exe, logging to $LogPath" -ForegroundColor Green
 } else {
     Write-Host "Launched bin\longbox-reader.exe" -ForegroundColor Green
+}
+} finally {
+    Pop-Location
 }
