@@ -10,7 +10,7 @@ YACReaderLibrary is great at what it does: scanning folders of comics, indexing 
 
 ## Overarching design philosophy
 
-**Speed** and **Image quality** is _always_ more important memory usage. The app is more memory intensive than many others (although _extensive_ memory optimization has also gone into it's development). Expect it to stay ~100MB in library mode and between 300-500MB when reading an issue (dependent on image resolution and screen-size). There is no low-quality or non-cached mode.
+**Speed** and **Image quality** are _always_ more important than memory usage. This app is more memory intensive than many others (although _extensive and exhaustive_ memory optimization has also gone into its development). Expect it to stay ~100MB in library mode and between 300-500MB when reading an issue (dependent on image resolution and screen-size). There are no plans for low-quality or non-cached modes, because it would defeat what makes `longbox-reader` so great.
 
 ## Goals
 
