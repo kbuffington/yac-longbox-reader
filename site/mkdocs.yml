@@ -1,0 +1,48 @@
+site_name: Longbox Reader
+site_url: https://kbuffington.github.io/yac-longbox-reader/
+site_description: A fast, native comic reader for large YACReaderLibrary libraries.
+repo_url: https://github.com/kbuffington/yac-longbox-reader
+repo_name: yac-longbox-reader
+copyright: Licensed under GPL-3.0
+
+theme:
+  name: material
+  custom_dir: overrides
+  logo: assets/icon-128.png
+  favicon: assets/favicon.png
+  palette:
+    - scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Light mode
+    - scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Dark mode
+  features:
+    - navigation.instant
+    - navigation.top
+    - content.code.copy
+
+extra_css:
+  - assets/extra.css
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+
+nav:
+  - Home: index.md
+  - Getting started: getting-started.md
+  - Library: library.md
+  - Reader: reader.md
+  - Keyboard shortcuts: shortcuts.md
+  - FAQ: faq.md

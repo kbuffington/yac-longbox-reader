@@ -1,0 +1,23 @@
+:root {
+  --md-primary-fg-color: #be0e14;
+  --md-primary-fg-color--light: #dc1e24;
+  --md-primary-fg-color--dark: #8f0a0f;
+  --md-accent-fg-color: #dc1e24;
+}
+.lb-hero { text-align: center; padding: 2rem 0 1rem; }
+.lb-hero img.lb-icon { width: 96px; }
+/* App red is too dark for text on slate; lighten links/outline buttons. */
+[data-md-color-scheme="slate"] {
+  --md-typeset-a-color: #ff7a7a;
+  --md-accent-fg-color: #ff9a9a;
+}
+[data-md-color-scheme="slate"] .md-typeset .md-button:not(.md-button--primary) {
+  color: #ff7a7a;
+  border-color: #ff7a7a;
+}
+.lb-hero h1 { margin: .5rem 0; font-weight: 700; color: var(--md-default-fg-color); }
+.lb-hero p { font-size: 1.1rem; max-width: 40rem; margin: 0 auto 1.5rem; }
+.lb-shot { display: block; max-width: 100%; margin: 1.5rem auto; border-radius: 6px; box-shadow: 0 4px 24px rgba(0,0,0,.4); }
+.lb-features { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; margin: 2rem 0; }
+.lb-features > div { padding: 1rem; border-radius: 6px; background: var(--md-code-bg-color); }
+.lb-features h3 { margin-top: 0; }
