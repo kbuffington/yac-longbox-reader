@@ -6,24 +6,27 @@ hide:
 ---
 
 <!-- placeholder screenshots (X-Men library); replace -->
-![Longbox Reader reading a two-page spread](assets/screenshot-spread.jpg){ .lb-shot }
+
+![The Longbox Reader library view](assets/screenshot-library-home.jpg){ .lb-shot }
+
+# Why Choose Longbox Reader?
 
 <div class="lb-features" markdown>
 <div markdown>
 ### Fast at every step
-Browsing 10,000+ issues feels instant. Upcoming pages are decoded in the background, so page turns never wait.
+Browsing 10,000+ issues should feel instant, and opening an issue or turning a page should never make you wait. Cover images are pre-loaded and upcoming pages are cached in the background before you get to them.
 </div>
 <div markdown>
-### Full image quality
-Pages are decoded at your display size from the original archives. No artificial softening.
+### Highest display quality
+Images are decoded at full display size (fit to window dimensions based on settings) from your individual comic archives and stored in memory that way for display. This ensures no artificial softening of images.
 </div>
 <div markdown>
 ### Works with YACReaderLibrary
 Uses the library YACReaderLibrary already maintains, and writes your reading progress back so its apps and mobile sync stay current.
 </div>
 <div markdown>
-### Every common format
-.cbz, .cbr, .cb7, .cbt and .pdf, detected by content so misnamed files still open.
+### Stability
+Reading progress is saved locally first and written back to the YACReaderLibrary safely, so a crash or a busy library never loses your place.
 </div>
 <div markdown>
 ### Flexible reading
@@ -31,9 +34,15 @@ Single page, two-page spreads with automatic spread detection, or continuous scr
 </div>
 <div markdown>
 ### Native and light
-A real Windows app built in Go. No Electron, no browser, no installer.
+A real Windows app built in Go using [Fyne](https://fyne.io/), with no Electron or embedded browser. Keeps file size down and the user-experience lightning fast.
 </div>
 </div>
+
+## Features
+
+- Handles all standard comic formats (.cbz, .cbr, .cb7, .cbt and .pdf), detected by content, so even misnamed files still open
+- Optional page border cropping (with two different strengths) to remove empty white space so you can focus on just the art
+- Ability to continue straight into the next issue when you finish your current one
 
 ## Requirements
 
