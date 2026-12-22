@@ -1285,7 +1285,6 @@ func (v *View) applyMangaChrome() {
 	v.topBar.mangaBtn.SetActive(v.mangaMode)
 	v.progressBar.SetRightToLeft(v.mangaMode)
 	v.pageArea.SetRightToLeft(v.mangaMode)
-	v.progressRing.SetCounterClockwise(v.mangaMode)
 	v.ringLayer.Layout = bottomCornerLayout{bottom: progressRingBottomInset, side: progressRingSideInset, left: v.mangaMode}
 	v.ringLayer.Refresh()
 	v.continueIndicator.SetNext(!v.mangaMode)
