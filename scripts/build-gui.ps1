@@ -45,7 +45,10 @@ $env:GOFLAGS = if ($Debug) { "-tags=no_emoji,debugserver" } elseif ($Release) { 
 $ldflags = @()
 if ($Release) { $ldflags += "-H=windowsgui" }
 if ($Version) { $ldflags += "-X main.version=$Version" }
-go build -ldflags ($ldflags -join ' ') -o bin\longbox-reader.exe .\cmd\longbox-reader
+# No empty -ldflags: PS 5.1 drops empty native args, shifting -o into its place.
+$buildArgs = @('build')
+if ($ldflags) { $buildArgs += @('-ldflags', ($ldflags -join ' ')) }
+go @buildArgs -o bin\longbox-reader.exe .\cmd\longbox-reader
 $buildExitCode = $LASTEXITCODE
 
 Remove-Item Env:\CGO_ENABLED
