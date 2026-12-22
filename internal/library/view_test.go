@@ -10,6 +10,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
@@ -36,8 +37,8 @@ type fakeEngine struct {
 	openUnindexedCalls     []openUnindexedCall
 	unindexedReadCalls     []setReadCall     // SetUnindexedRead (read) / ClearUnindexedProgress (!read)
 	archivePaths           map[string]string // hash -> ComicArchivePath result; missing -> not found
-	comicArchivePathCalls  []string          // hashes ComicArchivePath was called with
 	mangaFolders           map[string]bool   // MangaFolders result
+	comicArchivePathCalls  []string          // hashes ComicArchivePath was called with
 	// blockFolderTree, if non-nil, makes FolderTree block until closed --
 	// a convenient way to hold up a whole fetch deliberately, since every
 	// refreshComicsAndGrid fetch calls FolderTree first.
@@ -2224,7 +2225,7 @@ func TestActivateItem_NoOpOnFirstVisitBeforeFetchLands(t *testing.T) {
 	if len(v.path) != 2 || v.path[1].Name != "A" {
 		t.Fatalf("v.path = %+v, want [root A]", v.path)
 	}
-	if last := v.breadcrumbRow.Objects[len(v.breadcrumbRow.Objects)-1].(*widget.Button); last.Text != "A" {
+	if last := v.breadcrumbRow.Objects[len(v.breadcrumbRow.Objects)-1].(*crumbButton); last.Text != "A" {
 		t.Errorf("breadcrumb's last button = %q, want \"A\" immediately, before the fetch lands", last.Text)
 	}
 
@@ -3069,16 +3070,9 @@ func TestRestoreRememberedChild_DistinguishesSiblingsWithSameFolderID(t *testing
 	}
 }
 
-// TestView_BlackBackgroundAtStartup_BreadcrumbButtonPicksUpDarkTheme is
-// the regression test for a reported bug: breadcrumb buttons are created
-// inside refreshBreadcrumb, called well after newView already
-// constructed outerTheme -- container.ThemeOverride's own doc comment
-// warns that items added to its content *after* construction need an
-// explicit Refresh() call on the override for them to pick up its theme,
-// which refreshBreadcrumb didn't do -- so a startup with blackBackground
-// already true rendered breadcrumb text in Fyne's plain default colors
-// instead of libraryDarkTheme's, until something else (e.g. a later
-// SetBlackBackground call) happened to refresh outerTheme.
+// TestView_BlackBackgroundAtStartup_BreadcrumbButtonPicksUpDarkTheme: a
+// startup with blackBackground already true must draw crumbs in
+// libraryDarkForegroundColor, not Fyne's default foreground.
 func TestView_BlackBackgroundAtStartup_BreadcrumbButtonPicksUpDarkTheme(t *testing.T) {
 	_ = test.NewApp()
 	engine := &fakeEngine{folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}}}
@@ -3092,10 +3086,52 @@ func TestView_BlackBackgroundAtStartup_BreadcrumbButtonPicksUpDarkTheme(t *testi
 	drainOne(t, pending)
 	drainOne(t, pending)
 
-	btn := v.breadcrumbRow.Objects[1].(*widget.Button)
-	got := btn.Theme().Color(theme.ColorNameForeground, theme.VariantDark)
-	if got != libraryDarkForegroundColor {
-		t.Errorf("breadcrumb button's resolved ColorNameForeground = %v, want %v (libraryDarkForegroundColor)", got, libraryDarkForegroundColor)
+	btn := v.breadcrumbRow.Objects[1].(*crumbButton)
+	if got := btn.text.Color; got != libraryDarkForegroundColor {
+		t.Errorf("breadcrumb text color = %v, want %v (libraryDarkForegroundColor)", got, libraryDarkForegroundColor)
+	}
+}
+
+// TestCrumbs_DarkColorsWithoutThemeOverride is the regression test for
+// pooled crumbs re-shown after Fyne's renderer expiry (which drops their
+// override scope) drawing dim: their colors must not depend on any
+// override, so render them bare.
+func TestCrumbs_DarkColorsWithoutThemeOverride(t *testing.T) {
+	_ = test.NewApp()
+	btn := newCrumbButton(true, nil)
+	btn.SetText("Annuals")
+	sep := newCrumbSeparator(true)
+	_ = test.NewTempWindow(t, container.NewHBox(btn, sep))
+
+	if got := btn.text.Color; got != libraryDarkForegroundColor {
+		t.Errorf("crumbButton text color = %v, want %v", got, libraryDarkForegroundColor)
+	}
+	if got := sep.text.Color; got != libraryDarkForegroundColor {
+		t.Errorf("crumbSeparator text color = %v, want %v", got, libraryDarkForegroundColor)
+	}
+}
+
+// TestView_SetBlackBackground_RecolorsPooledCrumbs: crumbs no longer
+// follow outerTheme, so SetBlackBackground must reach them directly,
+// including pooled ones not currently shown.
+func TestView_SetBlackBackground_RecolorsPooledCrumbs(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{folders: []yacreader.Folder{{ID: 1, ParentID: 1, Name: "root", Path: "/"}}}
+	worker := engineworker.New()
+	defer worker.Close()
+
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending)
+	drainOne(t, pending)
+
+	v.SetBlackBackground(true)
+	if got := v.crumbBtns[0].text.Color; got != libraryDarkForegroundColor {
+		t.Errorf("crumb text color after SetBlackBackground(true) = %v, want %v", got, libraryDarkForegroundColor)
+	}
+	if got := v.crumbSeps[0].text.Color; got != libraryDarkForegroundColor {
+		t.Errorf("separator color after SetBlackBackground(true) = %v, want %v", got, libraryDarkForegroundColor)
 	}
 }
 
@@ -3121,7 +3157,7 @@ func TestView_RefreshBreadcrumb_StorageButtonLeadsTheRow(t *testing.T) {
 	if _, ok := v.breadcrumbRow.Objects[0].(*libraryStorageButton); !ok {
 		t.Fatalf("breadcrumbRow.Objects[0] = %T, want *libraryStorageButton", v.breadcrumbRow.Objects[0])
 	}
-	btn := v.breadcrumbRow.Objects[1].(*widget.Button)
+	btn := v.breadcrumbRow.Objects[1].(*crumbButton)
 	if btn.Text != "My Comics" {
 		t.Errorf("root breadcrumb label (Objects[1]) = %q, want %q", btn.Text, "My Comics")
 	}
@@ -3692,7 +3728,7 @@ func TestView_RefreshBreadcrumb_UsesLibraryNameForRootLabel(t *testing.T) {
 	drainOne(t, pending)
 	drainOne(t, pending)
 
-	btn := v.breadcrumbRow.Objects[1].(*widget.Button)
+	btn := v.breadcrumbRow.Objects[1].(*crumbButton)
 	if btn.Text != "My Comics" {
 		t.Errorf("root breadcrumb label = %q, want %q", btn.Text, "My Comics")
 	}
@@ -3715,7 +3751,7 @@ func TestView_RefreshBreadcrumb_EmptyLibraryName_FallsBackToLibrary(t *testing.T
 	drainOne(t, pending)
 	drainOne(t, pending)
 
-	btn := v.breadcrumbRow.Objects[1].(*widget.Button)
+	btn := v.breadcrumbRow.Objects[1].(*crumbButton)
 	if btn.Text != "Library" {
 		t.Errorf("root breadcrumb label = %q, want %q (fallback for an empty libraryName)", btn.Text, "Library")
 	}
@@ -3739,7 +3775,7 @@ func TestView_SetLibraryName_UpdatesRootBreadcrumbLive(t *testing.T) {
 
 	v.SetLibraryName("New Name")
 
-	btn := v.breadcrumbRow.Objects[1].(*widget.Button)
+	btn := v.breadcrumbRow.Objects[1].(*crumbButton)
 	if btn.Text != "New Name" {
 		t.Errorf("root breadcrumb label after SetLibraryName = %q, want %q", btn.Text, "New Name")
 	}

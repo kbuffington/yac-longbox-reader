@@ -526,8 +526,8 @@ type View struct {
 	breadcrumbStrip *canvas.Rectangle
 	// crumbBtns/crumbSeps are refreshBreadcrumb's grow-only pool: slot i is
 	// always path level i. See refreshBreadcrumb for why they're reused.
-	crumbBtns      []*widget.Button
-	crumbSeps      []*widget.Label
+	crumbBtns      []*crumbButton
+	crumbSeps      []*crumbSeparator
 	grid           *widget.GridWrap
 	gridContainer  *fyne.Container
 	container      *fyne.Container
@@ -584,16 +584,14 @@ type View struct {
 // libraryDarkDisabledColor are libraryDarkTheme's fixed colors: a solid
 // black background, a near-white for ordinary text/icons
 // (ColorNameForeground), and a legible light grey for
-// widget.LowImportance elements (ColorNameDisabled -- e.g.
-// refreshBreadcrumb's buttons), which would otherwise inherit whatever
+// widget.LowImportance elements (ColorNameDisabled), which would otherwise inherit whatever
 // very-low-contrast ColorNameDisabled shade the ambient light/dark theme
 // defines (the tile status line avoids it the same way -- see
 // statusLineColor -- deliberately not fixed here too, see baseTheme's doc
 // comment).
 //
 // libraryDarkButtonColor/libraryDarkHoverColor cover widget.Button's own
-// hover feedback: a LowImportance button (refreshBreadcrumb's buttons)
-// has no fill at all until hovered, at which point Fyne blends
+// hover feedback: a LowImportance button has no fill at all until hovered, at which point Fyne blends
 // ColorNameButton (the base, left transparent here too, same as its
 // un-hovered state) with ColorNameHover (ColorNameButton's translucent
 // "highlight" overlay). We override this for darkmode
@@ -843,6 +841,12 @@ func (v *View) SetBlackBackground(black bool) {
 	v.storageBtn.SetDark(black)
 	v.bookmarkBtn.SetDark(black)
 	v.mangaIndicator.SetDark(black)
+	for _, b := range v.crumbBtns {
+		b.SetDark(black)
+	}
+	for _, s := range v.crumbSeps {
+		s.SetDark(black)
+	}
 	v.filterDropdown.SetPalette(v.filterPalette())
 	v.sortDropdown.SetPalette(v.filterPalette())
 	v.mangaIndicator.SetPalette(v.filterPalette())
@@ -1795,21 +1799,15 @@ func (v *View) findItemIndex(key selectedItemKey) (int, bool) {
 }
 
 // refreshBreadcrumb shows v.path in the breadcrumb row, reusing pooled
-// buttons/separators. Rebuilding them each time needed
-// v.outerTheme.Refresh() to theme the new widgets, but every
+// buttons/separators. Never refreshes outerTheme: every
 // ThemeOverride.Refresh registers a new theme scope, and Fyne caches a
 // full parsed font set per scope, never freed -- ~4.7MB leaked per folder
-// visited. A pooled widget keeps its scope, so the override is only
-// refreshed when the pool grows (a new deepest level this session).
+// visited. The crumbs color themselves instead (see crumbButton).
 func (v *View) refreshBreadcrumb() {
-	grew := false
 	for len(v.crumbBtns) < len(v.path) {
 		idx := len(v.crumbBtns)
-		btn := widget.NewButton("", func() { v.openBreadcrumb(idx) })
-		btn.Importance = widget.LowImportance
-		v.crumbBtns = append(v.crumbBtns, btn)
-		v.crumbSeps = append(v.crumbSeps, widget.NewLabel(">"))
-		grew = true
+		v.crumbBtns = append(v.crumbBtns, newCrumbButton(v.blackBackground, func() { v.openBreadcrumb(idx) }))
+		v.crumbSeps = append(v.crumbSeps, newCrumbSeparator(v.blackBackground))
 	}
 
 	objs := []fyne.CanvasObject{v.storageBtn}
@@ -1831,9 +1829,6 @@ func (v *View) refreshBreadcrumb() {
 	}
 	v.breadcrumbRow.Objects = objs
 	v.breadcrumbRow.Refresh()
-	if grew {
-		v.outerTheme.Refresh() // theme the new pool widgets -- see above
-	}
 }
 
 // openLibrarySwitcher is v.storageBtn's tap handler: shows a popup menu
