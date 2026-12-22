@@ -10,3 +10,6 @@ out.*
 scratch/
 /brainstorm-*.sh
 
+/todo.md
+!site/docs/assets/**
+/site/site/
