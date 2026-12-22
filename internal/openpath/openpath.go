@@ -21,7 +21,7 @@ type Location struct {
 // nest. Symlinks/junctions are resolved on both sides; UNC vs. mapped
 // drive aliases are not.
 func Classify(libraries []config.LibraryConfig, path string) (Location, bool) {
-	file := resolve(path)
+	file := resolveFile(path)
 	dir := filepath.Dir(file)
 	best, bestLen := Location{}, -1
 	for i, lib := range libraries {
@@ -32,6 +32,16 @@ func Classify(libraries []config.LibraryConfig, path string) (Location, bool) {
 		}
 	}
 	return best, bestLen >= 0
+}
+
+// resolveFile resolves p, or just its directory if p doesn't exist:
+// EvalSymlinks (which also expands 8.3 short names) needs an existing path.
+func resolveFile(p string) string {
+	p = filepath.Clean(p)
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return filepath.Join(resolve(filepath.Dir(p)), filepath.Base(p))
 }
 
 func resolve(p string) string {
