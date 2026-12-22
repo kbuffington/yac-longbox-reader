@@ -2,6 +2,8 @@ package archive
 
 import (
 	"fmt"
+	"io"
+	"os"
 	"sync"
 	"time"
 
@@ -33,6 +35,10 @@ func getPdfiumInstance() (pdfium.Pdfium, error) {
 			MinIdle:  0,
 			MaxIdle:  pdfiumMaxInstances,
 			MaxTotal: pdfiumMaxInstances,
+			// Not *os.File: wazero Stats an *os.File, which fails on a
+			// -H=windowsgui build's invalid console handles.
+			Stdout: plainWriter{os.Stdout},
+			Stderr: plainWriter{os.Stderr},
 		})
 	})
 	if pdfiumInitErr != nil {
@@ -44,3 +50,8 @@ func getPdfiumInstance() (pdfium.Pdfium, error) {
 	}
 	return inst, nil
 }
+
+// plainWriter hides an *os.File's type from wazero.
+type plainWriter struct{ w io.Writer }
+
+func (p plainWriter) Write(b []byte) (int, error) { return p.w.Write(b) }
