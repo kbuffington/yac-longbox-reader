@@ -1,0 +1,44 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # windows-latest ships MinGW gcc on PATH; fail loudly if that changes.
+      - name: Locate MinGW
+        run: |
+          $gcc = (Get-Command gcc -ErrorAction Stop).Source
+          "LONGBOX_MINGW_BIN=$(Split-Path $gcc)" >> $env:GITHUB_ENV
+          & $gcc --version
+
+      - name: Verify
+        run: .\scripts\verify.ps1
+
+      - name: Package
+        run: .\scripts\package-release.ps1 -Version $env:GITHUB_REF_NAME
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $zip = "bin\longbox-reader-$tag-windows-x64.zip"
+          $flags = @('--generate-notes', '--title', $tag)
+          if ($tag -like '*-*') { $flags += '--prerelease' }
+          gh release create $tag $zip @flags
