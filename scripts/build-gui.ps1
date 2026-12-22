@@ -15,10 +15,13 @@
 # -Debug compiles in the localhost debug server (pprof + driving endpoints,
 # cmd/longbox-reader/debugserver.go) -- opt-in only, never with -Release.
 # See CLAUDE.md's "Debug server" section.
+#
+# -Version v1.2.3 stamps main.version (release packaging).
 
 param(
     [switch]$Release,
-    [switch]$Debug
+    [switch]$Debug,
+    [string]$Version = ""
 )
 
 # Paths below are repo-relative; run from anywhere.
@@ -33,15 +36,16 @@ if ($Release -and $Debug) {
 # GOFLAGS -tags=no_emoji drops Fyne's bundled emoji font: Fyne re-parses
 # its whole fallback font list once per theme scope x text style, and that
 # 4MB font was ~50MB of heap across them. Emoji fall back to system fonts.
-$env:PATH = "C:\ProgramData\mingw64\mingw64\bin;$env:PATH"
+# LONGBOX_MINGW_BIN overrides the MinGW location (CI runners differ).
+$mingwBin = if ($env:LONGBOX_MINGW_BIN) { $env:LONGBOX_MINGW_BIN } else { "C:\ProgramData\mingw64\mingw64\bin" }
+$env:PATH = "$mingwBin;$env:PATH"
 $env:CGO_ENABLED = "1"
 $env:GOFLAGS = if ($Debug) { "-tags=no_emoji,debugserver" } elseif ($Release) { "-tags=no_emoji,migrated_fynedo" } else { "-tags=no_emoji" }
 
-if ($Release) {
-    go build -ldflags "-H=windowsgui" -o bin\longbox-reader.exe .\cmd\longbox-reader
-} else {
-    go build -o bin\longbox-reader.exe .\cmd\longbox-reader
-}
+$ldflags = @()
+if ($Release) { $ldflags += "-H=windowsgui" }
+if ($Version) { $ldflags += "-X main.version=$Version" }
+go build -ldflags ($ldflags -join ' ') -o bin\longbox-reader.exe .\cmd\longbox-reader
 $buildExitCode = $LASTEXITCODE
 
 Remove-Item Env:\CGO_ENABLED

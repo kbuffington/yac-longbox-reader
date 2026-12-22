@@ -901,6 +901,9 @@ func (a *application) toggleFullScreen() {
 	}
 }
 
+// version is set by scripts\build-gui.ps1 -Version (release builds).
+var version = "dev"
+
 func main() {
 	// The Reader's decode-ahead page cache (engine/comic.Session) does
 	// bursty, large (tens of MB each) transient allocations -- one per
