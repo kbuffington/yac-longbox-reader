@@ -50,3 +50,7 @@ The scripts expect MinGW at `C:\ProgramData\mingw64\mingw64\bin`; edit them if y
 ## Status
 
 A personal project under active development. Thoroughly tested, but expect rough edges.
+
+## License
+
+Longbox Reader is free software, licensed under the [GNU General Public License v3.0](LICENSE). Third-party components and their licenses are listed in `THIRD_PARTY_LICENSES` in each release download.
