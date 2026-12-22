@@ -203,6 +203,27 @@ func (s *Store) MangaMode(hash, libraryDir, folderPath string) (bool, error) {
 	return enabled, nil
 }
 
+// MangaFolders returns libraryDir's folder paths whose manga default is on.
+func (s *Store) MangaFolders(libraryDir string) (map[string]bool, error) {
+	rows, err := s.sql.Query(`SELECT folder_path FROM manga_folder WHERE library_dir = ? AND enabled = 1`, libraryDir)
+	if err != nil {
+		return nil, fmt.Errorf("list manga folders for %q: %w", libraryDir, err)
+	}
+	defer rows.Close()
+	folders := map[string]bool{}
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, fmt.Errorf("list manga folders for %q: %w", libraryDir, err)
+		}
+		folders[path] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list manga folders for %q: %w", libraryDir, err)
+	}
+	return folders, nil
+}
+
 // SetComicMangaMode upserts hash's per-comic override.
 func (s *Store) SetComicMangaMode(hash string, enabled bool) error {
 	_, err := s.sql.Exec(`

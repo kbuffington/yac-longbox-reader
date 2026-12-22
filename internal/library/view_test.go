@@ -37,6 +37,7 @@ type fakeEngine struct {
 	unindexedReadCalls     []setReadCall     // SetUnindexedRead (read) / ClearUnindexedProgress (!read)
 	archivePaths           map[string]string // hash -> ComicArchivePath result; missing -> not found
 	comicArchivePathCalls  []string          // hashes ComicArchivePath was called with
+	mangaFolders           map[string]bool   // MangaFolders result
 	// blockFolderTree, if non-nil, makes FolderTree block until closed --
 	// a convenient way to hold up a whole fetch deliberately, since every
 	// refreshComicsAndGrid fetch calls FolderTree first.
@@ -80,7 +81,8 @@ func (f *fakeEngine) FolderComicCounts() (map[int64]yacreader.ComicCounts, error
 	f.folderComicCountsCalls++
 	return f.comicCounts, nil
 }
-func (f *fakeEngine) CoverPath(hash string) string { return f.coverPaths[hash] }
+func (f *fakeEngine) CoverPath(hash string) string           { return f.coverPaths[hash] }
+func (f *fakeEngine) MangaFolders() (map[string]bool, error) { return f.mangaFolders, nil }
 func (f *fakeEngine) FolderResumeChild(folderPath string) (isFolder bool, key string, ok bool, err error) {
 	f.folderResumeChildCalls = append(f.folderResumeChildCalls, folderPath)
 	r, ok := f.folderResume[folderPath]
@@ -4903,5 +4905,37 @@ func TestView_NavigateToPathThen_BeforeTreeLoads(t *testing.T) {
 	}
 	if got := v.path[len(v.path)-1].Path; got != "/A" {
 		t.Errorf("current folder = %q, want /A", got)
+	}
+}
+
+// TestMangaIndicator_ShownOnlyInMangaFolder: the toolbar indicator
+// follows the current folder's manga default.
+func TestMangaIndicator_ShownOnlyInMangaFolder(t *testing.T) {
+	_ = test.NewApp()
+	engine := &fakeEngine{
+		folders: []yacreader.Folder{
+			{ID: 1, ParentID: 1, Name: "root", Path: "/"},
+			{ID: 2, ParentID: 1, Name: "Manga", Path: "/Manga"},
+			{ID: 3, ParentID: 1, Name: "Other", Path: "/Other"},
+		},
+		mangaFolders: map[string]bool{"/Manga": true},
+	}
+	worker := engineworker.New()
+	defer worker.Close()
+	win := test.NewTempWindow(t, widget.NewLabel(""))
+	v, pending := newTestView(win, worker, engine, func() {}, func(yacreader.Comic) {}, "/Manga", func(string) {}, false, false, false, "")
+	win.SetContent(v.CanvasObject())
+	drainOne(t, pending) // 1/2
+	drainOne(t, pending) // 2/2
+
+	if !v.mangaIndicator.Visible() {
+		t.Error("indicator hidden in manga folder")
+	}
+
+	engine.mangaFolders = map[string]bool{}
+	v.Refresh()
+	drainOne(t, pending)
+	if v.mangaIndicator.Visible() {
+		t.Error("indicator still shown after folder's manga default cleared")
 	}
 }

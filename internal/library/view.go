@@ -50,6 +50,8 @@ type Engine interface {
 	ClearUnindexedProgress(hash string) error
 	// ComicArchivePath: see backdrop.go's showBackdrop.
 	ComicArchivePath(hash string) (path string, ok bool, err error)
+	// MangaFolders: folder paths whose manga default is on (toolbar indicator).
+	MangaFolders() (map[string]bool, error)
 }
 
 // UnindexedComic identifies a comic archive found on disk that library.ydb
@@ -502,6 +504,8 @@ type View struct {
 	// stay in sync with whatever just triggered a refresh (navigation,
 	// mark read/unread, a checkpoint push landing in library.ydb).
 	folderProgress map[int64]folderProgress
+	// mangaFolders: paths of folders marked manga, for mangaIndicator.
+	mangaFolders map[string]bool
 
 	// selected is the keyboard/mouse selection cursor: an index into
 	// cachedItems, or -1 if nothing is selected. folderChildMemory maps a
@@ -530,6 +534,7 @@ type View struct {
 	settingsBtn    *librarySettingsButton
 	storageBtn     *libraryStorageButton
 	bookmarkBtn    *bookmarkButton
+	mangaIndicator *mangaIndicator
 	filterDropdown *dropdown.Dropdown
 	sortDropdown   *dropdown.Dropdown
 
@@ -724,7 +729,9 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	v.sortDropdown.SetOptionIcons(sortIcons())
 	v.settingsBtn = newLibrarySettingsButton(v.blackBackground, opts.OnSettings)
 	v.bookmarkBtn = newBookmarkButton(v.blackBackground, v.toggleBookmark)
-	toolbar := container.NewHBox(v.sortDropdown, v.filterDropdown, unreadCheck, layout.NewSpacer(), v.bookmarkBtn, v.settingsBtn)
+	v.mangaIndicator = newMangaIndicator(v.blackBackground)
+	v.mangaIndicator.SetPalette(v.filterPalette())
+	toolbar := container.NewHBox(v.sortDropdown, v.filterDropdown, unreadCheck, layout.NewSpacer(), v.mangaIndicator, v.bookmarkBtn, v.settingsBtn)
 
 	v.storageBtn = newLibraryStorageButton(v.blackBackground, v.openLibrarySwitcher)
 	v.breadcrumbRow = container.NewHBox()
@@ -755,7 +762,7 @@ func newView(win fyne.Window, worker *engineworker.Worker, state Engine, opts Op
 	v.backdropImage = newBackdropImage()
 	v.backdropTint = canvas.NewRectangle(v.backdropTintColor())
 	v.backdropTint.Hide()
-	v.container = container.New(windowResizeObserverLayout{onResize: v.onWindowResized}, v.bgRect, v.backdropImage, v.backdropTint, innerContent)
+	v.container = container.New(windowResizeObserverLayout{onResize: v.onWindowResized}, v.bgRect, v.backdropImage, v.backdropTint, innerContent, v.mangaIndicator.Layer())
 
 	win.Canvas().SetOnTypedKey(v.typedKey)
 
@@ -835,8 +842,10 @@ func (v *View) SetBlackBackground(black bool) {
 	v.settingsBtn.SetDark(black)
 	v.storageBtn.SetDark(black)
 	v.bookmarkBtn.SetDark(black)
+	v.mangaIndicator.SetDark(black)
 	v.filterDropdown.SetPalette(v.filterPalette())
 	v.sortDropdown.SetPalette(v.filterPalette())
+	v.mangaIndicator.SetPalette(v.filterPalette())
 }
 
 // filterPalette colors the filter dropdown from baseTheme: literal colors
@@ -1461,7 +1470,7 @@ const folderCacheCapacity = 64
 // copy per visited folder grew memory with every folder browsed. A cache
 // hit keeps the tree/progress already loaded until the refetch lands.
 func (v *View) cacheFolderResult(path string, r comicsAndCounts) {
-	r.folders, r.counts = nil, nil
+	r.folders, r.counts, r.mangaFolders = nil, nil, nil
 	if _, ok := v.folderCache[path]; ok {
 		for i, p := range v.folderCacheOrder {
 			if p == path {
@@ -1491,6 +1500,8 @@ type comicsAndCounts struct {
 	// folders is the whole folder tree, refetched every call so
 	// YACReaderLibrary rescans show up -- see remapPath.
 	folders []yacreader.Folder
+	// mangaFolders: see View.mangaFolders. nil keeps the current set.
+	mangaFolders map[string]bool
 }
 
 // applyFolderResult applies r -- a comics/scan/tree fetch for current --
@@ -1511,6 +1522,9 @@ func (v *View) applyFolderResult(current *Node, r comicsAndCounts) {
 			v.path = remapPath(newRoot, v.path)
 		}
 	}
+	if r.mangaFolders != nil {
+		v.mangaFolders = r.mangaFolders
+	}
 	v.comics = r.comics
 	v.scan = r.scan
 	if r.counts != nil && !current.Unindexed && v.root != nil {
@@ -1522,6 +1536,7 @@ func (v *View) applyFolderResult(current *Node, r comicsAndCounts) {
 	}
 	v.refreshBreadcrumb()
 	v.refreshBookmarkButton()
+	v.mangaIndicator.SetVisible(v.mangaFolders[current.Path])
 }
 
 // enteringFolder distinguishes refreshComicsAndGrid calls that should
@@ -1540,13 +1555,17 @@ func (v *View) refreshComicsAndGrid(enteringFolder bool, done func(err error, st
 		if err != nil {
 			return nil, err
 		}
+		mangaFolders, err := v.state.MangaFolders()
+		if err != nil {
+			return nil, err
+		}
 
 		if current.Unindexed {
 			scan, err := v.state.ScanFolder(current.Path, nil, nil)
 			if err != nil {
 				return nil, err
 			}
-			return comicsAndCounts{scan: scan, folders: folders}, nil
+			return comicsAndCounts{scan: scan, folders: folders, mangaFolders: mangaFolders}, nil
 		}
 
 		comics, err := v.state.ComicsInFolder(current.ID)
@@ -1584,7 +1603,7 @@ func (v *View) refreshComicsAndGrid(enteringFolder bool, done func(err error, st
 			return nil, err
 		}
 
-		return comicsAndCounts{comics, counts, resumeOK, resumeIsFolder, resumeKey, scan, folders}, nil
+		return comicsAndCounts{comics, counts, resumeOK, resumeIsFolder, resumeKey, scan, folders, mangaFolders}, nil
 	}, func(result any, err error) {
 		v.dispatch(func() {
 			stillCurrent := len(v.path) > 0 && v.path[len(v.path)-1].Path == targetPath

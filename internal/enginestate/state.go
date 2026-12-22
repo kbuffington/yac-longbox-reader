@@ -481,6 +481,11 @@ func (s *State) MangaMode(hash, folderPath string) (bool, error) {
 	return s.progress.MangaMode(hash, s.libraryDir, folderPath)
 }
 
+// MangaFolders returns the folder paths whose manga default is on.
+func (s *State) MangaFolders() (map[string]bool, error) {
+	return s.progress.MangaFolders(s.libraryDir)
+}
+
 func (s *State) SetComicMangaMode(hash string, enabled bool) error {
 	return s.progress.SetComicMangaMode(hash, enabled)
 }

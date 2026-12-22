@@ -656,3 +656,22 @@ func TestDelete_RemovesRow(t *testing.T) {
 		t.Errorf("Delete(missing) error = %v, want nil", err)
 	}
 }
+
+func TestMangaFolders_ListsEnabledForLibraryOnly(t *testing.T) {
+	s := newTestStore(t)
+	for _, f := range []struct {
+		lib, path string
+		on        bool
+	}{{"lib", "/A", true}, {"lib", "/B", false}, {"otherlib", "/C", true}} {
+		if err := s.SetFolderMangaMode(f.lib, f.path, f.on, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.MangaFolders("lib")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || !got["/A"] {
+		t.Errorf("MangaFolders(lib) = %v, want only /A", got)
+	}
+}
