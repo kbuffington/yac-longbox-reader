@@ -4,6 +4,10 @@
 
 A fast, native desktop comic reader for very large libraries (10,000+ issues), built as a frontend on top of [YACReaderLibrary](https://www.yacreader.com/).
 
+## Download
+
+Get the latest Windows build from [Releases](https://github.com/kbuffington/yac-longbox-reader/releases/latest). Setup guide and docs: [kbuffington.github.io/yac-longbox-reader](https://kbuffington.github.io/yac-longbox-reader/).
+
 ## Why
 
 YACReaderLibrary is great at what it does: scanning folders of comics, indexing them, generating covers, and syncing reading progress to its mobile apps. Longbox Reader doesn't replace any of that. It reads the library YACReaderLibrary already maintains, and focuses on the parts you spend the most time in: browsing the collection and reading.
@@ -45,11 +49,11 @@ You need [Go](https://go.dev/) 1.25+ and a C compiler (MinGW-w64): Fyne's deskto
 .\scripts\verify.ps1               # build, vet, gofmt and tests
 ```
 
-The scripts expect MinGW at `C:\ProgramData\mingw64\mingw64\bin`; edit them if yours lives elsewhere. On first launch, pick your comics folder (the one YACReaderLibrary manages).
+The scripts expect MinGW at `C:\ProgramData\mingw64\mingw64\bin`; set `LONGBOX_MINGW_BIN` to point them elsewhere. `.\scripts\package-release.ps1 -Version vX.Y.Z` builds a release zip; pushing a `vX.Y.Z` tag does the same in CI and publishes it to Releases.
 
 ## Status
 
-A personal project under active development. Thoroughly tested, but expect rough edges.
+Under active development. Thoroughly tested, but expect rough edges. Bugs and ideas: [Issues](https://github.com/kbuffington/yac-longbox-reader/issues).
 
 ## License
 
