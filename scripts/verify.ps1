@@ -19,7 +19,9 @@ try {
 # GOFLAGS -tags=no_emoji drops Fyne's bundled emoji font: Fyne re-parses
 # its whole fallback font list once per theme scope x text style, and that
 # 4MB font was ~50MB of heap across them. Emoji fall back to system fonts.
-$env:PATH = "C:\ProgramData\mingw64\mingw64\bin;$env:PATH"
+# LONGBOX_MINGW_BIN overrides the MinGW location (CI runners differ).
+$mingwBin = if ($env:LONGBOX_MINGW_BIN) { $env:LONGBOX_MINGW_BIN } else { "C:\ProgramData\mingw64\mingw64\bin" }
+$env:PATH = "$mingwBin;$env:PATH"
 $env:CGO_ENABLED = "1"
 $env:GOFLAGS = "-tags=no_emoji"
 
